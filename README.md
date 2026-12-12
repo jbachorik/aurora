@@ -464,21 +464,34 @@ JavaFX Media Center
         +-- PlatformServices ....... VLC discovery, sleep, data directory
 ```
 
+Two Gradle subprojects, each a Java module. `core` is everything that knows
+about media but not about screens, and depends on nothing but the JDK; `app` is
+the JavaFX media center and everything that packages it. The root build file
+holds only what both share: the Java release, the compiler flags and the test
+setup.
+
 ```
-src/main/java/
+core/src/main/java/
+    module-info.java               module media.center.core
+    mediacenter/media/             MediaRoot, MediaItem, MediaScanner, artwork
+    mediacenter/scrape/            evidence, Ollama, TheTVDB/TMDB, matchers
+    mediacenter/config/            ApplicationSettings, SettingsStore, Theme
+    mediacenter/history/           PlaybackHistory, HistoryStore
+    mediacenter/json/              small JSON reader/writer
+
+app/src/main/java/
     module-info.java               module media.center
     mediacenter/                   Main, MediaCenterApp, Logging
     mediacenter/ui/                views, shell, tile grid, artwork cache
     mediacenter/ui/components/     tiles, grid, motion, activation gate
-    mediacenter/media/             MediaRoot, MediaItem, MediaScanner, artwork
-    mediacenter/scrape/            evidence, Ollama, TheTVDB/TMDB, matchers
     mediacenter/playback/          PlayerLauncher, VlcPlayerLauncher, service
     mediacenter/platform/          Windows / macOS / Linux services
     mediacenter/remote/            remote-control HTTP server, QR encoder
-    mediacenter/config/            ApplicationSettings, SettingsStore, Theme
-    mediacenter/history/           PlaybackHistory, HistoryStore
-    mediacenter/json/              small JSON reader/writer
 ```
+
+`./gradlew run`, `test`, `jlink` and `packageZip` work from the root as they
+always did; the application image and the archive are written under
+`app/build/`.
 
 **Dark by default, light available.** A media center is normally used in a dim
 room, the player it hands over to is fullscreen black, and posters read better
@@ -520,8 +533,8 @@ Design rules the code follows:
   under a quarter of a second and nothing delays input.
 * **Only the modules actually used.** In particular `javafx.media` is *not*
   required — this application never decodes media. The linked runtime image
-  contains 12 modules (`java.net.http`, the series scraper's client side,
-  being the latest addition).
+  contains 13 modules (the application's own `media.center.core` being the
+  latest addition).
 
 
 Where it keeps things
@@ -597,7 +610,7 @@ a JDK without the JavaFX jmods, and it costs seconds.
 
 Two different icons, for two different things. The taskbar button of a *running*
 window comes from the application itself, which loads the PNGs under
-`src/main/resources/mediacenter/ui/icon/` — several sizes, because handing a
+`app/src/main/resources/mediacenter/ui/icon/` — several sizes, because handing a
 window manager only the large one leaves it to squeeze 256 pixels into 16. The
 installed application, its shortcut and its `.exe` take the icon `jpackage`
 embeds, and every desktop insists on its own container:

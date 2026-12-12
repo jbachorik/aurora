@@ -8,12 +8,13 @@
  * {@code java.base}. Either way, no Java media stack is involved.
  */
 module media.center {
+    // Media model, history, settings, JSON and scraping, shared with the
+    // headless heads.
+    requires media.center.core;
     requires javafx.controls;
     requires java.logging;
     // The remote control's HTTP server; one platform module, no dependency.
     requires jdk.httpserver;
-    // The series scraper's client side: Ollama, TheTVDB and poster downloads.
-    requires java.net.http;
 
     // JavaFX instantiates the Application subclass reflectively; nothing else
     // needs access to this module.
