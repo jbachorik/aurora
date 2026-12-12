@@ -24,7 +24,7 @@
     "originalsFolder": "_originals",
 
     "workDirectory": "",
-    "ffmpegPath": "C:\\Program Files\\Universal Media Server\\bin\\ffmpeg.exe",
+    "ffmpegPath": "C:\\Users\\longfinger\\tools\\ffmpeg\\bin\\ffmpeg.exe",
     "ffprobePath": "",
     "ledgerFile": "",
 
@@ -32,6 +32,7 @@
     "pollSeconds": 300,
     "ffmpegTimeoutMinutes": 15,
     "confidenceThreshold": 0.7,
+    "subtitleCharset": "windows-1250",
 
     "ollamaEndpoint": "https://ollama.com",
     "ollamaModel": "gpt-oss:20b",

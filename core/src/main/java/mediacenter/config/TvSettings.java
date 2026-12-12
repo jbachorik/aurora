@@ -88,6 +88,8 @@ public record TvSettings(
      * @param ffmpegTimeout        the longest one ffmpeg run may take
      * @param confidenceThreshold  below this, a destination the model picked
      *                             is not trusted and the file goes to the inbox
+     * @param subtitleCharset      the encoding assumed for a subtitle file
+     *                             that is not valid UTF-8
      * @param scraper              the Ollama endpoint and model, and the
      *                             metadata database keys
      */
@@ -108,6 +110,7 @@ public record TvSettings(
             Duration pollInterval,
             Duration ffmpegTimeout,
             double confidenceThreshold,
+            String subtitleCharset,
             ScraperSettings scraper) {
     }
 
@@ -213,6 +216,7 @@ public record TvSettings(
                 seconds(document, "pollSeconds", Duration.ofMinutes(5)),
                 minutes(document, "ffmpegTimeoutMinutes", Duration.ofMinutes(15)),
                 number(document, "confidenceThreshold").filter(value -> value >= 0 && value <= 1).orElse(0.7),
+                document.nonBlankString("subtitleCharset").orElse("windows-1250"),
                 scraper);
     }
 
