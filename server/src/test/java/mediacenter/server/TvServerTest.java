@@ -1,0 +1,389 @@
+package mediacenter.server;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import mediacenter.config.TvSettings;
+import mediacenter.history.HistoryStore;
+import mediacenter.history.PlaybackHistory;
+import mediacenter.history.ResumePoint;
+import mediacenter.history.WatchedStore;
+import mediacenter.history.WatchedVideos;
+import mediacenter.json.Json;
+import mediacenter.json.JsonException;
+import mediacenter.json.JsonValue;
+import mediacenter.json.JsonValue.JsonBoolean;
+import mediacenter.json.JsonValue.JsonNull;
+import mediacenter.json.JsonValue.JsonNumber;
+import mediacenter.json.JsonValue.JsonObject;
+import mediacenter.media.Mp4Samples;
+
+/** The server end to end, over real HTTP, against a library in a temporary folder. */
+class TvServerTest {
+
+    @TempDir
+    Path temp;
+
+    private Path library;
+    private Path state;
+    private TvServer server;
+    private final HttpClient client = HttpClient.newHttpClient();
+    private byte[] episode;
+
+    @BeforeEach
+    void start() throws IOException, JsonException {
+        library = temp.resolve("library");
+        state = temp.resolve("state");
+        Path season = library.resolve("Series").resolve("The Simpsons").resolve("Season 01");
+        Files.createDirectories(season);
+        Files.createDirectories(library.resolve("Movies"));
+        Files.createDirectories(library.resolve("_originals"));
+        Files.createDirectories(library.resolve("_inbox"));
+        Files.createDirectories(library.resolve("@eaDir"));
+        Files.createDirectories(library.resolve("#recycle"));
+        Files.write(library.resolve("_originals").resolve("secret.mp4"), new byte[8]);
+
+        episode = Mp4Samples.movie("avc1", "mp4a", 1320, true);
+        Files.write(season.resolve("The.Simpsons.S01E01.mp4"), episode);
+        Files.write(season.resolve("The.Simpsons.S01E01.vtt"), "WEBVTT\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(season.resolve("The.Simpsons.S01E02.mkv"), new byte[64]);
+        Files.write(season.resolve("The.Simpsons.S01E03.mp4"), Mp4Samples.movie("avc1", "mp4a", 1300, false));
+        Files.write(season.resolve("poster.jpg"), new byte[] {1, 2, 3, 4});
+
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Video", "path": %s}],
+                  "hiddenFolderNames": ["@eaDir", "#recycle"],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0}
+                }
+                """.formatted(quoted(library), quoted(state));
+        TvSettings settings = TvSettings.fromJson(Json.parseObject(config), state);
+        server = new TvServer(settings);
+        server.start();
+    }
+
+    @AfterEach
+    void stop() {
+        server.close();
+    }
+
+    // -- listing ---------------------------------------------------------------------
+
+    @Test
+    @DisplayName("the top level is the root's own folders, without the hidden ones")
+    void listsTheRootWithoutHiddenFolders() throws Exception {
+        JsonObject folder = list("");
+
+        assertEquals(List.of("Movies", "Series"), names(folder));
+        assertFalse(folder.booleanValue("loading", true));
+        assertEquals(JsonNull.INSTANCE, folder.get("parent").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("a folder lists its videos with size, readiness, duration and subtitles")
+    void listsAFolderOfEpisodes() throws Exception {
+        JsonObject folder = listWhenChecked("Series/The Simpsons/Season 01");
+
+        assertEquals("Season 01", folder.string("name").orElseThrow());
+        assertEquals("Series/The Simpsons", folder.string("parent").orElseThrow());
+        List<JsonObject> entries = folder.objectArray("entries");
+        assertEquals(3, entries.size());
+
+        JsonObject ready = entries.get(0);
+        assertEquals("video", ready.string("type").orElseThrow());
+        assertEquals("The.Simpsons.S01E01.mp4", ready.string("name").orElseThrow());
+        assertEquals("Series/The Simpsons/Season 01/The.Simpsons.S01E01.mp4", ready.string("path").orElseThrow());
+        assertEquals(episode.length, ready.longValue("size").orElseThrow());
+        assertTrue(ready.booleanValue("tvReady", false));
+        assertEquals(new JsonNumber(1320), ready.get("duration").orElseThrow());
+        assertFalse(ready.booleanValue("watched", true));
+        assertEquals(JsonNull.INSTANCE, ready.get("resume").orElseThrow());
+        assertTrue(ready.string("subtitles").orElseThrow().endsWith("S01E01.vtt"));
+
+        JsonObject matroska = entries.get(1);
+        assertFalse(matroska.booleanValue("tvReady", true));
+        assertEquals("MKV container", matroska.string("reason").orElseThrow());
+        assertTrue(matroska.string("subtitles").isEmpty());
+
+        JsonObject slowStart = entries.get(2);
+        assertFalse(slowStart.booleanValue("tvReady", true));
+        assertEquals("index at the end (not faststart)", slowStart.string("reason").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("hidden folders, paths out of the library and folders that do not exist are refused")
+    void refusesWhatIsNotInTheLibrary() throws Exception {
+        assertEquals(404, get("/api/ls?path=" + encode("_originals")).statusCode());
+        assertEquals(404, get("/api/ls?path=" + encode("../state")).statusCode());
+        assertEquals(404, get("/api/ls?path=" + encode("Series/../../state")).statusCode());
+        assertEquals(404, get("/api/ls?path=" + encode("C:\\Windows")).statusCode());
+        assertEquals(404, get("/media?path=" + encode("_originals/secret.mp4")).statusCode());
+        assertEquals(404, get("/media?path=" + encode("../state/watched.json")).statusCode());
+        // Inside the library, but not a video: the server is not a file server.
+        assertEquals(404, get("/media?path=" + encode("Series/The Simpsons/Season 01/poster.jpg")).statusCode());
+
+        JsonObject missing = list("Series/Nothing Here");
+        assertTrue(missing.string("error").isPresent());
+        assertTrue(missing.objectArray("entries").isEmpty());
+    }
+
+    // -- media -----------------------------------------------------------------------
+
+    private static final String EPISODE = "/media?path=Series/The+Simpsons/Season+01/The.Simpsons.S01E01.mp4";
+
+    @Test
+    void theWholeFileIsServedAndAdvertisesRanges() throws Exception {
+        HttpResponse<byte[]> response = get(EPISODE);
+
+        assertEquals(200, response.statusCode());
+        assertEquals("bytes", response.headers().firstValue("Accept-Ranges").orElseThrow());
+        assertEquals("video/mp4", response.headers().firstValue("Content-Type").orElseThrow());
+        assertArrayEquals(episode, response.body());
+    }
+
+    @Test
+    @DisplayName("a range is answered 206 with exactly those bytes")
+    void aRangeIsServed() throws Exception {
+        HttpResponse<byte[]> response = get(EPISODE, "Range", "bytes=10-49");
+
+        assertEquals(206, response.statusCode());
+        assertEquals("bytes 10-49/" + episode.length, response.headers().firstValue("Content-Range").orElseThrow());
+        assertEquals("40", response.headers().firstValue("Content-Length").orElseThrow());
+        assertArrayEquals(Arrays.copyOfRange(episode, 10, 50), response.body());
+    }
+
+    @Test
+    void openAndSuffixRangesAreServed() throws Exception {
+        HttpResponse<byte[]> open = get(EPISODE, "Range", "bytes=100-");
+        assertEquals(206, open.statusCode());
+        assertArrayEquals(Arrays.copyOfRange(episode, 100, episode.length), open.body());
+
+        HttpResponse<byte[]> suffix = get(EPISODE, "Range", "bytes=-16");
+        assertEquals(206, suffix.statusCode());
+        assertArrayEquals(Arrays.copyOfRange(episode, episode.length - 16, episode.length), suffix.body());
+    }
+
+    @Test
+    void aRangePastTheEndIsRefused() throws Exception {
+        HttpResponse<byte[]> response = get(EPISODE, "Range", "bytes=" + episode.length + "-");
+
+        assertEquals(416, response.statusCode());
+        assertEquals("bytes */" + episode.length, response.headers().firstValue("Content-Range").orElseThrow());
+    }
+
+    @Test
+    void headSaysHowLongWithoutSendingAnything() throws Exception {
+        HttpResponse<byte[]> response = client.send(
+                HttpRequest.newBuilder(uri(EPISODE)).method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+
+        assertEquals(200, response.statusCode());
+        assertEquals(Integer.toString(episode.length), response.headers().firstValue("Content-Length").orElseThrow());
+        assertEquals(0, response.body().length);
+    }
+
+    @Test
+    void subtitlesAreServedAsWebVtt() throws Exception {
+        HttpResponse<byte[]> response =
+                get("/media?path=" + encode("Series/The Simpsons/Season 01/The.Simpsons.S01E01.vtt"));
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith("text/vtt"));
+    }
+
+    // -- artwork ---------------------------------------------------------------------
+
+    @Test
+    @DisplayName("a folder's poster is its artwork, and its videos borrow it")
+    void artworkComesFromTheFolder() throws Exception {
+        HttpResponse<byte[]> folder = get("/art?path=" + encode("Series/The Simpsons/Season 01"));
+        assertEquals(200, folder.statusCode());
+        assertEquals("image/jpeg", folder.headers().firstValue("Content-Type").orElseThrow());
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, folder.body());
+
+        HttpResponse<byte[]> video =
+                get("/art?path=" + encode("Series/The Simpsons/Season 01/The.Simpsons.S01E01.mp4"));
+        assertEquals(200, video.statusCode());
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, video.body());
+
+        assertEquals(404, get("/art?path=" + encode("Movies")).statusCode());
+        assertEquals(404, get("/art?path=" + encode("_originals")).statusCode());
+    }
+
+    // -- progress --------------------------------------------------------------------
+
+    private static final String EPISODE_PATH = "Series/The Simpsons/Season 01/The.Simpsons.S01E01.mp4";
+
+    @Test
+    @DisplayName("a reported position comes back as the resume point, and survives a restart")
+    void resumeRoundTrips() throws Exception {
+        JsonObject answer = progress(EPISODE_PATH, 600.5, 1320);
+        assertTrue(answer.booleanValue("ok", false));
+        assertFalse(answer.booleanValue("watched", true));
+
+        JsonObject resume = resumeOf(firstEntry());
+        assertEquals(new JsonNumber(600.5), resume.get("position").orElseThrow());
+        assertEquals(new JsonNumber(1320), resume.get("duration").orElseThrow());
+        assertFalse(firstEntry().booleanValue("watched", true));
+
+        // What the JavaFX application would read from the same directory.
+        Path file = library.resolve("Series").resolve("The Simpsons").resolve("Season 01")
+                .resolve("The.Simpsons.S01E01.mp4");
+        PlaybackHistory history = new HistoryStore(state).load();
+        assertEquals(Optional.of(ResumePoint.ofSeconds(600.5, 1320)), history.resume(file));
+        assertEquals("The Simpsons S01E01", history.entries().getFirst().displayTitle());
+    }
+
+    @Test
+    @DisplayName("ninety percent marks the video watched in the application's own watched.json")
+    void nearlyFinishedIsWatched() throws Exception {
+        progress(EPISODE_PATH, 600, 1320);
+        JsonObject answer = progress(EPISODE_PATH, 1200, 1320);
+        assertTrue(answer.booleanValue("watched", false));
+
+        JsonObject entry = firstEntry();
+        assertTrue(entry.booleanValue("watched", false));
+        assertEquals(JsonNull.INSTANCE, entry.get("resume").orElseThrow());
+
+        Path file = library.resolve("Series").resolve("The Simpsons").resolve("Season 01")
+                .resolve("The.Simpsons.S01E01.mp4");
+        WatchedVideos watched = new WatchedStore(state).load();
+        assertTrue(watched.isWatched(file));
+        assertEquals(List.of(file), watched.paths());
+    }
+
+    @Test
+    @DisplayName("a mark the application made while the server was running is seen, and kept")
+    void marksMadeByTheApplicationAreKept() throws Exception {
+        Path season = library.resolve("Series").resolve("The Simpsons").resolve("Season 01");
+        // The application marks another episode watched behind the server's back.
+        WatchedStore store = new WatchedStore(state);
+        WatchedVideos byTheApplication = store.load();
+        byTheApplication.mark(season.resolve("The.Simpsons.S01E02.mkv"));
+        assertTrue(store.save(byTheApplication));
+
+        assertTrue(listWhenChecked("Series/The Simpsons/Season 01").objectArray("entries").get(1)
+                .booleanValue("watched", false));
+
+        progress(EPISODE_PATH, 1300, 1320);
+        WatchedVideos after = store.load();
+        assertTrue(after.isWatched(season.resolve("The.Simpsons.S01E01.mp4")));
+        assertTrue(after.isWatched(season.resolve("The.Simpsons.S01E02.mkv")));
+    }
+
+    @Test
+    void progressForSomethingThatIsNotAVideoIsRefused() throws Exception {
+        assertEquals(404, post("/api/progress", "{\"path\":\"../x.mp4\",\"position\":1,\"duration\":2}").statusCode());
+        assertEquals(404, post("/api/progress", "{\"path\":\"Series\",\"position\":1,\"duration\":2}").statusCode());
+        assertEquals(400, post("/api/progress", "{\"path\":\"" + EPISODE_PATH + "\",\"position\":-1,\"duration\":2}")
+                .statusCode());
+        assertEquals(400, post("/api/progress", "not json").statusCode());
+        assertEquals(405, get("/api/progress").statusCode());
+    }
+
+    // -- the page --------------------------------------------------------------------
+
+    @Test
+    void thePageAndItsFilesAreServed() throws Exception {
+        HttpResponse<byte[]> page = get("/");
+        assertEquals(200, page.statusCode());
+        assertTrue(page.headers().firstValue("Content-Type").orElseThrow().startsWith("text/html"));
+        assertTrue(new String(page.body(), StandardCharsets.UTF_8).contains("app.js"));
+        assertEquals(200, get("/app.js").statusCode());
+        assertEquals(200, get("/style.css").statusCode());
+        assertEquals(404, get("/nothing").statusCode());
+    }
+
+    // -- helpers ---------------------------------------------------------------------
+
+    private JsonObject firstEntry() throws Exception {
+        return listWhenChecked("Series/The Simpsons/Season 01").objectArray("entries").getFirst();
+    }
+
+    private static JsonObject resumeOf(JsonObject entry) {
+        JsonValue resume = entry.get("resume").orElseThrow();
+        assertTrue(resume instanceof JsonObject, "expected a resume point, got " + resume);
+        return (JsonObject) resume;
+    }
+
+    private JsonObject list(String path) throws Exception {
+        HttpResponse<byte[]> response = get("/api/ls?path=" + encode(path));
+        assertEquals(200, response.statusCode());
+        return Json.parseObject(new String(response.body(), StandardCharsets.UTF_8));
+    }
+
+    /** Files are inspected behind the first listing; ask until none is still "checking". */
+    private JsonObject listWhenChecked(String path) throws Exception {
+        JsonObject folder = list(path);
+        for (int i = 0; i < 200 && stillChecking(folder); i++) {
+            Thread.sleep(20);
+            folder = list(path);
+        }
+        assertFalse(stillChecking(folder), "files were never inspected");
+        return folder;
+    }
+
+    private static boolean stillChecking(JsonObject folder) {
+        return folder.objectArray("entries").stream()
+                .anyMatch(entry -> entry.get("tvReady").map(value -> !(value instanceof JsonBoolean)).orElse(false));
+    }
+
+    private static List<String> names(JsonObject folder) {
+        return folder.objectArray("entries").stream().map(entry -> entry.string("name").orElseThrow()).toList();
+    }
+
+    private JsonObject progress(String path, double position, double duration) throws Exception {
+        HttpResponse<byte[]> response = post("/api/progress",
+                "{\"path\":\"" + path + "\",\"position\":" + position + ",\"duration\":" + duration + "}");
+        assertEquals(200, response.statusCode());
+        return Json.parseObject(new String(response.body(), StandardCharsets.UTF_8));
+    }
+
+    private HttpResponse<byte[]> get(String pathAndQuery, String... headers) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(uri(pathAndQuery));
+        if (headers.length > 0) {
+            request.headers(headers);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private HttpResponse<byte[]> post(String path, String body) throws Exception {
+        return client.send(
+                HttpRequest.newBuilder(uri(path)).POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private URI uri(String pathAndQuery) {
+        return URI.create("http://127.0.0.1:" + server.port() + pathAndQuery);
+    }
+
+    private static String encode(String text) {
+        return URLEncoder.encode(text, StandardCharsets.UTF_8);
+    }
+
+    private static String quoted(Path path) {
+        return "\"" + path.toString().replace("\\", "\\\\") + "\"";
+    }
+}

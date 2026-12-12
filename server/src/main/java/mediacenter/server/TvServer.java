@@ -1,0 +1,562 @@
+package mediacenter.server;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+
+import mediacenter.config.TvSettings;
+import mediacenter.history.ResumePoint;
+import mediacenter.json.Json;
+import mediacenter.json.JsonException;
+import mediacenter.json.JsonValue;
+import mediacenter.json.JsonValue.JsonArray;
+import mediacenter.json.JsonValue.JsonBoolean;
+import mediacenter.json.JsonValue.JsonNull;
+import mediacenter.json.JsonValue.JsonNumber;
+import mediacenter.json.JsonValue.JsonObject;
+import mediacenter.json.JsonValue.JsonString;
+import mediacenter.media.ArtworkResolver;
+import mediacenter.media.DisplayNames;
+import mediacenter.media.MediaRoot;
+import mediacenter.media.VideoFiles;
+import mediacenter.server.ByteRange.Request;
+import mediacenter.server.Library.Location;
+import mediacenter.server.Listings.Entry;
+import mediacenter.server.Listings.Listing;
+import mediacenter.server.MediaFacts.Fact;
+
+/**
+ * The television server: the library over HTTP, for a television's browser.
+ *
+ * <ul>
+ *   <li>{@code GET  /}                 — the ten-foot web page</li>
+ *   <li>{@code GET  /api/ls?path=}     — one folder: its sub-folders and videos</li>
+ *   <li>{@code GET  /media?path=}      — a file, with Range support</li>
+ *   <li>{@code GET  /art?path=}        — the artwork of a folder or a video</li>
+ *   <li>{@code POST /api/progress}     — {@code {"path", "position", "duration"}}</li>
+ * </ul>
+ *
+ * <p>Built like the remote control: the JDK's own {@code jdk.httpserver}, one
+ * virtual thread per request, the application's own JSON. Nothing is converted
+ * on the way out — a file is sent as it is on disk, and whether a television
+ * can play it is said in the listing. And as with the remote control there is
+ * no authentication: this is for the home network the television sits on.
+ */
+public final class TvServer implements AutoCloseable {
+
+    private static final Logger LOG = Logger.getLogger(TvServer.class.getName());
+
+    private static final int MAX_REQUEST_BYTES = 16 * 1024;
+
+    /** Bytes moved per read. Large enough to be efficient, small enough that a film never sits in memory. */
+    private static final int COPY_BUFFER_BYTES = 256 * 1024;
+
+    private static final String WEB_RESOURCES = "/mediacenter/server/web/";
+
+    private static final Map<String, String> PAGE_FILES = Map.of(
+            "/", "index.html",
+            "/index.html", "index.html",
+            "/app.js", "app.js",
+            "/style.css", "style.css");
+
+    private static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
+            Map.entry("html", "text/html; charset=utf-8"),
+            Map.entry("js", "text/javascript; charset=utf-8"),
+            Map.entry("css", "text/css; charset=utf-8"),
+            Map.entry("mp4", "video/mp4"),
+            Map.entry("m4v", "video/mp4"),
+            Map.entry("mov", "video/quicktime"),
+            Map.entry("mkv", "video/x-matroska"),
+            Map.entry("webm", "video/webm"),
+            Map.entry("avi", "video/x-msvideo"),
+            Map.entry("ts", "video/mp2t"),
+            Map.entry("mpg", "video/mpeg"),
+            Map.entry("mpeg", "video/mpeg"),
+            Map.entry("vtt", "text/vtt; charset=utf-8"),
+            Map.entry("srt", "application/x-subrip; charset=utf-8"),
+            Map.entry("jpg", "image/jpeg"),
+            Map.entry("jpeg", "image/jpeg"),
+            Map.entry("png", "image/png"));
+
+    /** Beside videos, the only files handed out: a video's subtitles. */
+    private static final Set<String> SUBTITLE_EXTENSIONS = Set.of("vtt", "srt");
+
+    private final HttpServer server;
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final Library library;
+    private final Listings listings;
+    private final MediaFacts facts;
+    private final ViewingState viewing;
+
+    public TvServer(TvSettings settings) throws IOException {
+        this(settings,
+                new Listings(settings::isHidden, settings.server().listingTimeout(), settings.server().listingMaxAge()),
+                new MediaFacts(settings.stateDirectory().resolve("tv-media-facts.json")));
+    }
+
+    TvServer(TvSettings settings, Listings listings, MediaFacts facts) throws IOException {
+        this.library = new Library(settings);
+        this.listings = listings;
+        this.facts = facts;
+        this.viewing = new ViewingState(settings.stateDirectory());
+        this.server = HttpServer.create(
+                new InetSocketAddress(settings.server().bindAddress(), settings.server().port()), 0);
+        server.setExecutor(executor);
+        server.createContext("/", guarded(this::handlePage));
+        server.createContext("/api/ls", guarded(this::handleList));
+        server.createContext("/api/progress", guarded(this::handleProgress));
+        server.createContext("/media", guarded(this::handleMedia));
+        server.createContext("/art", guarded(this::handleArtwork));
+    }
+
+    public void start() {
+        server.start();
+        LOG.log(Level.INFO, () -> "Television server listening on " + server.getAddress());
+    }
+
+    /** The port actually bound, which matters when 0 was asked for. */
+    public int port() {
+        return server.getAddress().getPort();
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+        executor.shutdownNow();
+        listings.close();
+        facts.close();
+    }
+
+    // -- the page ------------------------------------------------------------------
+
+    private void handlePage(HttpExchange exchange) throws IOException {
+        String file = PAGE_FILES.get(exchange.getRequestURI().getPath());
+        if (file == null) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        try (InputStream stream = TvServer.class.getResourceAsStream(WEB_RESOURCES + file)) {
+            if (stream == null) {
+                respondText(exchange, 404, "Not found");
+                return;
+            }
+            // Never cached: the page is tiny, and a television's browser has
+            // no reload button to get a newer one with.
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            respond(exchange, 200, contentType(file), stream.readAllBytes());
+        }
+    }
+
+    // -- listing -------------------------------------------------------------------
+
+    private void handleList(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        String path = query(exchange).getOrDefault("path", "");
+        if (library.topIsVirtual() && path.replace("/", "").isEmpty()) {
+            respondJson(exchange, 200, listRoots());
+            return;
+        }
+        Optional<Location> location = library.resolve(path);
+        if (location.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such folder"));
+            return;
+        }
+        respondJson(exchange, 200, listFolder(location.get()));
+    }
+
+    private JsonObject listRoots() {
+        List<JsonValue> entries = new ArrayList<>();
+        for (MediaRoot root : library.roots()) {
+            entries.add(folderEntry(root.displayName(), root.displayName()));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("path", new JsonString(""));
+        body.put("name", new JsonString(""));
+        body.put("parent", JsonNull.INSTANCE);
+        body.put("loading", new JsonBoolean(false));
+        body.put("entries", new JsonArray(entries));
+        return new JsonObject(body);
+    }
+
+    private JsonObject listFolder(Location location) {
+        Optional<Listing> listing = listings.list(location.path());
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("path", new JsonString(location.relative()));
+        body.put("name", new JsonString(location.name()));
+        body.put("parent", location.parent().<JsonValue>map(JsonString::new).orElse(JsonNull.INSTANCE));
+        // Not an error: the share is slow, the read carries on, ask again.
+        body.put("loading", new JsonBoolean(listing.isEmpty()));
+        List<JsonValue> entries = new ArrayList<>();
+        if (listing.isPresent()) {
+            listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
+            for (Entry entry : listing.get().entries()) {
+                String childPath = Library.child(location.relative(), entry.name());
+                entries.add(entry.directory()
+                        ? folderEntry(entry.name(), childPath)
+                        : videoEntry(entry, childPath, location, listing.get()));
+            }
+        }
+        body.put("entries", new JsonArray(entries));
+        return new JsonObject(body);
+    }
+
+    private static JsonObject folderEntry(String name, String childPath) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("dir"));
+        members.put("name", new JsonString(name));
+        members.put("path", new JsonString(childPath));
+        members.put("art", new JsonString("/art?path=" + encode(childPath)));
+        return new JsonObject(members);
+    }
+
+    private JsonObject videoEntry(Entry entry, String childPath, Location folder, Listing listing) {
+        Path file = folder.path().resolve(entry.name());
+        Optional<Fact> fact = facts.lookup(file, entry.size(), entry.lastModified());
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("video"));
+        members.put("name", new JsonString(entry.name()));
+        members.put("title", new JsonString(DisplayNames.forFileName(entry.name())));
+        members.put("path", new JsonString(childPath));
+        members.put("size", new JsonNumber(entry.size()));
+        // null while the file is still being looked at; the page shows that
+        // as "checking" and asks again.
+        members.put("tvReady", fact.<JsonValue>map(known -> new JsonBoolean(known.ready())).orElse(JsonNull.INSTANCE));
+        fact.filter(known -> !known.ready())
+                .ifPresent(known -> members.put("reason", new JsonString(known.reason())));
+        members.put("duration", fact.flatMap(Fact::duration)
+                .<JsonValue>map(duration -> new JsonNumber(duration.toMillis() / 1000.0))
+                .orElse(JsonNull.INSTANCE));
+        members.put("watched", new JsonBoolean(viewing.isWatched(file)));
+        members.put("resume", viewing.resume(file).<JsonValue>map(TvServer::resumeJson).orElse(JsonNull.INSTANCE));
+        members.put("art", new JsonString("/art?path=" + encode(childPath)));
+        members.put("media", new JsonString("/media?path=" + encode(childPath)));
+        subtitles(entry.name(), listing.fileNames()).ifPresent(name -> members.put("subtitles",
+                new JsonString("/media?path=" + encode(Library.child(folder.relative(), name)))));
+        return new JsonObject(members);
+    }
+
+    private static JsonObject resumeJson(ResumePoint point) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("position", new JsonNumber(point.positionSeconds()));
+        members.put("duration", new JsonNumber(point.durationSeconds()));
+        return new JsonObject(members);
+    }
+
+    /** The WebVTT file sitting next to a video under the same name, if there is one. */
+    private static Optional<String> subtitles(String videoName, Set<String> fileNames) {
+        String wanted = VideoFiles.withoutExtension(videoName).toLowerCase(Locale.ROOT) + ".vtt";
+        return fileNames.stream().filter(name -> name.toLowerCase(Locale.ROOT).equals(wanted)).findFirst();
+    }
+
+    // -- progress ------------------------------------------------------------------
+
+    private void handleProgress(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use POST"));
+            return;
+        }
+        JsonObject request;
+        try {
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+            request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("Send {\"path\": …, \"position\": …, \"duration\": …}"));
+            return;
+        }
+        Optional<Location> location = request.string("path").flatMap(library::resolve);
+        Optional<Double> position = number(request, "position");
+        Optional<Double> duration = number(request, "duration");
+        if (location.isEmpty() || location.get().root() || !VideoFiles.isVideoFileName(location.get().name())) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        if (position.isEmpty() || duration.isEmpty() || position.get() < 0 || duration.get() < 0) {
+            respondJson(exchange, 400, error("position and duration are seconds, and not negative"));
+            return;
+        }
+        boolean watched = viewing.report(
+                location.get().path(),
+                DisplayNames.forFileName(location.get().name()),
+                ResumePoint.ofSeconds(position.get(), duration.get()));
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("ok", new JsonBoolean(true));
+        body.put("watched", new JsonBoolean(watched));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    // -- media ---------------------------------------------------------------------
+
+    private void handleMedia(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        if (location.isEmpty() || location.get().root() || !isServable(location.get().name())) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        sendFile(exchange, location.get().path(), "no-cache");
+    }
+
+    private static boolean isServable(String fileName) {
+        return VideoFiles.isVideoFileName(fileName)
+                || SUBTITLE_EXTENSIONS.contains(VideoFiles.extensionOf(fileName));
+    }
+
+    /**
+     * Sends a file, or the part of it a Range header asks for, straight from
+     * the disk to the socket through one small buffer.
+     */
+    private static void sendFile(HttpExchange exchange, Path file, String cacheControl) throws IOException {
+        FileChannel channel;
+        try {
+            channel = FileChannel.open(file, StandardOpenOption.READ);
+        } catch (IOException | RuntimeException e) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        try (channel) {
+            long size = channel.size();
+            exchange.getResponseHeaders().set("Accept-Ranges", "bytes");
+            exchange.getResponseHeaders().set("Content-Type", contentType(file.getFileName().toString()));
+            exchange.getResponseHeaders().set("Cache-Control", cacheControl);
+            long start = 0;
+            long length = size;
+            int status = 200;
+            switch (ByteRange.parse(exchange.getRequestHeaders().getFirst("Range"), size)) {
+                case Request.Unsatisfiable() -> {
+                    exchange.getResponseHeaders().set("Content-Range", "bytes */" + size);
+                    exchange.sendResponseHeaders(416, -1);
+                    return;
+                }
+                case Request.Part(ByteRange range) -> {
+                    start = range.start();
+                    length = range.length();
+                    status = 206;
+                    exchange.getResponseHeaders().set(
+                            "Content-Range", "bytes " + range.start() + "-" + range.end() + "/" + size);
+                }
+                case Request.Whole() -> {
+                }
+            }
+            if (exchange.getRequestMethod().equals("HEAD")) {
+                exchange.getResponseHeaders().set("Content-Length", Long.toString(length));
+                exchange.sendResponseHeaders(status, -1);
+                return;
+            }
+            if (length == 0) {
+                exchange.sendResponseHeaders(status, -1);
+                return;
+            }
+            exchange.sendResponseHeaders(status, length);
+            copy(channel, start, length, exchange.getResponseBody());
+        }
+    }
+
+    private static void copy(FileChannel channel, long start, long length, OutputStream out) throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(COPY_BUFFER_BYTES, length));
+        long position = start;
+        long remaining = length;
+        try (out) {
+            while (remaining > 0) {
+                buffer.clear();
+                buffer.limit((int) Math.min(buffer.capacity(), remaining));
+                int read = channel.read(buffer, position);
+                if (read < 0) {
+                    // The file shrank under us; the client sees a short body.
+                    break;
+                }
+                out.write(buffer.array(), 0, read);
+                position += read;
+                remaining -= read;
+            }
+        }
+    }
+
+    // -- artwork -------------------------------------------------------------------
+
+    private void handleArtwork(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        if (location.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        Optional<Optional<Path>> artwork = artwork(location.get());
+        if (artwork.isEmpty()) {
+            // The folder is still being read; the page asks again.
+            exchange.getResponseHeaders().set("Retry-After", "2");
+            respondText(exchange, 503, "Still loading");
+            return;
+        }
+        if (artwork.get().isEmpty()) {
+            exchange.getResponseHeaders().set("Cache-Control", "max-age=300");
+            respondText(exchange, 404, "No artwork");
+            return;
+        }
+        sendFile(exchange, artwork.get().get(), "max-age=3600");
+    }
+
+    /**
+     * The artwork for a folder or a video, chosen by the media center's own
+     * rules from listings that are already in memory wherever they can be.
+     *
+     * @return empty while a listing it needs is still loading; an empty inner
+     *         value when there is simply no artwork
+     */
+    private Optional<Optional<Path>> artwork(Location location) {
+        boolean directory = location.root();
+        Optional<Listing> siblings = Optional.empty();
+        if (!directory) {
+            Path parent = location.path().getParent();
+            siblings = listings.list(parent);
+            if (siblings.isEmpty()) {
+                return Optional.empty();
+            }
+            Optional<Entry> entry = siblings.get().entry(location.name());
+            if (entry.isEmpty()) {
+                return Optional.of(Optional.empty());
+            }
+            directory = entry.get().directory();
+        }
+        if (directory) {
+            Optional<Listing> own = listings.list(location.path());
+            if (own.isEmpty()) {
+                return Optional.empty();
+            }
+            return Optional.of(ArtworkResolver.selectCover(own.get().fileNames()).map(location.path()::resolve));
+        }
+        Set<String> names = siblings.get().fileNames();
+        return Optional.of(ArtworkResolver.selectSidecar(VideoFiles.withoutExtension(location.name()), names)
+                .or(() -> ArtworkResolver.selectCover(names))
+                .map(location.path()::resolveSibling));
+    }
+
+    // -- plumbing ------------------------------------------------------------------
+
+    private interface Handler {
+        void handle(HttpExchange exchange) throws IOException;
+    }
+
+    /** Closes the exchange whatever happens, and keeps one request's failure to itself. */
+    private static HttpHandler guarded(Handler handler) {
+        return exchange -> {
+            try (exchange) {
+                handler.handle(exchange);
+            } catch (IOException e) {
+                // Overwhelmingly a television that stopped listening: it seeks
+                // by dropping the connection and asking for another range.
+                LOG.log(Level.FINE, e, () -> "Request ended early: " + exchange.getRequestURI());
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, e, () -> "Request failed: " + exchange.getRequestURI());
+                try {
+                    respondText(exchange, 500, "Something went wrong");
+                } catch (IOException | RuntimeException alreadyAnswering) {
+                    LOG.log(Level.FINE, "Could not report the failure", alreadyAnswering);
+                }
+            }
+        };
+    }
+
+    private static boolean isRead(HttpExchange exchange) {
+        String method = exchange.getRequestMethod();
+        return method.equals("GET") || method.equals("HEAD");
+    }
+
+    private static Map<String, String> query(HttpExchange exchange) {
+        Map<String, String> parameters = new LinkedHashMap<>();
+        String raw = exchange.getRequestURI().getRawQuery();
+        if (raw == null) {
+            return parameters;
+        }
+        for (String pair : raw.split("&")) {
+            int equals = pair.indexOf('=');
+            String key = equals < 0 ? pair : pair.substring(0, equals);
+            String value = equals < 0 ? "" : pair.substring(equals + 1);
+            try {
+                parameters.put(URLDecoder.decode(key, StandardCharsets.UTF_8),
+                        URLDecoder.decode(value, StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException e) {
+                // A malformed escape: the parameter is dropped, not guessed at.
+                LOG.log(Level.FINE, "Ignoring a malformed query parameter", e);
+            }
+        }
+        return parameters;
+    }
+
+    private static String encode(String text) {
+        return URLEncoder.encode(text, StandardCharsets.UTF_8);
+    }
+
+    private static Optional<Double> number(JsonObject document, String key) {
+        return document.get(key).flatMap(value -> value instanceof JsonNumber(double number)
+                ? Optional.of(number)
+                : Optional.<Double>empty());
+    }
+
+    private static String contentType(String fileName) {
+        return CONTENT_TYPES.getOrDefault(VideoFiles.extensionOf(fileName), "application/octet-stream");
+    }
+
+    private static JsonObject error(String message) {
+        return new JsonObject(Map.of("error", new JsonString(message)));
+    }
+
+    private static void respondJson(HttpExchange exchange, int status, JsonObject body) throws IOException {
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        respond(exchange, status, "application/json; charset=utf-8",
+                Json.write(body).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void respondText(HttpExchange exchange, int status, String text) throws IOException {
+        respond(exchange, status, "text/plain; charset=utf-8", text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void respond(HttpExchange exchange, int status, String contentType, byte[] body)
+            throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        if (exchange.getRequestMethod().equals("HEAD")) {
+            exchange.getResponseHeaders().set("Content-Length", Integer.toString(body.length));
+            exchange.sendResponseHeaders(status, -1);
+            return;
+        }
+        exchange.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
+    }
+}

@@ -6,4 +6,4 @@ plugins {
 
 rootProject.name = "media-center"
 
-include("core", "app")
+include("core", "app", "server")

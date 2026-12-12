@@ -1,0 +1,127 @@
+package mediacenter.server;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import mediacenter.config.TvSettings;
+import mediacenter.media.MediaRoot;
+
+/**
+ * Maps the paths a client names onto the folders on disk, and refuses every
+ * path that would lead anywhere else.
+ *
+ * <p>A client path is relative and uses forward slashes: {@code
+ * Series/The Simpsons/Season 01}. With a single media root it is relative to
+ * that root, so the client sees the root's own folders at the top. With
+ * several, the first segment names the root and the top level lists the roots.
+ * Either way what the client browses is the hierarchy as it is on disk.
+ */
+final class Library {
+
+    /**
+     * @param relative the client's path, normalised
+     * @param path     where that is on disk
+     * @param root     whether this is a media root itself rather than something in one
+     */
+    record Location(String relative, Path path, boolean root) {
+
+        String name() {
+            int slash = relative.lastIndexOf('/');
+            return slash < 0 ? relative : relative.substring(slash + 1);
+        }
+
+        /** The containing folder's client path; empty when this is the top. */
+        Optional<String> parent() {
+            if (relative.isEmpty()) {
+                return Optional.empty();
+            }
+            int slash = relative.lastIndexOf('/');
+            return Optional.of(slash < 0 ? "" : relative.substring(0, slash));
+        }
+    }
+
+    private final TvSettings settings;
+
+    Library(TvSettings settings) {
+        this.settings = settings;
+    }
+
+    List<MediaRoot> roots() {
+        return settings.mediaRoots();
+    }
+
+    /** Whether the top level is a list of roots rather than a folder of its own. */
+    boolean topIsVirtual() {
+        return settings.mediaRoots().size() > 1;
+    }
+
+    boolean isHidden(String folderName) {
+        return settings.isHidden(folderName);
+    }
+
+    /**
+     * Where a client path leads.
+     *
+     * @return empty for anything that is not a plain path inside a media root:
+     *         a {@code ..}, a drive letter, a backslash, a hidden folder — and
+     *         the virtual top level, which is not a folder on disk at all
+     */
+    Optional<Location> resolve(String clientPath) {
+        Optional<List<String>> segments = segments(clientPath);
+        if (segments.isEmpty()) {
+            return Optional.empty();
+        }
+        List<String> names = segments.get();
+        Path path;
+        int first;
+        if (topIsVirtual()) {
+            if (names.isEmpty()) {
+                return Optional.empty();
+            }
+            Optional<MediaRoot> root = settings.mediaRoots().stream()
+                    .filter(candidate -> candidate.displayName().equals(names.getFirst()))
+                    .findFirst();
+            if (root.isEmpty()) {
+                return Optional.empty();
+            }
+            path = root.get().path();
+            first = 1;
+        } else {
+            path = settings.mediaRoots().getFirst().path();
+            first = 0;
+        }
+        for (int i = first; i < names.size(); i++) {
+            if (settings.isHidden(names.get(i))) {
+                return Optional.empty();
+            }
+            path = path.resolve(names.get(i));
+        }
+        return Optional.of(new Location(String.join("/", names), path, names.size() == first));
+    }
+
+    /** A child's client path. */
+    static String child(String parent, String name) {
+        return parent.isEmpty() ? name : parent + "/" + name;
+    }
+
+    private static Optional<List<String>> segments(String clientPath) {
+        List<String> names = new ArrayList<>();
+        if (clientPath == null) {
+            return Optional.of(names);
+        }
+        for (String segment : clientPath.split("/")) {
+            if (segment.isEmpty()) {
+                continue;
+            }
+            if (segment.equals(".") || segment.equals("..")
+                    || segment.indexOf('\\') >= 0 || segment.indexOf(':') >= 0
+                    || segment.indexOf('\0') >= 0) {
+                return Optional.empty();
+            }
+            names.add(segment);
+        }
+        return Optional.of(names);
+    }
+}

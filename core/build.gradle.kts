@@ -4,6 +4,7 @@
 // lets every head — the JavaFX application, and the headless ones — carry it.
 plugins {
     `java-library`
+    `java-test-fixtures`
 }
 
 // Exporting packages switches on two lints that judge a module as a published

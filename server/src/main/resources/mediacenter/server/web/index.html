@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aurora</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="title">Aurora</h1>
+  <div id="crumbs"></div>
+</header>
+
+<main>
+  <div id="list" role="listbox" aria-label="Folder"></div>
+  <aside>
+    <div id="poster"><img id="poster-image" alt=""></div>
+    <div id="detail-name"></div>
+    <div id="detail-meta"></div>
+  </aside>
+</main>
+
+<footer>
+  <span><b>&#9650;&#9660;</b> Move</span>
+  <span><b>OK</b> Open / Play</span>
+  <span><b>Back</b> Up</span>
+</footer>
+
+<div id="status" hidden></div>
+
+<div id="dialog" hidden>
+  <div class="dialog-card">
+    <div id="dialog-title"></div>
+    <div id="dialog-options"></div>
+  </div>
+</div>
+
+<div id="player" hidden>
+  <video id="video" playsinline></video>
+  <div id="overlay">
+    <div id="overlay-title"></div>
+    <div id="bar"><div id="bar-fill"></div></div>
+    <div id="overlay-time"></div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
