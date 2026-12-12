@@ -161,7 +161,7 @@ public final class SeriesMatcher {
      * Trailing bracketed years and quality noise mostly dissolve into spaces
      * here; what survives, the edit distance absorbs.
      */
-    static String normalize(String title) {
+    public static String normalize(String title) {
         String normalized = title.toLowerCase(Locale.ROOT)
                 .replaceAll("[^\\p{L}\\p{N}]+", " ")
                 .trim();

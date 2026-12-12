@@ -123,7 +123,7 @@ public final class MovieEvidenceCollector {
      * a title — and only when it could be a release year at all, which is how
      * the 2049 in the middle stays part of the title.
      */
-    static Optional<Integer> yearHintOf(String name) {
+    public static Optional<Integer> yearHintOf(String name) {
         Matcher labelled = LABELLED_YEAR.matcher(name);
         if (labelled.find()) {
             return Optional.of(Integer.parseInt(labelled.group(1)))
@@ -149,7 +149,7 @@ public final class MovieEvidenceCollector {
     }
 
     /** The preview file a ripper leaves beside the film. */
-    static boolean isSample(String videoFileName) {
+    public static boolean isSample(String videoFileName) {
         String base = VideoFiles.withoutExtension(videoFileName).toLowerCase(Locale.ROOT);
         return base.equals("sample") || base.startsWith("sample-") || base.startsWith("sample.")
                 || base.endsWith("-sample") || base.endsWith(".sample");

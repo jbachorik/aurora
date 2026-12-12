@@ -109,7 +109,7 @@ public final class SeriesEvidenceCollector {
     }
 
     /** The number in a season folder's name, or empty when it is not one. */
-    static Optional<Integer> seasonNumberOf(String folderName) {
+    public static Optional<Integer> seasonNumberOf(String folderName) {
         Matcher matcher = SEASON_FOLDER.matcher(folderName.trim());
         if (!matcher.matches()) {
             return Optional.empty();
