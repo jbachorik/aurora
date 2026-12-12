@@ -13,6 +13,7 @@ module media.center.core {
     exports mediacenter.config;
     exports mediacenter.history;
     exports mediacenter.json;
+    exports mediacenter.logging;
     exports mediacenter.media;
     exports mediacenter.scrape;
 }

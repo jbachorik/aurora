@@ -1,4 +1,4 @@
-package mediacenter;
+package mediacenter.logging;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -18,7 +18,8 @@ import java.util.logging.Logger;
  */
 public final class Logging {
 
-    private static final String LOG_FILE_NAME = "application.log";
+    /** The JavaFX application's log; each headless head names its own. */
+    public static final String APPLICATION_LOG_FILE_NAME = "application.log";
     private static final int LOG_FILE_LIMIT_BYTES = 1024 * 1024;
     private static final int LOG_FILE_COUNT = 3;
 
@@ -32,6 +33,16 @@ public final class Logging {
      * @return the log file, when file logging could be set up
      */
     public static Path configure(Path logDirectory) {
+        return configure(logDirectory, APPLICATION_LOG_FILE_NAME);
+    }
+
+    /**
+     * Configures the root logger, writing to a file of the given name — so that
+     * several heads sharing one data directory do not rotate each other's logs.
+     *
+     * @return the log file, when file logging could be set up
+     */
+    public static Path configure(Path logDirectory, String logFileName) {
         Logger root = Logger.getLogger("");
         for (Handler handler : root.getHandlers()) {
             root.removeHandler(handler);
@@ -47,7 +58,7 @@ public final class Logging {
 
         try {
             Files.createDirectories(logDirectory);
-            Path logFile = logDirectory.resolve(LOG_FILE_NAME);
+            Path logFile = logDirectory.resolve(logFileName);
             FileHandler fileHandler = new FileHandler(
                     logFile.toString(), LOG_FILE_LIMIT_BYTES, LOG_FILE_COUNT, true);
             fileHandler.setFormatter(formatter);

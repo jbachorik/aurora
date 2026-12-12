@@ -478,10 +478,11 @@ core/src/main/java/
     mediacenter/config/            ApplicationSettings, SettingsStore, Theme
     mediacenter/history/           PlaybackHistory, HistoryStore
     mediacenter/json/              small JSON reader/writer
+    mediacenter/logging/           the rotating log file every head writes
 
 app/src/main/java/
     module-info.java               module media.center
-    mediacenter/                   Main, MediaCenterApp, Logging
+    mediacenter/                   Main, MediaCenterApp
     mediacenter/ui/                views, shell, tile grid, artwork cache
     mediacenter/ui/components/     tiles, grid, motion, activation gate
     mediacenter/playback/          PlayerLauncher, VlcPlayerLauncher, service

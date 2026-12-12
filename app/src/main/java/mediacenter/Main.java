@@ -6,6 +6,7 @@ import java.util.logging.Logger;
 
 import javafx.application.Application;
 
+import mediacenter.logging.Logging;
 import mediacenter.platform.PlatformServices;
 
 /**
