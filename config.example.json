@@ -1,0 +1,42 @@
+{
+  "mediaRoots": [
+    { "name": "Video", "path": "\\\\nas\\video" }
+  ],
+  "hiddenFolderNames": ["_originals", "_inbox", "@eaDir", "#recycle"],
+  "stateDirectory": "",
+
+  "server": {
+    "bindAddress": "0.0.0.0",
+    "port": 8642,
+    "listingTimeoutSeconds": 4,
+    "listingMaxAgeSeconds": 60
+  },
+
+  "ingest": {
+    "watchedFolders": ["\\\\nas\\homes\\flurbo\\Downloads"],
+    "ingestedFolder": "_ingested",
+
+    "libraryRoot": "\\\\nas\\video",
+    "seriesFolder": "Series",
+    "moviesFolder": "Movies",
+    "excludedFolders": ["camera"],
+    "inboxFolder": "_inbox",
+    "originalsFolder": "_originals",
+
+    "workDirectory": "",
+    "ffmpegPath": "C:\\Program Files\\Universal Media Server\\bin\\ffmpeg.exe",
+    "ffprobePath": "",
+    "ledgerFile": "",
+
+    "stableMinutes": 5,
+    "pollSeconds": 300,
+    "ffmpegTimeoutMinutes": 15,
+    "confidenceThreshold": 0.7,
+
+    "ollamaEndpoint": "https://ollama.com",
+    "ollamaModel": "gpt-oss:20b",
+    "ollamaApiKey": "",
+    "tvdbApiKey": "",
+    "tmdbApiKey": ""
+  }
+}

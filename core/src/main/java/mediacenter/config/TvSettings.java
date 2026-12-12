@@ -1,0 +1,271 @@
+package mediacenter.config;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import mediacenter.json.JsonException;
+import mediacenter.json.JsonFiles;
+import mediacenter.json.JsonValue;
+import mediacenter.json.JsonValue.JsonArray;
+import mediacenter.json.JsonValue.JsonNumber;
+import mediacenter.json.JsonValue.JsonObject;
+import mediacenter.json.JsonValue.JsonString;
+import mediacenter.media.MediaRoot;
+import mediacenter.media.MediaRootType;
+
+/**
+ * What the headless heads are told: where the library is, and how the
+ * television server and the ingest tool should treat it.
+ *
+ * <p>One file for both, because they describe the same library — the server
+ * hides the folders the ingest tool files originals into. Nothing about a
+ * particular house is compiled in: every path, port and endpoint comes from
+ * this file, and what the file leaves out takes the defaults spelled out here.
+ *
+ * <p>Unlike {@code config.json} this file is written by hand and never by the
+ * program, so a broken one is reported and left exactly where it is rather
+ * than moved aside for defaults: a server with no library to show has nothing
+ * to fall back to.
+ *
+ * @param mediaRoots        the folders the server shows, as they are on disk
+ * @param hiddenFolderNames folder names never shown, compared without regard
+ *                          to case; names starting with an underscore are
+ *                          hidden whether listed or not
+ * @param stateDirectory    where watched marks, history and caches are kept
+ */
+public record TvSettings(
+        List<MediaRoot> mediaRoots,
+        Set<String> hiddenFolderNames,
+        Path stateDirectory,
+        Server server,
+        Ingest ingest) {
+
+    public static final String FILE_NAME = "tv.json";
+
+    /**
+     * @param bindAddress    the address to listen on; {@code 0.0.0.0} is every
+     *                       interface
+     * @param listingTimeout how long a request waits for a folder before
+     *                       answering "still loading"
+     * @param listingMaxAge  how long a listing is served from memory before the
+     *                       folder is read again behind it
+     */
+    public record Server(String bindAddress, int port, Duration listingTimeout, Duration listingMaxAge) {
+
+        public static final int DEFAULT_PORT = 8642;
+
+        static Server defaults() {
+            return new Server("0.0.0.0", DEFAULT_PORT, Duration.ofSeconds(4), Duration.ofSeconds(60));
+        }
+    }
+
+    /**
+     * @param watchedFolders       download folders new files are taken from
+     * @param ingestedFolder       where a download's original is moved once it
+     *                             has been filed — resolved against its watched
+     *                             folder, so the move stays on one share
+     * @param libraryRoot          the library new files are filed into
+     * @param seriesFolder         the library folder that holds series
+     * @param moviesFolder         the library folder that holds films
+     * @param excludedFolders      library folders nothing is ever filed into
+     * @param inboxFolder          where a file goes when its place is unclear
+     * @param originalsFolder      where in-place conversion moves the original
+     * @param workDirectory        local scratch space for copies and encodes
+     * @param ffmpeg               the ffmpeg executable
+     * @param ffprobe              the ffprobe executable
+     * @param ledgerFile           the record of what has been processed
+     * @param stableFor            how long a file must have been left alone
+     *                             before it counts as finished downloading
+     * @param pollInterval         how often watch mode looks again
+     * @param ffmpegTimeout        the longest one ffmpeg run may take
+     * @param confidenceThreshold  below this, a destination the model picked
+     *                             is not trusted and the file goes to the inbox
+     * @param scraper              the Ollama endpoint and model, and the
+     *                             metadata database keys
+     */
+    public record Ingest(
+            List<Path> watchedFolders,
+            String ingestedFolder,
+            Path libraryRoot,
+            String seriesFolder,
+            String moviesFolder,
+            List<String> excludedFolders,
+            String inboxFolder,
+            String originalsFolder,
+            Path workDirectory,
+            Optional<Path> ffmpeg,
+            Optional<Path> ffprobe,
+            Path ledgerFile,
+            Duration stableFor,
+            Duration pollInterval,
+            Duration ffmpegTimeout,
+            double confidenceThreshold,
+            ScraperSettings scraper) {
+    }
+
+    public TvSettings {
+        mediaRoots = List.copyOf(mediaRoots);
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String name : hiddenFolderNames) {
+            normalized.add(name.toLowerCase(Locale.ROOT));
+        }
+        hiddenFolderNames = Set.copyOf(normalized);
+    }
+
+    /** Whether a folder of this name is kept out of sight. */
+    public boolean isHidden(String folderName) {
+        return folderName.startsWith("_")
+                || hiddenFolderNames.contains(folderName.toLowerCase(Locale.ROOT));
+    }
+
+    /** Where the file is looked for when no {@code --config} names one. */
+    public static Path defaultFile() {
+        return DataDirectories.defaultDirectory().resolve(FILE_NAME);
+    }
+
+    /**
+     * Reads the file.
+     *
+     * @throws IOException   when it is missing or unreadable
+     * @throws JsonException when it is not valid JSON, or names no media root
+     */
+    public static TvSettings read(Path file) throws IOException, JsonException {
+        JsonObject document = JsonFiles.readObject(file)
+                .orElseThrow(() -> new IOException("There is no configuration at " + file));
+        return fromJson(document, DataDirectories.defaultDirectory());
+    }
+
+    /**
+     * @param defaultStateDirectory used when the document names no state
+     *                              directory of its own
+     */
+    public static TvSettings fromJson(JsonObject document, Path defaultStateDirectory) throws JsonException {
+        List<MediaRoot> roots = new ArrayList<>();
+        for (JsonObject item : document.objectArray("mediaRoots")) {
+            Optional<String> path = item.nonBlankString("path");
+            if (path.isEmpty()) {
+                continue;
+            }
+            Path location = Path.of(path.get());
+            String name = item.nonBlankString("name").orElseGet(() -> fallbackName(location));
+            MediaRootType type = item.string("type").flatMap(MediaRootType::parse).orElse(MediaRootType.GENERAL);
+            roots.add(new MediaRoot(name, name, location, type));
+        }
+        if (roots.isEmpty()) {
+            throw new JsonException("The configuration names no media root (\"mediaRoots\")");
+        }
+        Path stateDirectory = document.nonBlankString("stateDirectory")
+                .map(Path::of)
+                .orElse(defaultStateDirectory);
+        return new TvSettings(
+                roots,
+                new LinkedHashSet<>(strings(document, "hiddenFolderNames")),
+                stateDirectory,
+                readServer(object(document, "server")),
+                readIngest(object(document, "ingest"), roots.getFirst().path(), stateDirectory));
+    }
+
+    private static Server readServer(JsonObject document) {
+        Server defaults = Server.defaults();
+        return new Server(
+                document.nonBlankString("bindAddress").orElse(defaults.bindAddress()),
+                document.longValue("port").map(Long::intValue).filter(port -> port >= 0 && port <= 65535)
+                        .orElse(defaults.port()),
+                seconds(document, "listingTimeoutSeconds", defaults.listingTimeout()),
+                seconds(document, "listingMaxAgeSeconds", defaults.listingMaxAge()));
+    }
+
+    private static Ingest readIngest(JsonObject document, Path firstRoot, Path stateDirectory) {
+        ScraperSettings scraper = new ScraperSettings(
+                true,
+                document.nonBlankString("tvdbApiKey"),
+                document.nonBlankString("tmdbApiKey"),
+                document.nonBlankString("ollamaEndpoint").orElse(null),
+                document.nonBlankString("ollamaApiKey"),
+                document.nonBlankString("ollamaModel").orElse(null));
+        Optional<Path> ffmpeg = document.nonBlankString("ffmpegPath").map(Path::of);
+        Optional<Path> ffprobe = document.nonBlankString("ffprobePath").map(Path::of)
+                .or(() -> ffmpeg.map(TvSettings::probeBeside));
+        return new Ingest(
+                strings(document, "watchedFolders").stream().map(Path::of).toList(),
+                document.nonBlankString("ingestedFolder").orElse("_ingested"),
+                document.nonBlankString("libraryRoot").map(Path::of).orElse(firstRoot),
+                document.nonBlankString("seriesFolder").orElse("Series"),
+                document.nonBlankString("moviesFolder").orElse("Movies"),
+                strings(document, "excludedFolders"),
+                document.nonBlankString("inboxFolder").orElse("_inbox"),
+                document.nonBlankString("originalsFolder").orElse("_originals"),
+                document.nonBlankString("workDirectory").map(Path::of)
+                        .orElseGet(() -> Path.of(System.getProperty("java.io.tmpdir"), "aurora-ingest")),
+                ffmpeg,
+                ffprobe,
+                document.nonBlankString("ledgerFile").map(Path::of)
+                        .orElseGet(() -> stateDirectory.resolve("ingest-ledger.json")),
+                minutes(document, "stableMinutes", Duration.ofMinutes(5)),
+                seconds(document, "pollSeconds", Duration.ofMinutes(5)),
+                minutes(document, "ffmpegTimeoutMinutes", Duration.ofMinutes(15)),
+                number(document, "confidenceThreshold").filter(value -> value >= 0 && value <= 1).orElse(0.7),
+                scraper);
+    }
+
+    /** {@code ffprobe} ships in the same folder as {@code ffmpeg}, under the same extension. */
+    private static Path probeBeside(Path ffmpeg) {
+        String name = ffmpeg.getFileName().toString();
+        String probe = name.toLowerCase(Locale.ROOT).endsWith(".exe") ? "ffprobe.exe" : "ffprobe";
+        return ffmpeg.resolveSibling(probe);
+    }
+
+    private static String fallbackName(Path location) {
+        Path name = location.getFileName();
+        return name == null ? location.toString() : name.toString();
+    }
+
+    // -- reading ---------------------------------------------------------------
+
+    private static JsonObject object(JsonObject document, String key) {
+        return document.get(key)
+                .flatMap(value -> value instanceof JsonObject object
+                        ? Optional.of(object)
+                        : Optional.<JsonObject>empty())
+                .orElseGet(() -> new JsonObject(Map.of()));
+    }
+
+    private static List<String> strings(JsonObject document, String key) {
+        List<String> values = new ArrayList<>();
+        Optional<JsonValue> array = document.get(key);
+        if (array.isPresent() && array.get() instanceof JsonArray(List<JsonValue> elements)) {
+            for (JsonValue element : elements) {
+                if (element instanceof JsonString(String text) && !text.isBlank()) {
+                    values.add(text.trim());
+                }
+            }
+        }
+        return values;
+    }
+
+    private static Optional<Double> number(JsonObject document, String key) {
+        return document.get(key).flatMap(value -> value instanceof JsonNumber(double number)
+                ? Optional.of(number)
+                : Optional.<Double>empty());
+    }
+
+    private static Duration seconds(JsonObject document, String key, Duration fallback) {
+        return number(document, key).filter(value -> value > 0)
+                .map(value -> Duration.ofMillis(Math.round(value * 1000)))
+                .orElse(fallback);
+    }
+
+    private static Duration minutes(JsonObject document, String key, Duration fallback) {
+        return number(document, key).filter(value -> value >= 0)
+                .map(value -> Duration.ofMillis(Math.round(value * 60_000)))
+                .orElse(fallback);
+    }
+}

@@ -1,0 +1,139 @@
+package mediacenter.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import mediacenter.json.Json;
+import mediacenter.json.JsonException;
+
+class TvSettingsTest {
+
+    private static final Path STATE = Path.of("state");
+
+    @Test
+    @DisplayName("a file naming only a media root gets every default")
+    void defaultsFillInWhatIsLeftOut() throws JsonException {
+        TvSettings settings = TvSettings.fromJson(
+                Json.parseObject("{\"mediaRoots\":[{\"path\":\"library\"}]}"), STATE);
+
+        assertEquals(List.of(Path.of("library")), settings.mediaRoots().stream().map(root -> root.path()).toList());
+        assertEquals("library", settings.mediaRoots().getFirst().displayName());
+        assertEquals(STATE, settings.stateDirectory());
+        assertEquals("0.0.0.0", settings.server().bindAddress());
+        assertEquals(8642, settings.server().port());
+        assertEquals(Path.of("library"), settings.ingest().libraryRoot());
+        assertEquals(STATE.resolve("ingest-ledger.json"), settings.ingest().ledgerFile());
+        assertEquals("_inbox", settings.ingest().inboxFolder());
+        assertEquals(Duration.ofMinutes(15), settings.ingest().ffmpegTimeout());
+        assertEquals(ScraperSettings.DEFAULT_OLLAMA_ENDPOINT, settings.ingest().scraper().ollamaEndpoint());
+        assertEquals(ScraperSettings.DEFAULT_OLLAMA_MODEL, settings.ingest().scraper().ollamaModel());
+        assertTrue(settings.ingest().ffmpeg().isEmpty());
+    }
+
+    @Test
+    void everythingCanBeSet() throws JsonException {
+        TvSettings settings = TvSettings.fromJson(Json.parseObject("""
+                {
+                  "mediaRoots": [{"name": "Films", "path": "a"}, {"name": "Shows", "path": "b", "type": "tv"}],
+                  "hiddenFolderNames": ["@eaDir", "#recycle"],
+                  "stateDirectory": "elsewhere",
+                  "server": {"bindAddress": "127.0.0.1", "port": 9000, "listingTimeoutSeconds": 1.5},
+                  "ingest": {
+                    "watchedFolders": ["downloads", "more"],
+                    "libraryRoot": "b",
+                    "excludedFolders": ["camera"],
+                    "ffmpegPath": "tools/ffmpeg.exe",
+                    "stableMinutes": 0,
+                    "confidenceThreshold": 0.5,
+                    "ollamaEndpoint": "http://localhost:11434",
+                    "ollamaModel": "llama3.2",
+                    "tmdbApiKey": " key "
+                  }
+                }
+                """), STATE);
+
+        assertEquals(2, settings.mediaRoots().size());
+        assertEquals(Path.of("elsewhere"), settings.stateDirectory());
+        assertEquals("127.0.0.1", settings.server().bindAddress());
+        assertEquals(9000, settings.server().port());
+        assertEquals(Duration.ofMillis(1500), settings.server().listingTimeout());
+        assertEquals(List.of(Path.of("downloads"), Path.of("more")), settings.ingest().watchedFolders());
+        assertEquals(Path.of("b"), settings.ingest().libraryRoot());
+        assertEquals(List.of("camera"), settings.ingest().excludedFolders());
+        assertEquals(Optional.of(Path.of("tools/ffmpeg.exe")), settings.ingest().ffmpeg());
+        assertEquals(Optional.of(Path.of("tools/ffprobe.exe")), settings.ingest().ffprobe());
+        assertEquals(Duration.ZERO, settings.ingest().stableFor());
+        assertEquals(0.5, settings.ingest().confidenceThreshold());
+        assertEquals("llama3.2", settings.ingest().scraper().ollamaModel());
+        assertEquals(Optional.of("key"), settings.ingest().scraper().tmdbApiKey());
+        assertEquals(Path.of("elsewhere", "ingest-ledger.json"), settings.ingest().ledgerFile());
+    }
+
+    @Test
+    @DisplayName("underscore folders are hidden unasked; configured names are hidden whatever their case")
+    void hiddenFolders() throws JsonException {
+        TvSettings settings = TvSettings.fromJson(Json.parseObject(
+                "{\"mediaRoots\":[{\"path\":\"x\"}],\"hiddenFolderNames\":[\"@eaDir\",\"#recycle\"]}"), STATE);
+
+        assertTrue(settings.isHidden("_originals"));
+        assertTrue(settings.isHidden("_anything"));
+        assertTrue(settings.isHidden("@EADIR"));
+        assertTrue(settings.isHidden("#recycle"));
+        assertFalse(settings.isHidden("Movies"));
+        assertFalse(settings.isHidden("camera"));
+    }
+
+    @Test
+    void aFileWithoutAMediaRootIsRefused(@TempDir Path temp) throws IOException {
+        assertThrows(JsonException.class,
+                () -> TvSettings.fromJson(Json.parseObject("{\"mediaRoots\":[]}"), STATE));
+        assertThrows(IOException.class, () -> TvSettings.read(temp.resolve("missing.json")));
+
+        Path broken = temp.resolve("tv.json");
+        Files.writeString(broken, "{ not json");
+        assertThrows(JsonException.class, () -> TvSettings.read(broken));
+        // A hand-written file is never moved aside behind its author's back.
+        assertTrue(Files.exists(broken));
+    }
+
+    @Test
+    @DisplayName("the example shipped in the repository is a valid configuration")
+    void theShippedExampleParses() throws IOException, JsonException {
+        Path example = Path.of("..", "config.example.json");
+        TvSettings settings = TvSettings.fromJson(Json.parseObject(Files.readString(example)), STATE);
+
+        assertEquals(1, settings.mediaRoots().size());
+        assertEquals(8642, settings.server().port());
+        assertEquals(1, settings.ingest().watchedFolders().size());
+        assertEquals(List.of("camera"), settings.ingest().excludedFolders());
+        assertTrue(settings.isHidden("@eaDir"));
+        assertEquals(STATE, settings.stateDirectory());
+    }
+
+    @Test
+    void theDataDirectoryFollowsThePlatform() {
+        assertEquals(Path.of("R", "SimpleMediaCenter"),
+                DataDirectories.resolve("Windows 11", name -> name.equals("APPDATA") ? "R" : null, "home"));
+        assertEquals(Path.of("home", "AppData", "Roaming", "SimpleMediaCenter"),
+                DataDirectories.resolve("Windows 11", name -> null, "home"));
+        assertEquals(Path.of("home", "Library", "Application Support", "SimpleMediaCenter"),
+                DataDirectories.resolve("Mac OS X", name -> "ignored", "home"));
+        assertEquals(Path.of("xdg", "SimpleMediaCenter"),
+                DataDirectories.resolve("Linux", name -> name.equals("XDG_CONFIG_HOME") ? "xdg" : null, "home"));
+        assertEquals(Path.of("home", ".config", "SimpleMediaCenter"),
+                DataDirectories.resolve("Linux", name -> null, "home"));
+    }
+}
