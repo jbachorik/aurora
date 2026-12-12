@@ -464,11 +464,12 @@ JavaFX Media Center
         +-- PlatformServices ....... VLC discovery, sleep, data directory
 ```
 
-Two Gradle subprojects, each a Java module. `core` is everything that knows
+Four Gradle subprojects, each a Java module. `core` is everything that knows
 about media but not about screens, and depends on nothing but the JDK; `app` is
-the JavaFX media center and everything that packages it. The root build file
-holds only what both share: the Java release, the compiler flags and the test
-setup.
+the JavaFX media center and everything that packages it; `server` and `ingest`
+are the two headless programs described under *Playing on a television*, each
+depending on `core` alone. The root build file holds only what all share: the
+Java release, the compiler flags and the test setup.
 
 ```
 core/src/main/java/
@@ -816,10 +817,90 @@ playback lifecycle through a fake `PlayerLauncher`. They never need a NAS or a
 real VLC installation.
 
 
+Playing on a television, without the JavaFX application
+-------------------------------------------------------
+
+Two headless programs share the application's non-UI code (the `core`
+module). Neither has a settings screen: both read one hand-written file,
+`tv.json`, from the data directory — `%APPDATA%\SimpleMediaCenter` on Windows,
+`~/.config/SimpleMediaCenter` on Linux — or from wherever `--config <file>`
+points. [`config.example.json`](config.example.json) lists every key.
+
+### The television server
+
+```bash
+./gradlew :server:installDist
+server/build/install/aurora-tv-server/bin/aurora-tv-server --config tv.json
+```
+
+An HTTP server (port 8642 by default) that shows the library exactly as the
+folders are on disk and lets a television's browser play the files directly.
+Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
+plays, Back goes up.
+
+It never converts anything. A file is offered for playing when it is an MP4
+with H.264 or HEVC video, AAC audio and its index in front; every other video
+is listed, greyed, as not converted. Whether a file qualifies is read from its
+header in the background and remembered, so a slow share delays a badge, never
+a page.
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork |
+| `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
+| `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
+| `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
+
+Folders whose names start with `_`, and the names under `hiddenFolderNames`,
+are not listed. Watched marks live in the same `watched.json` the JavaFX
+application uses; resume positions are stored in `history.json`, which the
+application reads and preserves. There is no authentication: it is meant for
+a home network.
+
+### The ingest tool
+
+```bash
+./gradlew :ingest:installDist
+ingest/build/install/aurora-ingest/bin/aurora-ingest --config tv.json --dry-run
+```
+
+Takes finished downloads from the watched folders, works out what each is,
+converts it to what the server plays, and files it into the library's existing
+folders. This is the only place ffmpeg is used.
+
+- **Identification** uses the scraper's parts: the episode tag and the name,
+  the language model when one is configured, a metadata database when a key is.
+- **Destination** comes from the folders that exist. An episode of a series
+  that already has a folder goes into it, into its season, with no model
+  involved. For anything else the model is shown the existing category folders
+  and asked to pick; below `confidenceThreshold`, or with no model, the file
+  goes to the library's `_inbox`. Folders under `excludedFolders` are never a
+  destination.
+- **Conversion** does as little as needed: H.264/HEVC video is copied into an
+  MP4 and only non-AAC audio re-encoded; other video is encoded with QuickSync
+  (`h264_qsv`). A source ffmpeg chokes on is retried tolerantly in software and
+  accepted when at least 85 % of its running time survives, flagged *partial*
+  in the ledger. The source is copied to the local work directory first, every
+  ffmpeg run has a time limit, and the output's duration is checked against the
+  source's. `.srt` files beside the video become `.vtt` beside the MP4.
+- **Nothing is deleted or overwritten.** The converted file is written as
+  `.part` and renamed; the download is then moved to `_ingested` inside its
+  watched folder. If it is still in use it stays, and later runs try again.
+- A JSON **ledger** in the state directory keeps anything from being ingested
+  twice.
+
+| Option | Meaning |
+| --- | --- |
+| `--dry-run` | print identification, destination and conversion per file; touch nothing |
+| `--watch` | keep running, looking again every `pollSeconds` |
+| `<path>…` | ingest these files or folders instead of the watched ones |
+| `--in-place <dir>` | convert library files where they are; originals go to `_originals/<same path>` |
+
+
 Not implemented on purpose
 --------------------------
 
-No online metadata or scraping, no Plex/Jellyfin/DLNA, no SMB client, no
+In the JavaFX application: no Plex/Jellyfin/DLNA, no SMB client, no
 transcoding, no subtitle downloading, no user accounts, and no exact
 resume-position tracking — VLC handles its own resume. Series parsing, search
 and favourites are possible later additions.
