@@ -1,4 +1,4 @@
-package mediacenter.playback.cache;
+package mediacenter.media;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;

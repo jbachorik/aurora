@@ -26,7 +26,7 @@ import mediacenter.history.WatchedStore;
 import mediacenter.history.WatchedVideos;
 import mediacenter.playback.PlaybackResult;
 import mediacenter.playback.PlaybackService;
-import mediacenter.playback.cache.MediaDurations.VideoHeader;
+import mediacenter.media.MediaDurations.VideoHeader;
 import mediacenter.playback.cache.PlaybackPreparer.BufferingControl;
 
 /**

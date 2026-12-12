@@ -16,8 +16,9 @@ import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import mediacenter.media.MediaDurations;
+import mediacenter.media.MediaDurations.VideoHeader;
 import mediacenter.playback.PlayablePaths;
-import mediacenter.playback.cache.MediaDurations.VideoHeader;
 import mediacenter.playback.cache.MediaMirror.MirrorTask;
 
 /**

@@ -1,4 +1,4 @@
-package mediacenter.playback.cache;
+package mediacenter.media;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -16,7 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import mediacenter.playback.cache.MediaDurations.VideoHeader;
+import mediacenter.media.MediaDurations.VideoHeader;
 
 class MediaDurationsTest {
 

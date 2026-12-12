@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import mediacenter.playback.PlayablePaths;
-import mediacenter.playback.cache.MediaDurations.VideoHeader;
+import mediacenter.media.MediaDurations.VideoHeader;
 import mediacenter.playback.cache.PlaybackPreparer.BufferingControl;
 import mediacenter.playback.cache.PlaybackPreparer.BufferingProgress;
 import mediacenter.playback.cache.PlaybackPreparer.Prepared;
