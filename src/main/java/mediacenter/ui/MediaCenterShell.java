@@ -59,7 +59,7 @@ import mediacenter.remote.RemoteKiosk;
 import mediacenter.history.PlaybackHistory;
 import mediacenter.history.WatchedService;
 import mediacenter.scrape.ScrapeService;
-import mediacenter.scrape.VlcDurationProbe;
+import mediacenter.playback.vlc.VlcDurationProbe;
 import mediacenter.ui.components.ArtworkCache;
 import mediacenter.ui.components.Motion;
 

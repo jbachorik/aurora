@@ -1,4 +1,4 @@
-package mediacenter.scrape;
+package mediacenter.playback.vlc;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -9,8 +9,7 @@ import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import mediacenter.playback.vlc.LibVlc;
-import mediacenter.playback.vlc.VlcEngine;
+import mediacenter.scrape.MediaDurationProbe;
 
 /**
  * Reads a video's running time through libVLC, without playing a frame of it.
