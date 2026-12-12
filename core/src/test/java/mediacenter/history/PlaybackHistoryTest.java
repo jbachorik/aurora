@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -145,5 +146,53 @@ class PlaybackHistoryTest {
 
         assertEquals(1, history.entries().size());
         assertEquals("Ok", history.entries().getFirst().displayTitle());
+    }
+
+    @Test
+    @DisplayName("a resume point is stored, read back, and survives a launch that knows no position")
+    void resumePointsAreKept(@TempDir Path temp) {
+        Path film = Path.of("/media/Dune.mp4");
+        PlaybackHistory history = new PlaybackHistory();
+        history.recordProgress(film, "Dune", BASE, Optional.of(ResumePoint.ofSeconds(1500, 9300)));
+
+        // What the JavaFX application does when it hands the file to VLC.
+        history.record(film, "Dune", BASE.plusSeconds(60));
+        assertEquals(Optional.of(ResumePoint.ofSeconds(1500, 9300)), history.resume(film));
+
+        HistoryStore store = new HistoryStore(temp);
+        assertTrue(store.save(history));
+        PlaybackHistory reloaded = store.load();
+        assertEquals(Optional.of(ResumePoint.ofSeconds(1500, 9300)), reloaded.resume(film));
+        assertEquals(BASE.plusSeconds(60), reloaded.entries().getFirst().lastPlayed());
+
+        reloaded.recordProgress(film, "Dune", BASE.plusSeconds(120), Optional.empty());
+        assertTrue(reloaded.resume(film).isEmpty());
+        assertTrue(reloaded.resume(Path.of("/media/unknown.mp4")).isEmpty());
+    }
+
+    @Test
+    @DisplayName("a history file written before resume points existed still loads, and is written unchanged")
+    void filesWithoutResumePointsStayAsTheyWere(@TempDir Path temp) throws Exception {
+        String before = "{\"entries\":[{\"path\":\"/media/a.mkv\",\"title\":\"A\","
+                + "\"lastPlayed\":\"2026-01-01T20:00:00Z\"}]}";
+        HistoryStore store = new HistoryStore(temp);
+        Files.writeString(store.file(), before);
+
+        PlaybackHistory history = store.load();
+        assertEquals(1, history.entries().size());
+        assertTrue(history.entries().getFirst().resume().isEmpty());
+
+        assertTrue(store.save(history));
+        String after = Files.readString(store.file());
+        assertFalse(after.contains("position"));
+        assertFalse(after.contains("duration"));
+    }
+
+    @Test
+    void ninetyPercentCountsAsWatched() {
+        assertFalse(ResumePoint.ofSeconds(89, 100).countsAsWatched());
+        assertTrue(ResumePoint.ofSeconds(90, 100).countsAsWatched());
+        // An unknown duration can never be "nearly finished".
+        assertFalse(ResumePoint.ofSeconds(500, 0).countsAsWatched());
     }
 }

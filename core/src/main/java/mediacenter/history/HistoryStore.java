@@ -16,6 +16,7 @@ import mediacenter.json.JsonException;
 import mediacenter.json.JsonFiles;
 import mediacenter.json.JsonValue;
 import mediacenter.json.JsonValue.JsonArray;
+import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
 
@@ -72,6 +73,12 @@ public final class HistoryStore {
             members.put("path", new JsonString(entry.mediaPath().toString()));
             members.put("title", new JsonString(entry.displayTitle()));
             members.put("lastPlayed", new JsonString(entry.lastPlayed().toString()));
+            // Seconds, and only where a position is known: a file written
+            // without them is exactly the file older versions wrote and read.
+            entry.resume().ifPresent(resume -> {
+                members.put("position", new JsonNumber(resume.positionSeconds()));
+                members.put("duration", new JsonNumber(resume.durationSeconds()));
+            });
             items.add(new JsonObject(members));
         }
         Map<String, JsonValue> document = new LinkedHashMap<>();
@@ -96,7 +103,23 @@ public final class HistoryStore {
         Instant lastPlayed = document.nonBlankString("lastPlayed")
                 .flatMap(HistoryStore::parseInstant)
                 .orElse(Instant.EPOCH);
-        return Optional.of(new PlaybackHistoryEntry(Path.of(path.get()), title, lastPlayed));
+        return Optional.of(new PlaybackHistoryEntry(
+                Path.of(path.get()), title, lastPlayed, readResume(document)));
+    }
+
+    private static Optional<ResumePoint> readResume(JsonObject document) {
+        Optional<Double> position = number(document, "position");
+        Optional<Double> duration = number(document, "duration");
+        if (position.isEmpty() || duration.isEmpty() || position.get() < 0 || duration.get() < 0) {
+            return Optional.empty();
+        }
+        return Optional.of(ResumePoint.ofSeconds(position.get(), duration.get()));
+    }
+
+    private static Optional<Double> number(JsonObject document, String key) {
+        return document.get(key).flatMap(value -> value instanceof JsonNumber(double number)
+                ? Optional.of(number)
+                : Optional.<Double>empty());
     }
 
     private static Optional<Instant> parseInstant(String text) {

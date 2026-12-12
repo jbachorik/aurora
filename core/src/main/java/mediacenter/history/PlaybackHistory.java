@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Most-recently-played-first list of launched media, bounded so the file stays
@@ -34,11 +35,41 @@ public final class PlaybackHistory {
         return history;
     }
 
-    /** Records a playback, moving an already-known path back to the front. */
+    /**
+     * Records a playback, moving an already-known path back to the front.
+     *
+     * <p>A resume point the path already carried is kept: this is the launch
+     * of a player that will not say where it stopped, which is no reason to
+     * forget what another player learned.
+     */
     public synchronized void record(Path mediaPath, String displayTitle, Instant timestamp) {
+        Optional<ResumePoint> known = resume(mediaPath);
         entries.removeIf(entry -> entry.mediaPath().equals(mediaPath));
-        entries.addFirst(new PlaybackHistoryEntry(mediaPath, displayTitle, timestamp));
+        entries.addFirst(new PlaybackHistoryEntry(mediaPath, displayTitle, timestamp, known));
         trim();
+    }
+
+    /**
+     * Records how far a viewing has got, moving the path to the front.
+     *
+     * @param resume where it stopped; empty forgets the position, which is
+     *               what finishing a video does
+     */
+    public synchronized void recordProgress(
+            Path mediaPath, String displayTitle, Instant timestamp, Optional<ResumePoint> resume) {
+        entries.removeIf(entry -> entry.mediaPath().equals(mediaPath));
+        entries.addFirst(new PlaybackHistoryEntry(mediaPath, displayTitle, timestamp, resume));
+        trim();
+    }
+
+    /** Where the last viewing of this file stopped, when that is known. */
+    public synchronized Optional<ResumePoint> resume(Path mediaPath) {
+        for (PlaybackHistoryEntry entry : entries) {
+            if (entry.mediaPath().equals(mediaPath)) {
+                return entry.resume();
+            }
+        }
+        return Optional.empty();
     }
 
     /**
@@ -51,7 +82,8 @@ public final class PlaybackHistory {
         for (int i = 0; i < entries.size(); i++) {
             PlaybackHistoryEntry entry = entries.get(i);
             if (entry.mediaPath().equals(from)) {
-                entries.set(i, new PlaybackHistoryEntry(to, entry.displayTitle(), entry.lastPlayed()));
+                entries.set(i, new PlaybackHistoryEntry(
+                        to, entry.displayTitle(), entry.lastPlayed(), entry.resume()));
                 return true;
             }
         }
