@@ -75,6 +75,22 @@ final class ViewingState {
         return watched.isWatched(video);
     }
 
+    /**
+     * Carries the watched mark and the resume point of a file over to the one
+     * that took its place.
+     */
+    synchronized void move(Path from, Path to) {
+        refresh();
+        if (history.move(from, to)) {
+            historyStore.save(history);
+            historyStamp = stamp(historyStore.file());
+        }
+        if (watched.move(from, to)) {
+            watchedStore.save(watched);
+            watchedStamp = stamp(watchedStore.file());
+        }
+    }
+
     /** Picks up what another head wrote since the files were last read here. */
     private void refresh() {
         FileTime watchedNow = stamp(watchedStore.file());

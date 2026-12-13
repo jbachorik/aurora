@@ -36,6 +36,10 @@ public final class FakeFfmpeg implements Converter.Tools {
     public int mkvAudioTracks = 1;
     /** Subtitle tracks of an MKV source, as codec names. */
     public List<String> mkvSubtitles = List.of();
+    /** What a decoding pass (output "-") exits with. */
+    public int decodeExit;
+    /** What the live run writes as the finished file. */
+    public byte[] outputBytes = "converted".getBytes(StandardCharsets.UTF_8);
     /** When set, a live run waits for it before finishing, so a test can look at it mid-way. */
     public CountDownLatch holdLive;
 
@@ -91,6 +95,11 @@ public final class FakeFfmpeg implements Converter.Tools {
         boolean live;
         synchronized (this) {
             commands.add(List.copyOf(command));
+            if (command.getLast().equals("-")) {
+                // A decoding pass, which writes nothing and changes nothing.
+                Files.writeString(log, "pretend ffmpeg\n", StandardCharsets.UTF_8);
+                return Optional.of(decodeExit);
+            }
             lastWasTolerant = command.contains("ignore_err");
             String source = command.get(command.indexOf("-i") + 1);
             lastSourceAudioTracks = source.endsWith(".mkv") ? mkvAudioTracks : 1;
@@ -130,7 +139,7 @@ public final class FakeFfmpeg implements Converter.Tools {
         if (exit == 0) {
             Files.writeString(directory.resolve(ConversionPlan.LIVE_PLAYLIST), "#EXT-X-ENDLIST\n",
                     StandardCharsets.UTF_8, StandardOpenOption.APPEND);
-            Files.writeString(directory.resolve(ConversionPlan.LIVE_OUTPUT), "converted", StandardCharsets.UTF_8);
+            Files.write(directory.resolve(ConversionPlan.LIVE_OUTPUT), outputBytes);
         }
         return Optional.of(exit);
     }

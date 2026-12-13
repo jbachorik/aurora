@@ -9,8 +9,10 @@ import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,6 +22,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -28,6 +32,10 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
 import mediacenter.config.TvSettings;
+import mediacenter.convert.ConversionPlan;
+import mediacenter.convert.Converter;
+import mediacenter.convert.FfmpegTools;
+import mediacenter.convert.MediaProbe;
 import mediacenter.history.ResumePoint;
 import mediacenter.json.Json;
 import mediacenter.json.JsonException;
@@ -71,6 +79,9 @@ public final class TvServer implements AutoCloseable {
 
     private static final int MAX_REQUEST_BYTES = 16 * 1024;
 
+    /** Where the conversions' swaps under way are written down, in the state directory. */
+    static final String CONVERSION_JOURNAL = "tv-conversions.json";
+
     /** Bytes moved per read. Large enough to be efficient, small enough that a film never sits in memory. */
     private static final int COPY_BUFFER_BYTES = 256 * 1024;
 
@@ -87,6 +98,8 @@ public final class TvServer implements AutoCloseable {
             Map.entry("js", "text/javascript; charset=utf-8"),
             Map.entry("css", "text/css; charset=utf-8"),
             Map.entry("mp4", "video/mp4"),
+            Map.entry("m3u8", "application/vnd.apple.mpegurl"),
+            Map.entry("m4s", "video/iso.segment"),
             Map.entry("m4v", "video/mp4"),
             Map.entry("mov", "video/quicktime"),
             Map.entry("mkv", "video/x-matroska"),
@@ -110,18 +123,30 @@ public final class TvServer implements AutoCloseable {
     private final Listings listings;
     private final MediaFacts facts;
     private final ViewingState viewing;
+    private final Conversions conversions;
 
     public TvServer(TvSettings settings) throws IOException {
         this(settings,
                 new Listings(settings::isHidden, settings.server().listingTimeout(), settings.server().listingMaxAge()),
-                new MediaFacts(settings.stateDirectory().resolve("tv-media-facts.json")));
+                new MediaFacts(settings.stateDirectory().resolve("tv-media-facts.json")),
+                replaced -> new Conversions(settings.conversion(),
+                        settings.stateDirectory().resolve(CONVERSION_JOURNAL), tools(settings), replaced));
     }
 
-    TvServer(TvSettings settings, Listings listings, MediaFacts facts) throws IOException {
+    /**
+     * @param conversions makes the conversion manager, given what to do when
+     *                    a converted file has taken another's place
+     */
+    TvServer(TvSettings settings, Listings listings, MediaFacts facts,
+            Function<BiConsumer<Path, Path>, Conversions> conversions) throws IOException {
         this.library = new Library(settings);
         this.listings = listings;
         this.facts = facts;
         this.viewing = new ViewingState(settings.stateDirectory());
+        this.conversions = conversions.apply((from, to) -> {
+            viewing.move(from, to);
+            listings.forget(from.getParent());
+        });
         this.server = HttpServer.create(
                 new InetSocketAddress(settings.server().bindAddress(), settings.server().port()), 0);
         server.setExecutor(executor);
@@ -130,6 +155,27 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/progress", guarded(this::handleProgress));
         server.createContext("/media", guarded(this::handleMedia));
         server.createContext("/art", guarded(this::handleArtwork));
+        server.createContext("/api/convert", guarded(this::handleConvert));
+        server.createContext("/live/", guarded(this::handleLive));
+    }
+
+    private static Converter.Tools tools(TvSettings settings) {
+        Optional<Path> ffprobe = settings.conversion().ffprobe();
+        if (ffprobe.isPresent()) {
+            return new FfmpegTools(ffprobe.get());
+        }
+        return new Converter.Tools() {
+            @Override
+            public MediaProbe probe(Path file) throws IOException {
+                throw new IOException("ffprobe is not configured");
+            }
+
+            @Override
+            public Optional<Integer> run(List<String> command, Path directory, Duration timeout, Path log)
+                    throws IOException {
+                throw new IOException("ffmpeg is not configured");
+            }
+        };
     }
 
     public void start() {
@@ -146,6 +192,7 @@ public final class TvServer implements AutoCloseable {
     public void close() {
         server.stop(0);
         executor.shutdownNow();
+        conversions.close();
         listings.close();
         facts.close();
     }
@@ -256,6 +303,10 @@ public final class TvServer implements AutoCloseable {
         members.put("duration", fact.flatMap(Fact::duration)
                 .<JsonValue>map(duration -> new JsonNumber(duration.toMillis() / 1000.0))
                 .orElse(JsonNull.INSTANCE));
+        boolean convertible = fact.map(known -> !known.ready()).orElse(false)
+                && conversions.allows(library.withinRoot(childPath), entry.name());
+        members.put("convertible", new JsonBoolean(convertible));
+        conversions.status(file).ifPresent(status -> members.put("conversion", conversionJson(status, folder)));
         members.put("watched", new JsonBoolean(viewing.isWatched(file)));
         members.put("resume", viewing.resume(file).<JsonValue>map(TvServer::resumeJson).orElse(JsonNull.INSTANCE));
         members.put("art", new JsonString("/art?path=" + encode(childPath)));
@@ -327,14 +378,108 @@ public final class TvServer implements AutoCloseable {
             respondJson(exchange, 400, error("position and duration are seconds, and not negative"));
             return;
         }
+        // A video converted while it was being watched reports under its old
+        // name until the page is told the new one.
+        Path video = conversions.replacement(location.get().path()).orElse(location.get().path());
         boolean watched = viewing.report(
-                location.get().path(),
+                video,
                 DisplayNames.forFileName(location.get().name()),
                 ResumePoint.ofSeconds(position.get(), duration.get()));
         Map<String, JsonValue> body = new LinkedHashMap<>();
         body.put("ok", new JsonBoolean(true));
         body.put("watched", new JsonBoolean(watched));
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    // -- conversion ----------------------------------------------------------------
+
+    /**
+     * {@code GET ?path=} says how the conversion of a video is going;
+     * {@code POST {"path": …}} starts it, or answers for the one under way.
+     */
+    private void handleConvert(HttpExchange exchange) throws IOException {
+        String path;
+        boolean start = exchange.getRequestMethod().equals("POST");
+        if (start) {
+            try {
+                byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+                path = Json.parseObject(new String(bytes, StandardCharsets.UTF_8)).string("path").orElse("");
+            } catch (JsonException e) {
+                respondJson(exchange, 400, error("Send {\"path\": …}"));
+                return;
+            }
+        } else if (isRead(exchange)) {
+            path = query(exchange).getOrDefault("path", "");
+        } else {
+            respondJson(exchange, 405, error("Use GET or POST"));
+            return;
+        }
+        Optional<Location> location = library.resolve(path);
+        if (location.isEmpty() || location.get().root() || !VideoFiles.isVideoFileName(location.get().name())) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        Location video = location.get();
+        Location folder = library.resolve(video.parent().orElse("")).orElse(video);
+        if (!start) {
+            Optional<Conversions.Status> status = conversions.status(video.path());
+            if (status.isEmpty()) {
+                respondJson(exchange, 404, error("This video is not being converted"));
+                return;
+            }
+            respondJson(exchange, 200, conversionJson(status.get(), folder));
+            return;
+        }
+        if (!conversions.allows(library.withinRoot(video.relative()), video.name())) {
+            respondJson(exchange, 403, error("Converting is switched off for this video"));
+            return;
+        }
+        if (!Files.isRegularFile(video.path())) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        respondJson(exchange, 200, conversionJson(conversions.request(video.path()), folder));
+    }
+
+    private static JsonObject conversionJson(Conversions.Status status, Location folder) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("state", new JsonString(status.state().name().toLowerCase(Locale.ROOT)));
+        members.put("progress", new JsonNumber(status.progress()));
+        status.reason().ifPresent(reason -> members.put("reason", new JsonString(reason)));
+        members.put("duration", status.duration()
+                .<JsonValue>map(duration -> new JsonNumber(duration.toMillis() / 1000.0))
+                .orElse(JsonNull.INSTANCE));
+        String live = "/live/" + status.id() + "/";
+        members.put("stream", status.streaming()
+                ? new JsonString(live + ConversionPlan.LIVE_PLAYLIST)
+                : JsonNull.INSTANCE);
+        members.put("subtitles", status.streaming() && !status.subtitles().isEmpty()
+                ? new JsonString(live + encode(status.subtitles().getFirst()))
+                : JsonNull.INSTANCE);
+        status.resultName().ifPresent(name -> {
+            String resultPath = Library.child(folder.relative(), name);
+            members.put("result", new JsonString(resultPath));
+            members.put("media", new JsonString("/media?path=" + encode(resultPath)));
+        });
+        return new JsonObject(members);
+    }
+
+    /** The files of a live stream: {@code /live/<id>/<name>}. */
+    private void handleLive(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        String[] parts = exchange.getRequestURI().getPath().substring("/live/".length()).split("/");
+        Optional<Path> file = parts.length == 2 ? conversions.liveFile(parts[0], parts[1]) : Optional.empty();
+        if (file.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        // The playlist grows while the encode runs: never kept. A segment
+        // never changes once written.
+        boolean playlist = parts[1].endsWith(".m3u8");
+        sendFile(exchange, file.get(), playlist ? "no-cache" : "max-age=3600");
     }
 
     // -- media ---------------------------------------------------------------------

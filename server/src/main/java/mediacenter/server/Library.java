@@ -101,6 +101,15 @@ final class Library {
         return Optional.of(new Location(String.join("/", names), path, names.size() == first));
     }
 
+    /** A client path as it is inside its media root, without the root's name in front. */
+    String withinRoot(String clientPath) {
+        if (!topIsVirtual()) {
+            return clientPath;
+        }
+        int slash = clientPath.indexOf('/');
+        return slash < 0 ? "" : clientPath.substring(slash + 1);
+    }
+
     /** A child's client path. */
     static String child(String parent, String name) {
         return parent.isEmpty() ? name : parent + "/" + name;

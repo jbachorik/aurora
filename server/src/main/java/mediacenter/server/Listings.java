@@ -138,6 +138,11 @@ final class Listings implements AutoCloseable {
         }
     }
 
+    /** Drops what is known about a folder, so the next request reads it afresh. */
+    void forget(Path directory) {
+        slots.remove(directory);
+    }
+
     /** Starts a read unless one is already under way; the caller holds the slot. */
     private CompletableFuture<Listing> load(Path directory, Slot slot) {
         if (slot.inFlight != null) {

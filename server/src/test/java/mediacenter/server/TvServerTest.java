@@ -14,10 +14,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.function.Predicate;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import mediacenter.config.TvSettings;
+import mediacenter.convert.FakeFfmpeg;
 import mediacenter.history.HistoryStore;
 import mediacenter.history.PlaybackHistory;
 import mediacenter.history.ResumePoint;
@@ -38,6 +42,7 @@ import mediacenter.json.JsonValue.JsonBoolean;
 import mediacenter.json.JsonValue.JsonNull;
 import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
+import mediacenter.json.JsonValue.JsonString;
 import mediacenter.media.Mp4Samples;
 
 /** The server end to end, over real HTTP, against a library in a temporary folder. */
@@ -88,6 +93,101 @@ class TvServerTest {
     @AfterEach
     void stop() {
         server.close();
+    }
+
+    // -- converting on demand -------------------------------------------------------
+
+    @Test
+    @DisplayName("converting is refused while it is switched off")
+    void convertingIsOffUnlessSwitchedOn() throws Exception {
+        HttpResponse<byte[]> response = post("/api/convert",
+                "{\"path\":\"Series/The Simpsons/Season 01/The.Simpsons.S01E02.mkv\"}");
+
+        assertEquals(403, response.statusCode());
+        JsonObject entry = listWhenChecked("Series/The Simpsons/Season 01").objectArray("entries").get(1);
+        assertFalse(entry.booleanValue("convertible", true));
+    }
+
+    @Test
+    @DisplayName("a video converts on request, streams while it does, and its MP4 takes its place")
+    void convertsOnRequestAndStreamsMeanwhile() throws Exception {
+        server.close();
+        FakeFfmpeg ffmpeg = new FakeFfmpeg();
+        ffmpeg.outputBytes = episode;
+        ffmpeg.holdLive = new CountDownLatch(1);
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Video", "path": %s}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0},
+                  "conversion": {"enabled": true, "ffmpegPath": "ffmpeg.exe", "workDirectory": %s,
+                                 "minimumFreeSpaceGb": 0, "excludedFolders": ["Movies"]}
+                }
+                """.formatted(quoted(library), quoted(state), quoted(temp.resolve("work")));
+        TvSettings settings = TvSettings.fromJson(Json.parseObject(config), state);
+        server = new TvServer(settings,
+                new Listings(settings::isHidden, Duration.ofSeconds(4), Duration.ofSeconds(60)),
+                new MediaFacts(state.resolve("tv-media-facts.json")),
+                replaced -> new Conversions(settings.conversion(), state.resolve(TvServer.CONVERSION_JOURNAL),
+                        ffmpeg, replaced));
+        server.start();
+        String folder = "Series/The Simpsons/Season 01";
+        String mkv = folder + "/The.Simpsons.S01E02.mkv";
+
+        JsonObject unready = listWhenChecked(folder).objectArray("entries").get(1);
+        assertTrue(unready.booleanValue("convertible", false));
+
+        HttpResponse<byte[]> started = post("/api/convert", "{\"path\":\"" + mkv + "\"}");
+        assertEquals(200, started.statusCode());
+        JsonObject streaming = conversion(mkv, status -> status.get("stream").orElseThrow() instanceof JsonString);
+        assertEquals("converting", streaming.string("state").orElseThrow());
+        String stream = streaming.string("stream").orElseThrow();
+        HttpResponse<byte[]> playlist = get(stream);
+        assertEquals(200, playlist.statusCode());
+        assertEquals("application/vnd.apple.mpegurl", playlist.headers().firstValue("Content-Type").orElseThrow());
+        assertTrue(new String(playlist.body(), StandardCharsets.UTF_8).contains("seg00000.m4s"));
+        assertEquals(200, get(stream.replace("index.m3u8", "seg00000.m4s")).statusCode());
+        assertEquals(404, get(stream.replace("index.m3u8", "..%2Fsecret")).statusCode());
+        // Watching the stream counts for the video itself.
+        progress(mkv, 300, 1320);
+
+        ffmpeg.holdLive.countDown();
+        JsonObject done = conversion(mkv, status -> status.string("state").orElseThrow().equals("done"));
+
+        String mp4 = folder + "/The.Simpsons.S01E02.mp4";
+        assertEquals(mp4, done.string("result").orElseThrow());
+        assertEquals("/media?path=" + encode(mp4), done.string("media").orElseThrow());
+        assertEquals(200, get(done.string("media").orElseThrow()).statusCode());
+        List<String> names = names(listWhenChecked(folder));
+        assertTrue(names.contains("The.Simpsons.S01E02.mp4"), names.toString());
+        assertFalse(names.contains("The.Simpsons.S01E02.mkv"), names.toString());
+        // A report that still names the old file lands on the new one.
+        progress(mkv, 400, 1320);
+        JsonObject converted = listWhenChecked(folder).objectArray("entries").stream()
+                .filter(entry -> entry.string("name").orElseThrow().equals("The.Simpsons.S01E02.mp4"))
+                .findFirst().orElseThrow();
+        assertEquals(Optional.of(true), converted.get("tvReady").map(value -> ((JsonBoolean) value).value()));
+        assertEquals(400.0, resumeOf(converted).get("position").map(value -> ((JsonNumber) value).value())
+                .orElseThrow());
+
+        // Excluded folders are not converted.
+        Files.write(library.resolve("Movies").resolve("Film.avi"), new byte[16]);
+        assertEquals(403, post("/api/convert", "{\"path\":\"Movies/Film.avi\"}").statusCode());
+    }
+
+    private JsonObject conversion(String path, Predicate<JsonObject> until) throws Exception {
+        for (int i = 0; i < 300; i++) {
+            HttpResponse<byte[]> response = get("/api/convert?path=" + encode(path));
+            if (response.statusCode() == 200) {
+                JsonObject status = Json.parseObject(new String(response.body(), StandardCharsets.UTF_8));
+                if (until.test(status)) {
+                    return status;
+                }
+                assertFalse(status.string("state").orElseThrow().equals("failed"), status.toString());
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("the conversion never got there");
     }
 
     // -- listing ---------------------------------------------------------------------
