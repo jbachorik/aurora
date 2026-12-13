@@ -54,9 +54,35 @@ public record TvSettings(
         Ingest ingest,
         Conversion conversion,
         Scraping scraping,
-        Photos photos) {
+        Photos photos,
+        Music music) {
 
     public static final String FILE_NAME = "tv.json";
+
+    /**
+     * Music roots: what is looked up online for them, and the slideshows'
+     * music chosen to suit their photographs.
+     *
+     * @param coverArt       whether a music folder without a picture gets its
+     *                       album's cover, or its artist's picture, looked up
+     * @param lyrics         whether a track's lyrics are looked up
+     * @param coverArtUrl    the music catalogue's API covers come from (Deezer's)
+     * @param lyricsUrl      the lyrics service (LRCLIB)
+     * @param smartSoundtrack whether a slideshow's music is chosen by Ollama's
+     *                       model to suit its photographs, from music it labelled
+     */
+    public record Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl,
+            boolean smartSoundtrack) {
+
+        public static final String DEFAULT_COVER_ART_URL = "https://api.deezer.com";
+        public static final String DEFAULT_LYRICS_URL = "https://lrclib.net";
+        public static final Music DEFAULT = new Music(true, true, DEFAULT_COVER_ART_URL, DEFAULT_LYRICS_URL, true);
+
+        public Music {
+            coverArtUrl = coverArtUrl == null || coverArtUrl.isBlank() ? DEFAULT_COVER_ART_URL : coverArtUrl;
+            lyricsUrl = lyricsUrl == null || lyricsUrl.isBlank() ? DEFAULT_LYRICS_URL : lyricsUrl;
+        }
+    }
 
     /**
      * Photographs: the copies made small enough for the television, and the
@@ -395,7 +421,17 @@ public record TvSettings(
                 ingest,
                 readConversion(object(document, "conversion"), ingest),
                 scraping,
-                readPhotos(object(document, "photos"), stateDirectory));
+                readPhotos(object(document, "photos"), stateDirectory),
+                readMusic(object(document, "music")));
+    }
+
+    private static Music readMusic(JsonObject document) {
+        return new Music(
+                flag(document, "coverArt").orElse(true),
+                flag(document, "lyrics").orElse(true),
+                document.nonBlankString("coverArtUrl").orElse(Music.DEFAULT_COVER_ART_URL),
+                document.nonBlankString("lyricsUrl").orElse(Music.DEFAULT_LYRICS_URL),
+                flag(document, "smartSoundtrack").orElse(true));
     }
 
     private static Photos readPhotos(JsonObject document, Path stateDirectory) {
@@ -504,6 +540,13 @@ public record TvSettings(
         photoMembers.put("placesUrl", new JsonString(photos.placesUrl()));
         photoMembers.put("soundtrack", new JsonString(photos.soundtrack()));
         document.put("photos", new JsonObject(photoMembers));
+        Map<String, JsonValue> musicMembers = new LinkedHashMap<>();
+        musicMembers.put("coverArt", new JsonBoolean(music.coverArt()));
+        musicMembers.put("lyrics", new JsonBoolean(music.lyrics()));
+        musicMembers.put("coverArtUrl", new JsonString(music.coverArtUrl()));
+        musicMembers.put("lyricsUrl", new JsonString(music.lyricsUrl()));
+        musicMembers.put("smartSoundtrack", new JsonBoolean(music.smartSoundtrack()));
+        document.put("music", new JsonObject(musicMembers));
         return new JsonObject(document);
     }
 
