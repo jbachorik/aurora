@@ -409,6 +409,7 @@
         if (entry.type === 'dir') { return onDisk ? 'Folder  ·  ' + onDisk : 'Folder'; }
         if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
         var parts = [megabytes(entry.size)];
+        if (entry.episode) { parts.unshift('Season ' + entry.season + ', episode ' + entry.episode); }
         if (entry.duration) { parts.push(clock(entry.duration)); }
         if (entry.tvReady === false) { parts.push(conversionLabel(entry) + ' (' + entry.reason + ')'); }
         if (entry.conversion && entry.conversion.reason) { parts.push(entry.conversion.reason); }

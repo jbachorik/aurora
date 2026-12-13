@@ -115,7 +115,9 @@ class ScrapedTitlesTest {
         assertTrue(folder.get("overview").isEmpty());
         assertEquals("Interny.(01.serija).avi", episode.string("name").orElseThrow());
         // An episode TMDB knows shows its name and its own story…
-        assertEquals("S01E01 · First Day", episode.string("title").orElseThrow());
+        assertEquals("First Day", episode.string("title").orElseThrow());
+        assertEquals(Optional.of(1L), episode.longValue("season"));
+        assertEquals(Optional.of(1L), episode.longValue("episode"));
         assertEquals("Bykov meets his interns.", episode.string("overview").orElseThrow());
         // …one it does not keeps its tag, here still in the tidied name…
         JsonObject unknownEpisode = folder.objectArray("entries").stream()
@@ -124,7 +126,8 @@ class ScrapedTitlesTest {
         // …and in a season folder, an episode named by its number alone is in that season.
         JsonObject inSeason = Json.parseObject(get("/api/ls?path=Series/interny.2010.dvdrip/Sezon%202").body())
                 .objectArray("entries").getFirst();
-        assertEquals("S02E01 · Back Again", inSeason.string("title").orElseThrow());
+        assertEquals("Back Again", inSeason.string("title").orElseThrow());
+        assertEquals(Optional.of(2L), inSeason.longValue("season"));
 
         // The media folder holds what it held: nothing was written there.
         try (Stream<Path> files = Files.list(series)) {

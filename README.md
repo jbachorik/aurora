@@ -908,8 +908,9 @@ animated. The majority rules out the other kind before the matching. Only
 files with such a conflict are looked at, and the stills are read from
 ffmpeg's output: nothing is written.
 
-Episodes of a series TMDB identified show their names, as "S01E01 · Pilot",
-and their own stories beside the list. A season is fetched once, when one of
+Episodes of a series TMDB identified show their names alone, as "Pilot", with
+"Season 1, episode 1" and their own stories beside the list. A season is
+fetched once, when one of
 its episodes is first listed, and kept under `scraped/episodes/`.
 
 The television's browser passes the remote's keys, Back included, to the page

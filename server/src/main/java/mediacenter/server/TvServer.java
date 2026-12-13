@@ -378,15 +378,19 @@ public final class TvServer implements AutoCloseable {
         return DisplayNames.withoutLeadingEpisodeTag(ParentPrefixes.withoutParentPrefix(displayName, parents));
     }
 
-    /** An episode's row with its name, as "S01E02 · The One with the Sonogram", and its story. */
+    /**
+     * An episode's row with its name, "The One with the Sonogram at the End",
+     * its story, and where it stands, for the page to say in words.
+     */
     private static JsonObject withEpisode(JsonObject row, String fileName, Optional<EpisodeDetails> episode) {
         if (episode.isEmpty()) {
             return withEpisodeTag(row, fileName);
         }
         EpisodeDetails details = episode.get();
         Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
-        members.put("title", new JsonString(String.format(Locale.ROOT, "S%02dE%02d · %s",
-                details.season(), details.episode(), details.name())));
+        members.put("title", new JsonString(details.name()));
+        members.put("season", new JsonNumber(details.season()));
+        members.put("episode", new JsonNumber(details.episode()));
         details.overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
         return new JsonObject(members);
     }
