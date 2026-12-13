@@ -634,6 +634,7 @@
         state.lastReported = from;
         el['overlay-title'].textContent = entry.title;
         el.player.hidden = false;
+        el.player.classList.remove('pointing');
         while (video.firstChild) { video.removeChild(video.firstChild); }
         if (entry.subtitles) {
             var track = document.createElement('track');
@@ -683,6 +684,29 @@
         // The listing now has a new resume point or a watched mark to show.
         setTimeout(function () { load(state.path, true); }, 300);
     }
+
+    // The pointer stays out of the picture: it shows while it moves, with
+    // the title and the bar, and goes again once it has been still a while.
+    var pointerTimer = null;
+    var POINTER_HIDES_AFTER_MILLIS = 3000;
+
+    function showPointer() {
+        el.player.classList.add('pointing');
+        clearTimeout(pointerTimer);
+        pointerTimer = setTimeout(function () { el.player.classList.remove('pointing'); }, POINTER_HIDES_AFTER_MILLIS);
+    }
+
+    el.player.addEventListener('mousemove', function (event) {
+        if (state.playing && pointerMoved(event)) {
+            showPointer();
+            flash();
+        }
+    });
+    // Where the arrows drive the pointer they never reach the page: a click
+    // on the picture, which is OK there, pauses and resumes.
+    el.player.addEventListener('click', function () {
+        if (state.playing) { togglePause(); }
+    });
 
     function flash() {
         el.overlay.classList.add('visible');
