@@ -15,7 +15,8 @@ public record TitleCandidate(
         Optional<Integer> year,
         Optional<String> overview,
         Optional<String> status,
-        Optional<String> posterUrl) {
+        Optional<String> posterUrl,
+        Optional<String> originalName) {
 
     public TitleCandidate {
         if (name == null || name.isBlank()) {
@@ -26,5 +27,14 @@ public record TitleCandidate(
         overview = overview == null ? Optional.empty() : overview;
         status = status == null ? Optional.empty() : status;
         posterUrl = posterUrl == null ? Optional.empty() : posterUrl;
+        // Kept only where it says something the name does not.
+        originalName = originalName == null ? Optional.empty()
+                : originalName.filter(original -> !original.isBlank() && !original.equals(name));
+    }
+
+    /** A candidate whose database gives no title in its original language. */
+    public TitleCandidate(long id, String name, List<String> aliases, Optional<Integer> year,
+            Optional<String> overview, Optional<String> status, Optional<String> posterUrl) {
+        this(id, name, aliases, year, overview, status, posterUrl, Optional.empty());
     }
 }

@@ -134,7 +134,8 @@ public final class SeriesScraper {
                 series.status(),
                 evidence.folderName(),
                 Instant.now(),
-                Optional.of(evidence.totalEpisodes()));
+                Optional.of(evidence.totalEpisodes()),
+                series.originalName());
         if (!store.save(seriesFolder, metadata)) {
             return Optional.empty();
         }

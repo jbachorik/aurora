@@ -164,7 +164,7 @@ public final class MovieScraper {
                 movie.overview(),
                 movie.status(),
                 evidence.folderName(),
-                Instant.now());
+                Instant.now()).withOriginalTitle(movie.originalName());
         Path subject = sharedFolder ? videoFile : movieFolder;
         boolean saved = sharedFolder ? store.saveForVideo(videoFile, metadata) : store.save(movieFolder, metadata);
         if (!saved) {

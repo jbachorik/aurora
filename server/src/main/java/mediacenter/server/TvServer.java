@@ -345,7 +345,7 @@ public final class TvServer implements AutoCloseable {
             return row;
         }
         Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
-        members.put("title", new JsonString(scraped.get().title()));
+        members.put("title", new JsonString(scraped.get().displayTitle()));
         scraped.get().year().ifPresent(year -> members.put("year", new JsonNumber(year)));
         scraped.get().overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
         return new JsonObject(members);

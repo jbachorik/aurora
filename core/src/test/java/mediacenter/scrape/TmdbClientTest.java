@@ -41,6 +41,9 @@ class TmdbClientTest {
         assertEquals(List.of(), first.aliases());
         // …but a differing one is the alias that lets a local-language folder match.
         assertEquals(List.of("La Casa de Papel"), candidates.get(1).aliases());
+        // It is kept as the original title too, to be shown first.
+        assertEquals(Optional.of("La Casa de Papel"), candidates.get(1).originalName());
+        assertEquals(Optional.empty(), first.originalName());
         assertEquals(Optional.empty(), candidates.get(1).posterUrl());
     }
 

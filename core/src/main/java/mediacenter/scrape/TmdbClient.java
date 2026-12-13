@@ -129,10 +129,9 @@ public final class TmdbClient implements MetadataProvider {
             }
             // The original-language title is the only alias the search offers,
             // and only worth carrying when it actually differs.
-            List<String> aliases = result.nonBlankString(originalNameKey)
-                    .filter(original -> !original.equals(name.get()))
-                    .map(List::of)
-                    .orElse(List.of());
+            Optional<String> original = result.nonBlankString(originalNameKey)
+                    .filter(text -> !text.equals(name.get()));
+            List<String> aliases = original.map(List::of).orElse(List.of());
             candidates.add(new TitleCandidate(
                     id.get(),
                     name.get(),
@@ -141,7 +140,8 @@ public final class TmdbClient implements MetadataProvider {
                     result.nonBlankString("overview"),
                     // The search knows no status; the matcher never asks.
                     Optional.empty(),
-                    result.nonBlankString("poster_path").map(path -> IMAGE_BASE_URL + path)));
+                    result.nonBlankString("poster_path").map(path -> IMAGE_BASE_URL + path),
+                    original));
         }
         return List.copyOf(candidates);
     }

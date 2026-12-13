@@ -22,7 +22,8 @@ public record ScrapedMetadata(
         Optional<String> status,
         String scrapedFromFolderName,
         Instant scrapedAt,
-        Optional<Integer> diskEpisodeCount) {
+        Optional<Integer> diskEpisodeCount,
+        Optional<String> originalTitle) {
 
     public ScrapedMetadata {
         if (provider == null || provider.isBlank()) {
@@ -41,6 +42,32 @@ public record ScrapedMetadata(
         overview = overview == null ? Optional.empty() : overview;
         status = status == null ? Optional.empty() : status;
         diskEpisodeCount = diskEpisodeCount == null ? Optional.empty() : diskEpisodeCount;
+        originalTitle = originalTitle == null ? Optional.empty()
+                : originalTitle.filter(original -> !original.isBlank() && !original.equals(title));
+    }
+
+    /** Metadata with no title in the original language beside the English one. */
+    public ScrapedMetadata(
+            String provider, long providerId, String title, Optional<Integer> year,
+            Optional<String> overview, Optional<String> status, String scrapedFromFolderName,
+            Instant scrapedAt, Optional<Integer> diskEpisodeCount) {
+        this(provider, providerId, title, year, overview, status, scrapedFromFolderName, scrapedAt,
+                diskEpisodeCount, Optional.empty());
+    }
+
+    /**
+     * The name to show: a title in another language as it was released, its
+     * English title after it — "Быстрее, чем кролики (Faster Than Rabbits)";
+     * an English title alone.
+     */
+    public String displayTitle() {
+        return originalTitle.map(original -> original + " (" + title + ")").orElse(title);
+    }
+
+    /** The same facts with the title in the original language beside them. */
+    public ScrapedMetadata withOriginalTitle(Optional<String> original) {
+        return new ScrapedMetadata(provider, providerId, title, year, overview, status, scrapedFromFolderName,
+                scrapedAt, diskEpisodeCount, original);
     }
 
     /**

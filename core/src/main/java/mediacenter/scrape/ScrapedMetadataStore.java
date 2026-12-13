@@ -162,6 +162,7 @@ public final class ScrapedMetadataStore {
         members.put("provider", new JsonString(metadata.provider()));
         members.put("providerId", new JsonNumber(metadata.providerId()));
         members.put("title", new JsonString(metadata.title()));
+        metadata.originalTitle().ifPresent(original -> members.put("originalTitle", new JsonString(original)));
         metadata.year().ifPresent(year -> members.put("year", new JsonNumber(year)));
         metadata.overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
         metadata.status().ifPresent(status -> members.put("status", new JsonString(status)));
@@ -197,6 +198,7 @@ public final class ScrapedMetadataStore {
                 document.nonBlankString("status"),
                 document.nonBlankString("scrapedFromFolderName").orElse(title.get()),
                 scrapedAt,
-                document.longValue("diskEpisodeCount").map(Long::intValue)));
+                document.longValue("diskEpisodeCount").map(Long::intValue),
+                document.nonBlankString("originalTitle")));
     }
 }

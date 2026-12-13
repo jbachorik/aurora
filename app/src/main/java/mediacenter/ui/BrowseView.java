@@ -487,7 +487,7 @@ public final class BrowseView implements View {
      */
     private void applyMetadata(MediaListRow row, Path subject, ScrapedMetadata metadata) {
         scrapedBySubject.put(subject, metadata);
-        row.showTitle(metadata.title());
+        row.showTitle(metadata.displayTitle());
         if (isSelected(subject)) {
             showOverview(metadata);
         }
