@@ -289,8 +289,7 @@
         var name = document.createElement('div');
         name.className = 'name';
         // A folder scraping identified shows the title it is known by, and its year.
-        name.textContent = (entry.type === 'dir' ? entry.title || entry.name : entry.title)
-            + (entry.year ? ' (' + entry.year + ')' : '');
+        name.textContent = shownName(entry);
         node.appendChild(name);
 
         var meta = document.createElement('div');
@@ -373,7 +372,7 @@
 
         var entry = state.folder.entries[index];
         state.remembered[state.folder.path] = entry.name;
-        el['detail-name'].textContent = entry.name;
+        el['detail-name'].textContent = shownName(entry);
         el['detail-meta'].textContent = describe(entry);
         el['detail-overview'].textContent = entry.overview || '';
         // The poster follows the focus a moment later, so holding an arrow
@@ -397,8 +396,15 @@
         return entry.replaces === false ? 'stream & play' : 'convert & play';
     }
 
+    /** The name a line shows: the title scraping found or the tidied name, and the year. */
+    function shownName(entry) {
+        return (entry.title || entry.name) + (entry.year ? ' (' + entry.year + ')' : '');
+    }
+
     function describe(entry) {
-        if (entry.type === 'dir') { return 'Folder'; }
+        // The name on disk stays in sight wherever the line shows another.
+        var onDisk = entry.title && entry.title !== entry.name ? entry.name : '';
+        if (entry.type === 'dir') { return onDisk ? 'Folder  ·  ' + onDisk : 'Folder'; }
         if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
         var parts = [megabytes(entry.size)];
         if (entry.duration) { parts.push(clock(entry.duration)); }
@@ -406,6 +412,7 @@
         if (entry.conversion && entry.conversion.reason) { parts.push(entry.conversion.reason); }
         if (entry.resume) { parts.push('stopped at ' + clock(entry.resume.position)); }
         if (entry.watched) { parts.push('watched'); }
+        if (onDisk) { parts.push(onDisk); }
         return parts.join('  ·  ');
     }
 
@@ -491,7 +498,7 @@
                 } });
             }
         }
-        ask(entry.type === 'dir' ? entry.name : entry.title, options);
+        ask(shownName(entry), options);
     }
 
     function mark(entry, change, describe) {

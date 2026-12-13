@@ -83,11 +83,18 @@ class ScrapedTitlesTest {
         assertEquals("Interny", known.string("title").orElseThrow());
         assertEquals(Optional.of(2010L), known.longValue("year"));
         assertEquals("Young doctors and their mentor.", known.string("overview").orElseThrow());
-        assertTrue(unknown.string("title").isEmpty());
+        assertEquals("Unknown", unknown.string("title").orElseThrow());
+        assertTrue(unknown.get("year").isEmpty());
 
         HttpResponse<byte[]> art = getBytes(known.string("art").orElseThrow());
         assertEquals(200, art.statusCode());
         assertArrayEquals(poster, art.body());
+
+        // An episode shows its tidied name; the name on disk stays alongside.
+        JsonObject episode = Json.parseObject(get("/api/ls?path=Series/interny.2010.dvdrip").body())
+                .objectArray("entries").getFirst();
+        assertEquals("Interny.(01.serija).avi", episode.string("name").orElseThrow());
+        assertEquals("Interny (01 serija)", episode.string("title").orElseThrow());
 
         // The media folder holds what it held: nothing was written there.
         try (Stream<Path> files = Files.list(series)) {

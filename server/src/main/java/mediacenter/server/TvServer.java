@@ -54,6 +54,7 @@ import mediacenter.media.DisplayNames;
 import mediacenter.media.EpisodeOrder;
 import mediacenter.media.MediaRoot;
 import mediacenter.media.MediaRootType;
+import mediacenter.media.ParentPrefixes;
 import mediacenter.media.VideoFiles;
 import mediacenter.scrape.ScrapedMetadata;
 import mediacenter.server.ByteRange.Request;
@@ -286,7 +287,7 @@ public final class TvServer implements AutoCloseable {
     private JsonObject listRoots() {
         List<JsonValue> entries = new ArrayList<>();
         for (MediaRoot root : library.roots()) {
-            entries.add(folderEntry(root.displayName(), root.displayName()));
+            entries.add(folderEntry(root.displayName(), root.displayName(), root.displayName()));
         }
         Map<String, JsonValue> body = new LinkedHashMap<>();
         body.put("path", new JsonString(""));
@@ -313,14 +314,20 @@ public final class TvServer implements AutoCloseable {
             listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
             MediaRootType rootType = library.rootOf(location.relative()).map(MediaRoot::type)
                     .orElse(MediaRootType.GENERAL);
+            // The folders above, within the root: their names echoed at the front
+            // of a row say nothing the page does not already show.
+            List<String> segments = List.of(location.relative().split("/"));
+            List<String> parents = segments.subList(Math.min(1, segments.size()), segments.size());
             for (Entry entry : listing.get().entries()) {
                 String childPath = Library.child(location.relative(), entry.name());
                 if (entry.directory()) {
                     Path child = location.path().resolve(entry.name());
                     scraping.offer(rootType, child);
-                    entries.add(withScraped(folderEntry(entry.name(), childPath), scraping.folder(rootType, child)));
+                    JsonObject row = folderEntry(entry.name(), childPath,
+                            presentable(DisplayNames.forDirectory(child), parents));
+                    entries.add(withScraped(row, scraping.folder(rootType, child)));
                 } else {
-                    entries.add(withScraped(videoEntry(entry, childPath, location, listing.get()),
+                    entries.add(withScraped(videoEntry(entry, childPath, location, listing.get(), parents),
                             scraping.video(rootType, location.path().resolve(entry.name()))));
                 }
             }
@@ -344,22 +351,33 @@ public final class TvServer implements AutoCloseable {
         return new JsonObject(members);
     }
 
-    private static JsonObject folderEntry(String name, String childPath) {
+    /**
+     * A name as the media center's list shows it: less the folders' echo at its
+     * front, and less an episode tag that leaves at the front, so "Breaking Bad
+     * S01E01 Pilot" inside "Breaking Bad" reads "Pilot".
+     */
+    private static String presentable(String displayName, List<String> parents) {
+        return DisplayNames.withoutLeadingEpisodeTag(ParentPrefixes.withoutParentPrefix(displayName, parents));
+    }
+
+    private static JsonObject folderEntry(String name, String childPath, String title) {
         Map<String, JsonValue> members = new LinkedHashMap<>();
         members.put("type", new JsonString("dir"));
         members.put("name", new JsonString(name));
+        members.put("title", new JsonString(title));
         members.put("path", new JsonString(childPath));
         members.put("art", new JsonString("/art?path=" + encode(childPath)));
         return new JsonObject(members);
     }
 
-    private JsonObject videoEntry(Entry entry, String childPath, Location folder, Listing listing) {
+    private JsonObject videoEntry(Entry entry, String childPath, Location folder, Listing listing,
+            List<String> parents) {
         Path file = folder.path().resolve(entry.name());
         Optional<Fact> fact = facts.lookup(file, entry.size(), entry.lastModified());
         Map<String, JsonValue> members = new LinkedHashMap<>();
         members.put("type", new JsonString("video"));
         members.put("name", new JsonString(entry.name()));
-        members.put("title", new JsonString(DisplayNames.forFileName(entry.name())));
+        members.put("title", new JsonString(presentable(DisplayNames.forFileName(entry.name()), parents)));
         members.put("path", new JsonString(childPath));
         members.put("size", new JsonNumber(entry.size()));
         // null while the file is still being looked at; the page shows that
