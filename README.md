@@ -902,8 +902,24 @@ It is off by default because it changes the library. What it does:
   file is complete) or undoes it on the next start, so the share always holds
   at least one complete copy.
 
-It needs ffmpeg and ffprobe: the ingest section's `ffmpegPath` is used unless
-the conversion section names its own. The live stream and the result are
+It needs ffmpeg and ffprobe. At start the server looks for them in this
+order:
+
+1. the conversion section's `ffmpegPath`, or the ingest section's
+2. the copy it fetched before, in `<stateDirectory>/tools/ffmpeg`
+3. the folder the server runs from
+4. the `PATH`
+
+If none of those has them, it fetches them in the background (`downloadFfmpeg`,
+on by default). The source is a static build for Windows x64, Linux x64 or
+Linux ARM64 from `ffmpegDownloadUrl`, by default the
+[BtbN FFmpeg builds](https://github.com/BtbN/FFmpeg-Builds), about 200 MB for
+Windows. The archive is checked against the SHA-256 published with it, and
+only `ffmpeg` and `ffprobe` are kept, once they have been seen to run. Until
+then the server works as usual and offers nothing for converting. On Linux
+the system's `tar` unpacks the archive. Other platforms have no download:
+install ffmpeg there yourself. These builds are GPL-licensed and are kept
+beside Aurora, not linked into it. The live stream and the result are
 written to `workDirectory` (local disk) before the result is copied to the
 share. A browser that cannot play HLS waits with a progress dialog and then
 plays the finished file.

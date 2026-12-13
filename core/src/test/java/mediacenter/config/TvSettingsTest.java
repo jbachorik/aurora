@@ -45,6 +45,8 @@ class TvSettingsTest {
         assertFalse(settings.conversion().possible());
         assertTrue(settings.conversion().verifyDecode());
         assertEquals(20L * 1024 * 1024 * 1024, settings.conversion().minimumFreeSpace());
+        assertTrue(settings.conversion().downloadFfmpeg());
+        assertEquals(TvSettings.Conversion.DEFAULT_FFMPEG_DOWNLOAD, settings.conversion().ffmpegDownloadUrl());
     }
 
     @Test
@@ -53,7 +55,8 @@ class TvSettingsTest {
                 {"mediaRoots": [{"path": "a"}],
                  "ingest": {"ffmpegPath": "tools/ffmpeg.exe", "subtitleCharset": "windows-1251"},
                  "conversion": {"enabled": true, "excludedFolders": ["camera", "Movies/Kids/"],
-                                "minimumFreeSpaceGb": 1, "verifyDecode": false}}
+                                "minimumFreeSpaceGb": 1, "verifyDecode": false, "downloadFfmpeg": false,
+                                "ffmpegDownloadUrl": "http://mirror/ffmpeg/"}}
                 """), STATE);
         TvSettings own = TvSettings.fromJson(Json.parseObject("""
                 {"mediaRoots": [{"path": "a"}],
@@ -66,6 +69,8 @@ class TvSettingsTest {
         assertEquals(Optional.of(Path.of("tools/ffprobe.exe")), conversion.ffprobe());
         assertEquals(1024L * 1024 * 1024, conversion.minimumFreeSpace());
         assertFalse(conversion.verifyDecode());
+        assertFalse(conversion.downloadFfmpeg());
+        assertEquals("http://mirror/ffmpeg/", conversion.ffmpegDownloadUrl());
         assertEquals("windows-1251", conversion.subtitleCharset());
         assertEquals(Optional.of(Path.of("other/ffprobe")), own.conversion().ffprobe());
         assertFalse(own.conversion().enabled());

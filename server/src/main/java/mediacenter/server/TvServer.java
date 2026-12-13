@@ -12,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,9 +32,6 @@ import com.sun.net.httpserver.HttpServer;
 
 import mediacenter.config.TvSettings;
 import mediacenter.convert.ConversionPlan;
-import mediacenter.convert.Converter;
-import mediacenter.convert.FfmpegTools;
-import mediacenter.convert.MediaProbe;
 import mediacenter.history.ResumePoint;
 import mediacenter.json.Json;
 import mediacenter.json.JsonException;
@@ -124,13 +120,21 @@ public final class TvServer implements AutoCloseable {
     private final MediaFacts facts;
     private final ViewingState viewing;
     private final Conversions conversions;
+    /** Kept to be closed with the server; tests hand in their own and have none. */
+    private Optional<ConversionTools> tools = Optional.empty();
 
     public TvServer(TvSettings settings) throws IOException {
         this(settings,
                 new Listings(settings::isHidden, settings.server().listingTimeout(), settings.server().listingMaxAge()),
                 new MediaFacts(settings.stateDirectory().resolve("tv-media-facts.json")),
-                replaced -> new Conversions(settings.conversion(),
-                        settings.stateDirectory().resolve(CONVERSION_JOURNAL), tools(settings), replaced));
+                ConversionTools.forSettings(settings));
+    }
+
+    private TvServer(TvSettings settings, Listings listings, MediaFacts facts, ConversionTools tools)
+            throws IOException {
+        this(settings, listings, facts, replaced -> new Conversions(settings.conversion(),
+                settings.stateDirectory().resolve(CONVERSION_JOURNAL), tools, tools::ffmpeg, replaced));
+        this.tools = Optional.of(tools);
     }
 
     /**
@@ -159,25 +163,6 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/live/", guarded(this::handleLive));
     }
 
-    private static Converter.Tools tools(TvSettings settings) {
-        Optional<Path> ffprobe = settings.conversion().ffprobe();
-        if (ffprobe.isPresent()) {
-            return new FfmpegTools(ffprobe.get());
-        }
-        return new Converter.Tools() {
-            @Override
-            public MediaProbe probe(Path file) throws IOException {
-                throw new IOException("ffprobe is not configured");
-            }
-
-            @Override
-            public Optional<Integer> run(List<String> command, Path directory, Duration timeout, Path log)
-                    throws IOException {
-                throw new IOException("ffmpeg is not configured");
-            }
-        };
-    }
-
     public void start() {
         server.start();
         LOG.log(Level.INFO, () -> "Television server listening on " + server.getAddress());
@@ -193,6 +178,7 @@ public final class TvServer implements AutoCloseable {
         server.stop(0);
         executor.shutdownNow();
         conversions.close();
+        tools.ifPresent(ConversionTools::close);
         listings.close();
         facts.close();
     }

@@ -5,5 +5,7 @@
 module media.center.server {
     requires media.center.core;
     requires java.logging;
+    // Fetching ffmpeg when this machine has none.
+    requires java.net.http;
     requires jdk.httpserver;
 }

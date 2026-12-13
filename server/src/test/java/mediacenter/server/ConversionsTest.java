@@ -72,7 +72,7 @@ class ConversionsTest {
                                 "excludedFolders": ["camera"], "streamOnlyFolders": ["home"],
                                 "minimumFreeSpaceGb": 1 %s}}
                 """.formatted(quoted(library.getParent()), quoted(work), extra)), temp.resolve("state"));
-        conversions = new Conversions(settings.conversion(), journal, ffmpeg,
+        conversions = new Conversions(settings.conversion(), journal, ffmpeg, settings.conversion()::ffmpeg,
                 file -> new Verdict(!unready.contains(file.getFileName().toString()), "not ready", Optional.empty()),
                 folder -> freeSpace,
                 (from, to) -> replacedCalls.add(List.of(from, to)),

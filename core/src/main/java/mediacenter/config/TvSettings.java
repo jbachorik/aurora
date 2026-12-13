@@ -145,6 +145,10 @@ public record TvSettings(
      *                         and refused on any error before the original goes
      * @param subtitleCharset  the encoding assumed for a subtitle file beside
      *                         the original that is not valid UTF-8
+     * @param downloadFfmpeg   whether ffmpeg is fetched when it is nowhere on
+     *                         this machine
+     * @param ffmpegDownloadUrl the release folder it is fetched from, holding
+     *                         the archives and their {@code checksums.sha256}
      */
     public record Conversion(
             boolean enabled,
@@ -156,7 +160,13 @@ public record TvSettings(
             long minimumFreeSpace,
             Duration timeout,
             boolean verifyDecode,
-            String subtitleCharset) {
+            String subtitleCharset,
+            boolean downloadFfmpeg,
+            String ffmpegDownloadUrl) {
+
+        /** Static Windows and Linux builds, published nightly with their checksums. */
+        public static final String DEFAULT_FFMPEG_DOWNLOAD =
+                "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/";
 
         public Conversion {
             excludedFolders = List.copyOf(excludedFolders);
@@ -284,7 +294,10 @@ public record TvSettings(
                 minutes(document, "timeoutMinutes", Duration.ofHours(4)),
                 document.get("verifyDecode").map(value -> !(value instanceof JsonBoolean(boolean on)) || on)
                         .orElse(true),
-                document.nonBlankString("subtitleCharset").orElse(ingest.subtitleCharset()));
+                document.nonBlankString("subtitleCharset").orElse(ingest.subtitleCharset()),
+                document.get("downloadFfmpeg").map(value -> !(value instanceof JsonBoolean(boolean on)) || on)
+                        .orElse(true),
+                document.nonBlankString("ffmpegDownloadUrl").orElse(Conversion.DEFAULT_FFMPEG_DOWNLOAD));
     }
 
     private static Server readServer(JsonObject document) {

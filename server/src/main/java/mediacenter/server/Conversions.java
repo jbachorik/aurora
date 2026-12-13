@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -166,6 +167,7 @@ final class Conversions implements AutoCloseable {
     private final TvSettings.Conversion settings;
     private final Path journalFile;
     private final Converter.Tools tools;
+    private final Supplier<Optional<Path>> ffmpeg;
     private final Function<Path, Verdict> readiness;
     private final ToLongFunction<Path> freeSpace;
     private final BiConsumer<Path, Path> replaced;
@@ -185,16 +187,27 @@ final class Conversions implements AutoCloseable {
      */
     Conversions(TvSettings.Conversion settings, Path journalFile, Converter.Tools tools,
             BiConsumer<Path, Path> replaced) {
-        this(settings, journalFile, tools, TvReadiness::inspect, Conversions::usableSpace, replaced,
+        this(settings, journalFile, tools, settings::ffmpeg, TvReadiness::inspect, Conversions::usableSpace,
+                replaced, System::currentTimeMillis);
+    }
+
+    /**
+     * @param ffmpeg where ffmpeg is, once it is there: until then nothing is
+     *               offered for converting
+     */
+    Conversions(TvSettings.Conversion settings, Path journalFile, Converter.Tools tools,
+            Supplier<Optional<Path>> ffmpeg, BiConsumer<Path, Path> replaced) {
+        this(settings, journalFile, tools, ffmpeg, TvReadiness::inspect, Conversions::usableSpace, replaced,
                 System::currentTimeMillis);
     }
 
     Conversions(TvSettings.Conversion settings, Path journalFile, Converter.Tools tools,
-            Function<Path, Verdict> readiness, ToLongFunction<Path> freeSpace, BiConsumer<Path, Path> replaced,
-            LongSupplier clock) {
+            Supplier<Optional<Path>> ffmpeg, Function<Path, Verdict> readiness, ToLongFunction<Path> freeSpace,
+            BiConsumer<Path, Path> replaced, LongSupplier clock) {
         this.settings = settings;
         this.journalFile = journalFile;
         this.tools = tools;
+        this.ffmpeg = ffmpeg;
         this.readiness = readiness;
         this.freeSpace = freeSpace;
         this.replaced = replaced;
@@ -208,7 +221,7 @@ final class Conversions implements AutoCloseable {
 
     /** Whether this video, at this path relative to its media root, may be converted. */
     boolean allows(String relativePath, String fileName) {
-        return settings.enabled() && settings.possible() && settings.allows(relativePath)
+        return settings.enabled() && ffmpeg.get().isPresent() && settings.allows(relativePath)
                 && VideoFiles.isVideoFileName(fileName);
     }
 
@@ -310,7 +323,7 @@ final class Conversions implements AutoCloseable {
                     + plan.describe(probe));
             Path log = job.directory.resolve("ffmpeg.log");
             Optional<Integer> exit = tools.run(
-                    plan.liveCommand(settings.ffmpeg().orElseThrow(), job.source, subtitles),
+                    plan.liveCommand(ffmpegPath(), job.source, subtitles),
                     job.directory, settings.timeout(), log);
             if (exit.isEmpty()) {
                 throw new Refusal("the conversion ran past its time limit");
@@ -358,6 +371,10 @@ final class Conversions implements AutoCloseable {
         }
     }
 
+    private Path ffmpegPath() throws IOException {
+        return ffmpeg.get().orElseThrow(() -> new IOException("ffmpeg is not available"));
+    }
+
     private void fail(Job job, String reason) {
         job.reason = reason;
         job.state = State.FAILED;
@@ -387,7 +404,7 @@ final class Conversions implements AutoCloseable {
         if (settings.verifyDecode()) {
             Path log = job.directory.resolve("decode.log");
             Optional<Integer> exit = tools.run(List.of(
-                            settings.ffmpeg().orElseThrow().toString(), "-hide_banner", "-nostdin",
+                            ffmpegPath().toString(), "-hide_banner", "-nostdin",
                             "-v", "error", "-xerror", "-i", output.toString(), "-map", "0", "-f", "null", "-"),
                     job.directory, settings.timeout(), log);
             if (exit.isEmpty() || exit.get() != 0) {

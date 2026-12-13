@@ -51,6 +51,8 @@
     "minimumFreeSpaceGb": 20,
     "timeoutMinutes": 240,
     "verifyDecode": true,
-    "subtitleCharset": ""
+    "subtitleCharset": "",
+    "downloadFfmpeg": true,
+    "ffmpegDownloadUrl": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
   }
 }
