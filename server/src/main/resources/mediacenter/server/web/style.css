@@ -128,51 +128,58 @@ footer b { color: var(--mc-text); font-weight: 600; margin-right: 0.4vw; }
     padding: 0.9vw 1.8vw; font-size: 1.5vw; max-width: 80vw;
 }
 
-/* -- settings page: a phone or computer page, not a television one -------- */
-
-footer a { color: var(--mc-text-dim); }
+/* -- settings page: a phone, a computer or the television ------------------- */
 
 html:has(body.settings-page), body.settings-page {
     height: auto; overflow: auto; font-size: 16px;
 }
-body.settings-page { display: block; max-width: 56rem; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
-.settings-page header { padding: 0 0 1rem; background: none; border: none; }
-.settings-page h1 { font-size: 1.8rem; }
-#file { color: var(--mc-text-dim); font-size: 0.9rem; margin-top: 0.3rem; overflow-wrap: anywhere; }
+/* The television gets the library page's type size. */
+html:has(body.settings-page.tv), body.settings-page.tv { font-size: 1.45vw; }
+body.settings-page { display: block; max-width: 56em; margin: 0 auto; padding: 1em 1.25em 0; }
+.settings-page.tv { max-width: none; padding: 1.5vw 4vw 0; }
+.settings-page header { padding: 0 0 1em; background: none; border: none; }
+.settings-page h1 { font-size: 1.8em; }
+#file { color: var(--mc-text-dim); font-size: 0.9em; margin-top: 0.3em; overflow-wrap: anywhere; }
 .settings-section {
-    border: 1px solid var(--mc-border); border-radius: 0.5rem; background: var(--mc-surface);
-    margin: 0 0 1.25rem; padding: 0.75rem 1rem 1rem;
+    border: 1px solid var(--mc-border); border-radius: 0.5em; background: var(--mc-surface);
+    margin: 0 0 1.25em; padding: 0.75em 1em 1em;
 }
-.settings-section legend { padding: 0 0.4rem; font-weight: 600; font-size: 1.1rem; color: var(--mc-accent); }
-.settings-row { margin-top: 0.9rem; }
-.settings-row > label { display: block; margin-bottom: 0.3rem; }
-.settings-bool { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.settings-section legend { padding: 0 0.4em; font-weight: 600; font-size: 1.1em; color: var(--mc-accent); }
+.settings-row { margin-top: 0.9em; }
+.settings-row > label { display: block; margin-bottom: 0.3em; }
+.settings-bool { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5em; }
 .settings-bool > label { display: inline; margin: 0; }
 .settings-bool .settings-help { flex-basis: 100%; }
-.settings-help { color: var(--mc-text-dim); font-size: 0.85rem; margin-top: 0.25rem; }
-.settings-page input, .settings-page textarea, .settings-page select {
+.settings-help { color: var(--mc-text-dim); font-size: 0.85em; margin-top: 0.25em; }
+.settings-page input {
     font: inherit; color: var(--mc-text); background: var(--mc-page);
-    border: 1px solid var(--mc-border); border-radius: 0.3rem; padding: 0.4rem 0.5rem;
+    border: 1px solid var(--mc-border); border-radius: 0.3em; padding: 0.4em 0.5em;
 }
-.settings-page input[type=text], .settings-page input[type=password], .settings-page input[type=number],
-.settings-page input:not([type]), .settings-page textarea { width: 100%; }
-.settings-page input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--mc-accent); }
-.settings-page input:focus, .settings-page textarea:focus, .settings-page select:focus {
-    outline: 2px solid var(--mc-accent); outline-offset: 1px;
+.settings-page input.settings-text { width: 100%; min-width: 0; cursor: text; }
+.settings-page input.settings-text.editing { border-color: var(--mc-accent); background: var(--mc-accent-soft); }
+.settings-page input[type=checkbox] { width: 1.3em; height: 1.3em; margin: 0; accent-color: var(--mc-accent); }
+/* Where the remote is, seen from across the room. */
+.settings-page input.nav-focus, .settings-page button.nav-focus {
+    outline: 0.15em solid var(--mc-accent); outline-offset: 0.12em;
+    box-shadow: 0 0 0 0.35em var(--mc-focus-glow);
 }
-.settings-roots { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem; }
-.settings-root { display: grid; grid-template-columns: 9rem 1fr 7rem auto; gap: 0.5rem; }
+.settings-list, .settings-roots { display: flex; flex-direction: column; gap: 0.5em; margin-bottom: 0.5em; }
+.settings-item { display: grid; grid-template-columns: 1fr auto; gap: 0.5em; }
+.settings-root { display: grid; grid-template-columns: 9em 1fr 6.5em auto; gap: 0.5em; }
 @media (max-width: 40rem) { .settings-root { grid-template-columns: 1fr 1fr; } }
 .settings-page button {
-    font: inherit; cursor: pointer; border-radius: 0.3rem; padding: 0.5rem 1rem;
+    font: inherit; cursor: pointer; border-radius: 0.3em; padding: 0.5em 1em;
     border: 1px solid var(--mc-accent); background: var(--mc-accent); color: var(--mc-on-accent); font-weight: 600;
 }
-.settings-page button.settings-small { padding: 0.35rem 0.7rem; background: none; color: var(--mc-text); border-color: var(--mc-border); font-weight: 400; }
+.settings-page button.settings-small {
+    padding: 0.35em 0.7em; background: none; color: var(--mc-text); border-color: var(--mc-border); font-weight: 400;
+}
+.settings-page button.settings-choice { text-align: left; }
 .settings-page button:disabled { opacity: 0.5; cursor: default; }
 .settings-page fieldset:disabled { opacity: 0.75; }
 .settings-actions {
-    position: sticky; bottom: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 1rem;
-    padding: 0.75rem 0; background: var(--mc-page); border-top: 1px solid var(--mc-border);
+    position: sticky; bottom: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 1em;
+    padding: 0.75em 0; background: var(--mc-page); border-top: 1px solid var(--mc-border);
 }
-.settings-back { color: var(--mc-text-dim); }
+.settings-actions .nav-line { display: flex; gap: 1em; }
 #message.error { color: var(--mc-error); }

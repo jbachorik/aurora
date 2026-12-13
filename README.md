@@ -864,8 +864,19 @@ a home network.
 #### Settings page
 
 Every setting in `tv.json` can also be changed at
-`http://<this machine>:8642/settings`, from a phone or a computer (the
-library page links to it). Saving does the following:
+`http://<this machine>:8642/settings`, or from the Settings row at the end of
+the library's top level. It works with the television's remote as well as
+with a phone or a computer:
+
+- **Up and down** move between fields; **left and right** move along a line.
+- **OK** opens a field for typing, ticks a box or presses a button. OK again,
+  or up or down, ends the typing; Back puts back what was there.
+- **Back** returns to the library, after a warning if there are unsaved
+  changes.
+
+Lists take one entry per line, each with its own Remove button.
+
+Saving does the following:
 
 - **Checks** the change as the server checks the file at start, and refuses
   values it would otherwise quietly replace, such as a port above 65535.

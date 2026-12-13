@@ -1,6 +1,12 @@
 /*
  * The settings page: every setting in tv.json, edited in a form.
  *
+ * It works the same with a television's remote as with a mouse or keyboard:
+ * up and down move from line to line, left and right along a line, OK edits
+ * a field, ticks a box or presses a button, and Back leaves. A text field
+ * opens for typing only on OK (or a click, or a key typed into it), so that
+ * moving past one does not bring up the television's keyboard.
+ *
  * The server sends the settings with every default written out; this page
  * shows the ones it knows, in sections, and sends the whole document back.
  * Settings it does not know are sent back as they came. No framework and no
@@ -9,12 +15,15 @@
 (function () {
     'use strict';
 
+    // Key codes rather than names: a television's remote reports numbers.
+    var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACKSPACE: 8, ESCAPE: 27, TIZEN_BACK: 10009 };
+
     // type: text, number, bool, list (one entry per line), roots, secret
     var SECTIONS = [
         { title: 'Library', key: null, fields: [
             { key: 'mediaRoots', type: 'roots', label: 'Media roots',
               help: 'The folders the television shows, exactly as they are on disk.' },
-            { key: 'hiddenFolderNames', type: 'list', label: 'Hidden folders',
+            { key: 'hiddenFolderNames', type: 'list', label: 'Hidden folders', item: 'folder name',
               help: 'Folder names never shown. Names starting with _ are always hidden.' },
             { key: 'stateDirectory', type: 'text', label: 'State folder',
               help: 'Where watched marks, history, caches and logs are kept.' }
@@ -30,9 +39,10 @@
         { title: 'Converting on demand', key: 'conversion', fields: [
             { key: 'enabled', type: 'bool', label: 'Convert videos the television cannot play',
               help: 'The converted MP4 replaces the original, which is deleted once the result has passed every check.' },
-            { key: 'streamOnlyFolders', type: 'list', label: 'Stream-only folders',
+            { key: 'streamOnlyFolders', type: 'list', label: 'Stream-only folders', item: 'folder',
               help: 'Converted only to watch; the originals are never touched. Relative to a media root, e.g. camera.' },
-            { key: 'excludedFolders', type: 'list', label: 'Never-convert folders', help: 'Relative to a media root.' },
+            { key: 'excludedFolders', type: 'list', label: 'Never-convert folders', item: 'folder',
+              help: 'Relative to a media root.' },
             { key: 'workDirectory', type: 'text', label: 'Work folder', help: 'Local disk for the live stream and the result.' },
             { key: 'ffmpegPath', type: 'text', label: 'ffmpeg',
               help: 'Leave empty to use the ingest tool\'s, one found on this machine, or one downloaded.' },
@@ -47,13 +57,13 @@
               help: 'Assumed for subtitle files that are not UTF-8, e.g. windows-1250.' }
         ] },
         { title: 'Ingest tool', key: 'ingest', fields: [
-            { key: 'watchedFolders', type: 'list', label: 'Download folders' },
+            { key: 'watchedFolders', type: 'list', label: 'Download folders', item: 'folder' },
             { key: 'ingestedFolder', type: 'text', label: 'Processed downloads go to',
               help: 'A folder inside each download folder.' },
             { key: 'libraryRoot', type: 'text', label: 'Library' },
             { key: 'seriesFolder', type: 'text', label: 'Series folder' },
             { key: 'moviesFolder', type: 'text', label: 'Films folder' },
-            { key: 'excludedFolders', type: 'list', label: 'Never file into' },
+            { key: 'excludedFolders', type: 'list', label: 'Never file into', item: 'folder' },
             { key: 'inboxFolder', type: 'text', label: 'Unsure files go to' },
             { key: 'originalsFolder', type: 'text', label: 'In-place originals go to' },
             { key: 'workDirectory', type: 'text', label: 'Work folder' },
@@ -77,6 +87,14 @@
 
     var loaded = null;   // the document as the server sent it
     var inputs = [];     // { section, field, read: function () -> value }
+    var editing = null;  // { input, before } while a text field is open for typing
+    var dirty = false;
+    var leaveWarned = false;
+
+    // A television's browser gets the television's type size.
+    if (/SMART-TV|Tizen|Web0S|webOS|HbbTV|BRAVIA|NetCast/i.test(navigator.userAgent)) {
+        document.body.classList.add('tv');
+    }
 
     function element(tag, className, text) {
         var node = document.createElement(tag);
@@ -89,6 +107,48 @@
         var node = document.getElementById('message');
         node.textContent = text || '';
         node.className = isError ? 'error' : '';
+    }
+
+    // -- fields ----------------------------------------------------------------------
+
+    /** A text or number field: closed (read-only) until it is opened for typing. */
+    function textInput(type, value) {
+        var input = element('input', 'settings-text');
+        input.type = type;
+        input.value = value === undefined || value === null ? '' : value;
+        input.readOnly = true;
+        input.spellcheck = false;
+        input.setAttribute('autocapitalize', 'off');
+        input.addEventListener('mousedown', function () { if (input.readOnly) { openForTyping(input); } });
+        input.addEventListener('input', function () { dirty = true; });
+        input.addEventListener('blur', function () { if (editing && editing.input === input) { closeTyping(true); } });
+        return input;
+    }
+
+    function openForTyping(input) {
+        if (editing && editing.input !== input) { closeTyping(true); }
+        editing = { input: input, before: input.value };
+        input.readOnly = false;
+        input.classList.add('editing');
+        input.focus();
+        try { input.setSelectionRange(input.value.length, input.value.length); } catch (ignored) { /* number */ }
+    }
+
+    /** Ends typing in the open field, keeping what was typed or putting back what was there. */
+    function closeTyping(keep) {
+        if (!editing) { return; }
+        var input = editing.input;
+        if (!keep) { input.value = editing.before; }
+        input.readOnly = true;
+        input.classList.remove('editing');
+        editing = null;
+    }
+
+    function button(text, className, run) {
+        var node = element('button', className, text);
+        node.type = 'button';
+        node.addEventListener('click', run);
+        return node;
     }
 
     function render(document_, editable) {
@@ -108,54 +168,76 @@
     }
 
     function row(section, field, value) {
+        if (field.type === 'roots') { return rootsRow(section, field, value || []); }
+        if (field.type === 'list') { return listRow(section, field, value || []); }
         var id = (section.key || 'top') + '-' + field.key;
-        var wrapper = element('div', 'settings-row' + (field.type === 'bool' ? ' settings-bool' : ''));
+        var wrapper = element('div', 'settings-row');
         var label = element('label', null, field.label);
         label.htmlFor = id;
         var control;
         var read;
-        switch (field.type) {
-            case 'bool':
-                control = element('input');
-                control.type = 'checkbox';
-                control.checked = value === true;
-                read = function () { return control.checked; };
-                break;
-            case 'number':
-                control = element('input');
-                control.type = 'number';
-                control.step = field.step || 'any';
-                control.min = 0;
-                control.value = value === undefined || value === null ? '' : value;
-                read = function () { return control.value === '' ? undefined : Number(control.value); };
-                break;
-            case 'list':
-                control = element('textarea');
-                control.rows = Math.max(2, (value || []).length + 1);
-                control.value = (value || []).join('\n');
-                read = function () {
-                    return control.value.split('\n').map(function (line) { return line.trim(); })
-                        .filter(function (line) { return line.length > 0; });
-                };
-                break;
-            case 'roots':
-                return rootsRow(section, field, value || []);
-            default:
-                control = element('input');
-                control.type = field.type === 'secret' ? 'password' : 'text';
-                control.value = value === undefined || value === null ? '' : value;
-                read = function () { return control.value.trim(); };
-        }
-        control.id = id;
         if (field.type === 'bool') {
+            wrapper.classList.add('settings-bool', 'nav-line');
+            control = element('input');
+            control.type = 'checkbox';
+            control.checked = value === true;
+            control.addEventListener('change', function () { dirty = true; });
+            read = function () { return control.checked; };
+            control.id = id;
             wrapper.appendChild(control);
             wrapper.appendChild(label);
         } else {
+            control = textInput(field.type === 'number' ? 'number' : field.type === 'secret' ? 'password' : 'text',
+                value);
+            if (field.type === 'number') {
+                control.step = field.step || 'any';
+                control.min = 0;
+                read = function () { return control.value === '' ? undefined : Number(control.value); };
+            } else {
+                read = function () { return control.value.trim(); };
+            }
+            control.id = id;
             wrapper.appendChild(label);
-            wrapper.appendChild(control);
+            var line = element('div', 'nav-line');
+            line.appendChild(control);
+            wrapper.appendChild(line);
         }
         if (field.help) { wrapper.appendChild(element('div', 'settings-help', field.help)); }
         inputs.push({ section: section, field: field, read: read });
+        return wrapper;
+    }
+
+    /** A list, one entry per line, each with its own Remove; Add puts a new one at the end. */
+    function listRow(section, field, values) {
+        var wrapper = element('div', 'settings-row');
+        wrapper.appendChild(element('label', null, field.label));
+        var list = element('div', 'settings-list');
+        wrapper.appendChild(list);
+        var addLine = element('div', 'nav-line');
+        function addItem(value, open) {
+            var line = element('div', 'settings-item nav-line');
+            var input = textInput('text', value);
+            input.placeholder = field.item || '';
+            line.appendChild(input);
+            line.appendChild(button('Remove', 'settings-small', function () {
+                var next = line.nextElementSibling || addLine;
+                list.removeChild(line);
+                dirty = true;
+                focusFirst(next);
+            }));
+            line.read = function () { return input.value.trim(); };
+            list.appendChild(line);
+            if (open) { openForTyping(input); }
+        }
+        values.forEach(function (value) { addItem(value, false); });
+        addLine.appendChild(button('Add ' + (field.item || 'an entry'), 'settings-small',
+            function () { addItem('', true); dirty = true; }));
+        wrapper.appendChild(addLine);
+        if (field.help) { wrapper.appendChild(element('div', 'settings-help', field.help)); }
+        inputs.push({ section: section, field: field, read: function () {
+            return Array.prototype.map.call(list.children, function (line) { return line.read(); })
+                .filter(function (value) { return value.length > 0; });
+        } });
         return wrapper;
     }
 
@@ -164,35 +246,36 @@
         wrapper.appendChild(element('label', null, field.label));
         var list = element('div', 'settings-roots');
         wrapper.appendChild(list);
-        function addRoot(root) {
-            var line = element('div', 'settings-root');
-            var name = element('input');
+        var addLine = element('div', 'nav-line');
+        function addRoot(root, open) {
+            var line = element('div', 'settings-root nav-line');
+            var name = textInput('text', root.name || '');
             name.placeholder = 'Name';
-            name.value = root.name || '';
-            var path = element('input');
+            var path = textInput('text', root.path || '');
             path.placeholder = 'Path, e.g. \\\\nas\\video';
-            path.value = root.path || '';
-            var type = element('select');
-            ROOT_TYPES.forEach(function (option) {
-                var choice = element('option', null, option);
-                choice.value = option;
-                choice.selected = (root.type || 'general') === option;
-                type.appendChild(choice);
+            // A button that steps through the kinds: a remote has no way into
+            // a drop-down list's own menu.
+            var type = button(root.type || 'general', 'settings-small settings-choice', function () {
+                type.textContent = ROOT_TYPES[(ROOT_TYPES.indexOf(type.textContent) + 1) % ROOT_TYPES.length];
+                dirty = true;
             });
-            var remove = element('button', 'settings-small', 'Remove');
-            remove.type = 'button';
-            remove.addEventListener('click', function () { list.removeChild(line); });
+            type.title = 'Kind of library: OK to change';
+            var remove = button('Remove', 'settings-small', function () {
+                var next = line.nextElementSibling || addLine;
+                list.removeChild(line);
+                dirty = true;
+                focusFirst(next);
+            });
             [name, path, type, remove].forEach(function (node) { line.appendChild(node); });
             line.read = function () {
-                return { name: name.value.trim(), path: path.value.trim(), type: type.value };
+                return { name: name.value.trim(), path: path.value.trim(), type: type.textContent };
             };
             list.appendChild(line);
+            if (open) { openForTyping(name); }
         }
-        roots.forEach(addRoot);
-        var add = element('button', 'settings-small', 'Add a media root');
-        add.type = 'button';
-        add.addEventListener('click', function () { addRoot({}); });
-        wrapper.appendChild(add);
+        roots.forEach(function (root) { addRoot(root, false); });
+        addLine.appendChild(button('Add a media root', 'settings-small', function () { addRoot({}, true); dirty = true; }));
+        wrapper.appendChild(addLine);
         if (field.help) { wrapper.appendChild(element('div', 'settings-help', field.help)); }
         inputs.push({ section: section, field: field, read: function () {
             return Array.prototype.map.call(list.children, function (line) { return line.read(); })
@@ -212,7 +295,123 @@
         return result;
     }
 
-    function load() {
+    // -- moving with the remote --------------------------------------------------------
+
+    function stops(line) {
+        return Array.prototype.filter.call(line.querySelectorAll('input, button, a'), function (node) {
+            return !node.disabled && node.offsetParent !== null;
+        });
+    }
+
+    function lines() {
+        return Array.prototype.filter.call(document.querySelectorAll('.nav-line'), function (line) {
+            return stops(line).length > 0;
+        });
+    }
+
+    function focusFirst(line) {
+        var targets = line ? stops(line) : [];
+        if (targets.length) { show(targets[0]); }
+    }
+
+    function show(node) {
+        node.focus({ preventScroll: true });
+        node.scrollIntoView({ block: 'center' });
+        mark(node);
+    }
+
+    /**
+     * The focus is drawn from a class of the page's own rather than from
+     * :focus, which a browser stops showing while its window is not the
+     * active one: on a television that can be most of the time.
+     */
+    function mark(node) {
+        var previous = document.querySelector('.nav-focus');
+        if (previous) { previous.classList.remove('nav-focus'); }
+        if (node && node.classList) { node.classList.add('nav-focus'); }
+    }
+
+    document.addEventListener('focusin', function (event) { mark(event.target); });
+
+    function lineOf(node) {
+        return node && node.closest ? node.closest('.nav-line') : null;
+    }
+
+    function moveLine(step) {
+        var all = lines();
+        var current = lineOf(document.activeElement);
+        var index = all.indexOf(current);
+        if (index < 0) { focusFirst(all[0]); return; }
+        var column = stops(current).indexOf(document.activeElement);
+        var next = all[Math.max(0, Math.min(all.length - 1, index + step))];
+        var targets = stops(next);
+        show(targets[Math.min(Math.max(column, 0), targets.length - 1)]);
+    }
+
+    function moveAlong(step) {
+        var current = lineOf(document.activeElement);
+        if (!current) { return; }
+        var targets = stops(current);
+        var index = targets.indexOf(document.activeElement) + step;
+        if (index >= 0 && index < targets.length) { show(targets[index]); }
+    }
+
+    function leave() {
+        if (dirty && !leaveWarned) {
+            leaveWarned = true;
+            message('Not saved yet. Back again leaves without saving.', true);
+            return;
+        }
+        location.href = '/';
+    }
+
+    document.addEventListener('keydown', function (event) {
+        var code = event.keyCode;
+        var active = document.activeElement;
+        var back = code === KEY.TIZEN_BACK || code === KEY.ESCAPE || code === KEY.BACKSPACE;
+        if (!back) { leaveWarned = false; }
+
+        if (editing) {
+            // Typing: the field keeps its keys, except those that end typing.
+            if (code === KEY.ENTER) { event.preventDefault(); closeTyping(true); return; }
+            if (code === KEY.TIZEN_BACK || code === KEY.ESCAPE) { event.preventDefault(); closeTyping(false); return; }
+            if (code === KEY.UP || code === KEY.DOWN) {
+                event.preventDefault();
+                closeTyping(true);
+                moveLine(code === KEY.UP ? -1 : 1);
+            }
+            return;
+        }
+
+        switch (code) {
+            case KEY.UP: event.preventDefault(); moveLine(-1); return;
+            case KEY.DOWN: event.preventDefault(); moveLine(1); return;
+            case KEY.LEFT: event.preventDefault(); moveAlong(-1); return;
+            case KEY.RIGHT: event.preventDefault(); moveAlong(1); return;
+            case KEY.ENTER:
+                if (active && active.classList && active.classList.contains('settings-text')) {
+                    event.preventDefault();
+                    openForTyping(active);
+                } else if (active && active.type === 'checkbox') {
+                    event.preventDefault();
+                    active.checked = !active.checked;
+                    dirty = true;
+                }
+                // Buttons answer OK themselves.
+                return;
+            default:
+                if (back) { event.preventDefault(); leave(); return; }
+                // A key typed into a closed field opens it, on a computer's keyboard.
+                if (active && active.classList && active.classList.contains('settings-text')
+                        && event.key && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                    openForTyping(active);
+                }
+        }
+    });
+
+    // -- loading and saving ------------------------------------------------------------
+
+    function load(note) {
         message('Loading…');
         fetch('/api/settings')
             .then(function (response) { return response.json(); })
@@ -223,23 +422,25 @@
                     : 'This server was not started from a file it can change; the settings can only be looked at.';
                 render(loaded, body.editable);
                 document.getElementById('save').disabled = !body.editable;
-                message('');
+                dirty = false;
+                message(note || '');
+                focusFirst(lines()[0]);
             })
             .catch(function () { message('The server is not answering', true); });
     }
 
     function waitForRestart(port) {
-        var target = location.protocol + '//' + location.hostname + ':' + port + '/settings';
+        var samePort = String(port) === (location.port || (location.protocol === 'https:' ? '443' : '80'));
+        var base = location.protocol + '//' + location.hostname + ':' + port;
         var tries = 0;
         (function poll() {
             tries += 1;
-            fetch(location.protocol + '//' + location.hostname + ':' + port + '/api/settings', { mode: 'no-cors' })
+            fetch(base + '/api/settings', { mode: samePort ? 'same-origin' : 'no-cors' })
                 .then(function () {
-                    if (String(port) === (location.port || (location.protocol === 'https:' ? '443' : '80'))) {
-                        message('Saved. The server restarted with the new settings.');
-                        load();
+                    if (samePort) {
+                        load('Saved. The server restarted with the new settings.');
                     } else {
-                        location.href = target;
+                        location.href = base + '/settings';
                     }
                 })
                 .catch(function () {
@@ -254,6 +455,7 @@
 
     document.getElementById('form').addEventListener('submit', function (event) {
         event.preventDefault();
+        closeTyping(true);
         message('Saving…');
         fetch('/api/settings', {
             method: 'POST',
@@ -263,12 +465,15 @@
             .then(function (response) { return response.json(); })
             .then(function (body) {
                 if (body.error) { message(body.error, true); return; }
+                dirty = false;
                 message('Saved. Restarting…');
                 // Give the old server a moment to go before asking the new one.
                 setTimeout(function () { waitForRestart(body.port); }, 1200);
             })
             .catch(function () { message('The server is not answering', true); });
     });
+
+    document.getElementById('back').addEventListener('click', leave);
 
     load();
 })();

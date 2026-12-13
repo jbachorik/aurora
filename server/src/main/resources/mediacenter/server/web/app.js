@@ -125,6 +125,11 @@
         var focusedName = keepFocus && state.folder && state.folder.entries[state.focus]
             ? state.folder.entries[state.focus].name
             : state.remembered[folder.path];
+        if (folder.path === '' && !folder.loading) {
+            // The settings sit at the end of the top level, where the remote
+            // reaches them like any folder.
+            folder.entries = folder.entries.concat([{ type: 'settings', name: 'Settings', title: 'Settings' }]);
+        }
         state.folder = folder;
         el.title.textContent = folder.name || 'Aurora';
         el.crumbs.textContent = folder.path.split('/').slice(0, -1).join('  ›  ');
@@ -155,12 +160,14 @@
 
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
-        thumb.textContent = entry.type === 'dir' ? '▤' : '▶';
-        var image = document.createElement('img');
-        image.loading = 'lazy';
-        image.alt = '';
-        image.onload = function () { thumb.textContent = ''; thumb.appendChild(image); };
-        image.src = entry.art;
+        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' ? '⚙' : '▶';
+        if (entry.art) {
+            var image = document.createElement('img');
+            image.loading = 'lazy';
+            image.alt = '';
+            image.onload = function () { thumb.textContent = ''; thumb.appendChild(image); };
+            image.src = entry.art;
+        }
         node.appendChild(thumb);
 
         var name = document.createElement('div');
@@ -241,6 +248,7 @@
 
     function describe(entry) {
         if (entry.type === 'dir') { return 'Folder'; }
+        if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
         var parts = [megabytes(entry.size)];
         if (entry.duration) { parts.push(clock(entry.duration)); }
         if (entry.tvReady === false) { parts.push(conversionLabel(entry) + ' (' + entry.reason + ')'); }
@@ -255,7 +263,7 @@
         image.style.display = 'none';
         image.onload = function () { image.style.display = 'block'; };
         image.onerror = function () { image.style.display = 'none'; };
-        image.src = entry.art;
+        if (entry.art) { image.src = entry.art; } else { image.removeAttribute('src'); }
     }
 
     // -- acting on the focused line -------------------------------------------------
@@ -264,6 +272,7 @@
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
+        if (entry.type === 'settings') { location.href = '/settings'; return; }
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
             if (entry.convertible) { convert(entry); } else { toast('Not converted for the television (' + entry.reason + ')'); }
