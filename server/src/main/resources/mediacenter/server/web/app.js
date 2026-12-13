@@ -780,13 +780,30 @@
 
     // -- the players' time, where the television's player does not tell it ---------
 
-    /** An audio element in the page: the television's player tells nothing of one outside it. */
+    /**
+     * The music's player: a video element in the page, all but invisible. The
+     * television has one player, which a second, the keep-awake video, would
+     * take from the music; and music playing as video keeps its screen saver
+     * off by itself.
+     */
     function pageAudio() {
-        var audio = document.createElement('audio');
+        var audio = document.createElement('video');
         audio.preload = 'auto';
-        audio.style.display = 'none';
+        audio.setAttribute('playsinline', '');
+        audio.style.cssText = 'position:fixed;left:0;bottom:0;width:4px;height:4px;opacity:0.01;pointer-events:none;z-index:1';
         document.body.appendChild(audio);
         return audio;
+    }
+
+    /** Whether any music is playing, the library's or a slideshow's. */
+    function anyMusic() {
+        var viewing = state.viewing;
+        return musicPlaying() || !!(viewing && viewing.music && !viewing.music.audio.paused);
+    }
+
+    /** The keep-awake video plays while the screen should stay on and no music does that already. */
+    function refreshAwake() {
+        awakeVideoPlays(!screenSaverOn && !anyMusic());
     }
 
     function dropAudio(audio) {
@@ -870,6 +887,7 @@
         var playing = music.audio.play();
         if (playing && playing.catch) { playing.catch(function () { }); }
         clockRuns(music.timing, true);
+        refreshAwake();
         music.lyrics = null;
         nowPlaying();
         if (state.musicView) { showMusicView(); }
@@ -899,6 +917,7 @@
             music.audio.pause();
             clockRuns(music.timing, false);
         }
+        refreshAwake();
     }
 
     function stopLibraryMusic() {
@@ -907,6 +926,7 @@
         clearInterval(music.clock);
         music = null;
         setTimeout(function () { dropAudio(audio); }, 0);
+        refreshAwake();
         audio.pause();
         audio.removeAttribute('src');
         audio.load();
@@ -1168,6 +1188,7 @@
             if (playing && playing.catch) { playing.catch(function (e) { tvLog('slideshow track would not play: ' + (e && e.name) + ' ' + (e && e.message)); }); }
             clockRuns(music.timing, true);
         }
+        refreshAwake();
         fadeMusic(viewing, MUSIC_VOLUME);
         // The first says what the music was chosen for.
         caption('♪  ' + trackName(track) + (music.index === 0 && music.mood ? '   ·   ' + music.mood : ''), false);
@@ -1204,10 +1225,11 @@
             var playing = music.audio.play();
             if (playing && playing.catch) { playing.catch(function () { }); }
             clockRuns(music.timing, true);
+            refreshAwake();
             fadeMusic(viewing, MUSIC_VOLUME);
         } else if (!viewing.playing && !music.audio.paused) {
             clockRuns(music.timing, false);
-            fadeMusic(viewing, 0, function () { music.audio.pause(); });
+            fadeMusic(viewing, 0, function () { music.audio.pause(); refreshAwake(); });
         }
     }
 
@@ -1229,6 +1251,7 @@
                 audio.removeAttribute('src');
                 audio.load();
                 dropAudio(audio);
+                refreshAwake();
             }
         }, 50);
     }
@@ -1411,6 +1434,8 @@
     // the screen should stay on.
     var awakeVideo = null;
     function awakeVideoPlays(playing) {
+        if (!IN_APP) { return; }
+        if (awakeVideo && playing === !awakeVideo.paused) { return; }
         if (!awakeVideo) {
             if (!playing) { return; }
             awakeVideo = document.createElement('video');
@@ -1434,8 +1459,8 @@
 
     function keepAwake(awake) {
         if (!IN_APP || screenSaverOn === !awake) { return; }
-        awakeVideoPlays(awake);
         screenSaverOn = !awake;
+        refreshAwake();
         tvLog('asking for the screen saver ' + (screenSaverOn ? 'on' : 'off'));
         window.parent.postMessage({ aurora: 'screensaver', on: screenSaverOn }, '*');
     }
