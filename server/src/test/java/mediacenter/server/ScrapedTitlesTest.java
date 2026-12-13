@@ -119,10 +119,11 @@ class ScrapedTitlesTest {
         assertEquals(Optional.of(1L), episode.longValue("season"));
         assertEquals(Optional.of(1L), episode.longValue("episode"));
         assertEquals("Bykov meets his interns.", episode.string("overview").orElseThrow());
-        // …one it does not keeps its tag, here still in the tidied name…
+        // …one it does not reads "Episode 2", with where it stands beside it, never a code…
         JsonObject unknownEpisode = folder.objectArray("entries").stream()
                 .filter(row -> row.string("name").orElseThrow().equals("Interny.s01e02.avi")).findFirst().orElseThrow();
-        assertEquals("Interny s01e02", unknownEpisode.string("title").orElseThrow());
+        assertEquals("Episode 2", unknownEpisode.string("title").orElseThrow());
+        assertEquals(Optional.of(2L), unknownEpisode.longValue("episode"));
         // …and in a season folder, an episode named by its number alone is in that season.
         JsonObject inSeason = Json.parseObject(get("/api/ls?path=Series/interny.2010.dvdrip/Sezon%202").body())
                 .objectArray("entries").getFirst();

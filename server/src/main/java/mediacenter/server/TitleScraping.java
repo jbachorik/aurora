@@ -1,6 +1,8 @@
 package mediacenter.server;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -76,36 +78,79 @@ final class TitleScraping implements AutoCloseable {
                 usage);
         Optional<TmdbClient> tmdb = this.settings.services().tmdbApiKey().map(TmdbClient::new);
         this.episodes = new EpisodeGuide(settings.stateDirectory().resolve(FOLDER_NAME).resolve(EPISODES_FOLDER),
-                (series, season) -> tmdb.flatMap(client -> client.seasonEpisodes(series, season)), executor);
+                (series, season) -> tmdb.flatMap(client -> client.seasonEpisodes(series, season)),
+                series -> tmdb.flatMap(client -> client.episodesPerSeason(series)), executor);
     }
 
     /**
-     * An episode's name and story, for a video in a series TMDB identified:
-     * the series is its folder, or for a season folder, the folder above.
+     * What is known of an episode: where its name says it stands, the
+     * episodes the guide confirmed (two for a double episode), and the
+     * series' titles, whose echo at the front of a name says nothing.
      */
-    Optional<EpisodeDetails> episode(MediaRootType rootType, Path video) {
+    record EpisodeLookup(Optional<EpisodeOrder.Position> position, List<EpisodeDetails> found,
+            List<String> seriesTitles) {
+
+        static final EpisodeLookup NONE = new EpisodeLookup(Optional.empty(), List.of(), List.of());
+    }
+
+    /** How far above a video its series folder may be: series, season, and a disc or part folder. */
+    private static final int SERIES_DEPTH = 3;
+
+    /**
+     * An episode's name and story, for a video in a series TMDB identified:
+     * the series is the nearest folder above that was identified, the season
+     * the nearest folder between that names one.
+     */
+    EpisodeLookup episode(MediaRootType rootType, Path video) {
+        if (rootType != MediaRootType.TV) {
+            return EpisodeLookup.NONE;
+        }
+        Optional<ScrapedMetadata> series = Optional.empty();
+        Optional<Integer> folderSeason = Optional.empty();
         Path folder = video.getParent();
-        if (rootType != MediaRootType.TV || folder == null || folder.getFileName() == null) {
-            return Optional.empty();
+        for (int depth = 0; depth < SERIES_DEPTH && folder != null && folder.getFileName() != null; depth++) {
+            series = folder(rootType, folder);
+            if (series.isPresent()) {
+                break;
+            }
+            if (folderSeason.isEmpty()) {
+                folderSeason = SeriesEvidenceCollector.seasonWithin(folder.getFileName().toString());
+            }
+            folder = folder.getParent();
         }
         String name = video.getFileName().toString();
-        Optional<EpisodeOrder.Position> position = EpisodeOrder.position(name);
-        if (position.isEmpty()) {
-            return Optional.empty();
+        List<EpisodeOrder.Position> positions = EpisodeReading.positions(name, folderSeason);
+        Optional<EpisodeOrder.Position> best = positions.stream().findFirst();
+        if (series.isEmpty()) {
+            return new EpisodeLookup(best, List.of(), List.of());
         }
-        int season = position.get().season();
-        Optional<ScrapedMetadata> series = folder(rootType, folder);
-        if (series.isEmpty() && folder.getParent() != null) {
-            series = folder(rootType, folder.getParent());
-            // In "Season 3", a file that names only its episode is in the third.
-            Optional<Integer> folderSeason = SeriesEvidenceCollector.seasonWithin(folder.getFileName().toString());
-            if (folderSeason.isPresent() && EpisodeTags.parse(name).isEmpty() && season == 1) {
-                season = folderSeason.get();
+        List<String> titles = new ArrayList<>();
+        titles.add(series.get().title());
+        series.get().originalTitle().ifPresent(titles::add);
+        if (!series.get().provider().equals(TMDB)) {
+            return new EpisodeLookup(best, List.of(), titles);
+        }
+        long id = series.get().providerId();
+        for (EpisodeOrder.Position position : positions) {
+            Optional<EpisodeDetails> first = episodes.episode(id, position.season(), position.episode());
+            if (first.isPresent()) {
+                List<EpisodeDetails> found = new ArrayList<>(List.of(first.get()));
+                EpisodeTags.secondEpisode(name)
+                        .flatMap(second -> episodes.episode(id, position.season(), second))
+                        .ifPresent(found::add);
+                return new EpisodeLookup(Optional.of(position), found, titles);
             }
         }
-        int inSeason = season;
-        return series.filter(known -> known.provider().equals(TMDB))
-                .flatMap(known -> episodes.episode(known.providerId(), inSeason, position.get().episode()));
+        // A number no season holds may count from the series' first episode.
+        for (int number : EpisodeReading.runningNumbers(name)) {
+            Optional<EpisodeDetails> counted = episodes.counted(id, number);
+            if (counted.isPresent()) {
+                return new EpisodeLookup(
+                        Optional.of(new EpisodeOrder.Position(counted.get().season(), counted.get().episode())),
+                        List.of(counted.get()), titles);
+            }
+        }
+        return new EpisodeLookup(best, List.of(), titles);
     }
 
     /** Offers a folder of a root to be identified, if the root says what its folders hold. */

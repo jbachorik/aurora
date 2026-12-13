@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.TreeMap;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -48,6 +50,8 @@ final class EpisodeGuide {
     private final Executor background;
     private final Map<String, Map<Integer, EpisodeDetails>> seasons = new ConcurrentHashMap<>();
     private final Set<String> asked = ConcurrentHashMap.newKeySet();
+    private final Function<Long, Optional<Map<Integer, Integer>>> fetchSizes;
+    private final Map<Long, Map<Integer, Integer>> sizes = new ConcurrentHashMap<>();
 
     /**
      * @param folder     where seasons are kept, one small file each
@@ -55,6 +59,13 @@ final class EpisodeGuide {
      * @param background where seasons are fetched
      */
     EpisodeGuide(Path folder, BiFunction<Long, Integer, Optional<List<EpisodeDetails>>> fetch, Executor background) {
+        this(folder, fetch, series -> Optional.empty(), background);
+    }
+
+    /** @param fetchSizes reads how many episodes each season of a series has */
+    EpisodeGuide(Path folder, BiFunction<Long, Integer, Optional<List<EpisodeDetails>>> fetch,
+            Function<Long, Optional<Map<Integer, Integer>>> fetchSizes, Executor background) {
+        this.fetchSizes = fetchSizes;
         this.folder = folder;
         this.fetch = fetch;
         this.background = background;
@@ -73,9 +84,82 @@ final class EpisodeGuide {
             }
             if (kept.isEmpty() || isOld(file)) {
                 fetchLater(key, file, seriesId, season);
+                // A fetch that is already done is as good as a kept season.
+                known = seasons.getOrDefault(key, known);
             }
         }
         return known == null ? Optional.empty() : Optional.ofNullable(known.get(episode));
+    }
+
+    /**
+     * The episode a number counting from the series' first names, as "Interny
+     * 121" does: its season worked out from how many episodes each has.
+     */
+    Optional<EpisodeDetails> counted(long seriesId, int number) {
+        Optional<Map<Integer, Integer>> perSeason = seasonSizes(seriesId);
+        if (perSeason.isEmpty()) {
+            return Optional.empty();
+        }
+        int before = 0;
+        for (Map.Entry<Integer, Integer> season : new TreeMap<>(perSeason.get()).entrySet()) {
+            if (season.getKey() < 1) {
+                continue;
+            }
+            if (number <= before + season.getValue()) {
+                return episode(seriesId, season.getKey(), number - before);
+            }
+            before += season.getValue();
+        }
+        return Optional.empty();
+    }
+
+    /** How many episodes each season has, once fetched; kept beside the seasons. */
+    private Optional<Map<Integer, Integer>> seasonSizes(long seriesId) {
+        Map<Integer, Integer> known = sizes.get(seriesId);
+        if (known != null) {
+            return Optional.of(known);
+        }
+        Path file = folder.resolve(seriesId + "-seasons.json");
+        Optional<Map<Integer, Integer>> kept = readSizes(file);
+        kept.ifPresent(found -> sizes.put(seriesId, found));
+        if ((kept.isEmpty() || isOld(file)) && asked.add(seriesId + "-seasons")) {
+            try {
+                background.execute(() -> fetchSizes.apply(seriesId).ifPresent(found -> {
+                    sizes.put(seriesId, found);
+                    writeSizes(file, found);
+                }));
+            } catch (RejectedExecutionException e) {
+                asked.remove(seriesId + "-seasons");
+            }
+        }
+        return Optional.ofNullable(sizes.get(seriesId)).or(() -> kept);
+    }
+
+    private static Optional<Map<Integer, Integer>> readSizes(Path file) {
+        if (!Files.isRegularFile(file)) {
+            return Optional.empty();
+        }
+        try {
+            Map<Integer, Integer> found = new TreeMap<>();
+            for (JsonObject item : Json.parseObject(Files.readString(file, StandardCharsets.UTF_8))
+                    .objectArray("seasons")) {
+                Optional<Long> season = item.longValue("season");
+                Optional<Long> episodes = item.longValue("episodes");
+                if (season.isPresent() && episodes.isPresent()) {
+                    found.put(season.get().intValue(), episodes.get().intValue());
+                }
+            }
+            return Optional.of(found);
+        } catch (IOException | JsonException | RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static void writeSizes(Path file, Map<Integer, Integer> found) {
+        List<JsonValue> items = new ArrayList<>();
+        new TreeMap<>(found).forEach((season, episodes) -> items.add(new JsonObject(Map.of(
+                "season", new JsonNumber(season), "episodes", new JsonNumber(episodes)))));
+        keep(file, new JsonObject(Map.of("seasons", new JsonArray(items))));
     }
 
     private void fetchLater(String key, Path file, long seriesId, int season) {
@@ -132,11 +216,14 @@ final class EpisodeGuide {
             details.overview().ifPresent(overview -> item.put("overview", new JsonString(overview)));
             items.add(new JsonObject(item));
         }
+        keep(file, new JsonObject(Map.of("episodes", new JsonArray(items))));
+    }
+
+    private static void keep(Path file, JsonObject document) {
         try {
             Files.createDirectories(file.getParent());
             Path partial = file.resolveSibling(file.getFileName() + ".part");
-            Files.writeString(partial, Json.write(new JsonObject(Map.of("episodes", new JsonArray(items)))),
-                    StandardCharsets.UTF_8);
+            Files.writeString(partial, Json.write(document), StandardCharsets.UTF_8);
             Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             LOG.log(Level.INFO, () -> "Could not keep the episodes in " + file + ": " + e.getMessage());

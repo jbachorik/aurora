@@ -347,7 +347,9 @@ public final class TvServer implements AutoCloseable {
                     Path video = location.path().resolve(entry.name());
                     JsonObject row = withScraped(videoEntry(entry, childPath, location, listing.get(), parents),
                             scraping.video(rootType, video));
-                    entries.add(withEpisode(row, entry.name(), scraping.episode(rootType, video)));
+                    entries.add(rootType == MediaRootType.TV
+                            ? withEpisode(row, entry.name(), scraping.episode(rootType, video), parents)
+                            : row);
                 }
             }
         }
@@ -380,38 +382,37 @@ public final class TvServer implements AutoCloseable {
     }
 
     /**
-     * An episode's row with its name, "The One with the Sonogram at the End",
-     * its story, and where it stands, for the page to say in words.
+     * An episode's row: with its name, "The One with the Sonogram at the End",
+     * and its story, where the guide knows it, both names for a double
+     * episode; otherwise the name the file gives it, less the series' name
+     * and the release's noise, or "Episode 24" where it gives none. Where it
+     * stands goes beside it, for the page to say in words: never a code.
      */
-    private static JsonObject withEpisode(JsonObject row, String fileName, Optional<EpisodeDetails> episode) {
-        if (episode.isEmpty()) {
-            return withEpisodeTag(row, fileName);
-        }
-        EpisodeDetails details = episode.get();
+    static JsonObject withEpisode(JsonObject row, String fileName, TitleScraping.EpisodeLookup episode,
+            List<String> parents) {
         Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
-        members.put("title", new JsonString(details.name()));
-        members.put("season", new JsonNumber(details.season()));
-        members.put("episode", new JsonNumber(details.episode()));
-        details.overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
-        return new JsonObject(members);
-    }
-
-    /**
-     * A row whose episode tag the tidying took off keeps it in front, so that
-     * "friends_s01e01_720p" does not read like every other episode.
-     */
-    private static JsonObject withEpisodeTag(JsonObject row, String fileName) {
-        Optional<EpisodeTags.SeasonEpisode> tag = EpisodeTags.parse(fileName);
-        String title = row.string("title").orElse("");
-        if (tag.isEmpty()) {
-            return row;
+        episode.position().ifPresent(position -> {
+            members.put("season", new JsonNumber(position.season()));
+            members.put("episode", new JsonNumber(position.episode()));
+        });
+        if (!episode.found().isEmpty()) {
+            List<String> names = episode.found().stream().map(EpisodeDetails::name).distinct().toList();
+            members.put("title", new JsonString(String.join(" & ", names)));
+            EpisodeDetails first = episode.found().getFirst();
+            members.put("season", new JsonNumber(first.season()));
+            members.put("episode", new JsonNumber(first.episode()));
+            first.overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
+            return new JsonObject(members);
         }
-        String shown = String.format(Locale.ROOT, "S%02dE%02d", tag.get().season(), tag.get().episode());
-        if (title.toUpperCase(Locale.ROOT).contains(shown)) {
-            return row;
+        List<String> echoes = new ArrayList<>(parents);
+        echoes.addAll(episode.seriesTitles());
+        String tidied = presentable(DisplayNames.forFileName(fileName), echoes);
+        Optional<String> own = EpisodeReading.meaningful(tidied);
+        if (own.isPresent()) {
+            members.put("title", new JsonString(own.get()));
+        } else if (episode.position().isPresent()) {
+            members.put("title", new JsonString("Episode " + episode.position().get().episode()));
         }
-        Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
-        members.put("title", new JsonString(shown + " · " + title));
         return new JsonObject(members);
     }
 
