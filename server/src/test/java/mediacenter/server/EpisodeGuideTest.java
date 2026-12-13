@@ -63,5 +63,6 @@ class EpisodeGuideTest {
         guide.counted(7, 81);
         assertEquals(Optional.of("Twenty-first of 2"), guide.counted(7, 81).map(EpisodeDetails::name));
         assertEquals(Optional.empty(), guide.counted(7, 200), "past the last season");
+        assertEquals(Optional.empty(), guide.counted(7, 21), "within the first season, as likely a season's own");
     }
 }

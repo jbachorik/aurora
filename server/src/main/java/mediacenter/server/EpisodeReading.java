@@ -24,8 +24,11 @@ import mediacenter.scrape.EpisodeTags;
  */
 final class EpisodeReading {
 
-    /** A number standing alone, two or three digits: not a resolution such as "720p", nor a year. */
-    private static final Pattern STANDALONE_NUMBER = Pattern.compile("(?<!\\d)(\\d{2,3})(?![\\dpPiI])");
+    /**
+     * A number standing alone, two or three digits: not part of a word or a
+     * tag such as "S12", nor a resolution such as "720p", nor a year.
+     */
+    private static final Pattern STANDALONE_NUMBER = Pattern.compile("(?<![\\p{L}\\d])(\\d{2,3})(?![\\p{L}\\d])");
 
     /** Where the release's noise begins: quality, source, codec, language or group. */
     private static final Pattern NOISE = Pattern.compile("(?iu)(?<![\\p{L}\\p{N}])(?:\\d{3,4}[pi]|[248]k|uhd|hdr\\d*"
@@ -47,11 +50,13 @@ final class EpisodeReading {
         tag.ifPresent(full -> found.add(new EpisodeOrder.Position(full.season(), full.episode())));
         folderSeason.ifPresent(season -> withinSeason(fileName, season).ifPresent(found::add));
         EpisodeOrder.position(fileName).ifPresent(position -> {
-            // A name that gives no season is in the folder's.
+            // A name that gives no season is in the folder's, and only there:
+            // the first season's episode of that number is another one.
             if (tag.isEmpty() && position.season() == 1 && folderSeason.isPresent()) {
                 found.add(new EpisodeOrder.Position(folderSeason.get(), position.episode()));
+            } else {
+                found.add(position);
             }
-            found.add(position);
         });
         return new ArrayList<>(found);
     }
@@ -70,9 +75,16 @@ final class EpisodeReading {
         return Optional.empty();
     }
 
-    /** The numbers that may count episodes from the series' first, in the order the name gives them. */
+    /**
+     * The numbers that may count episodes from the series' first, in the order
+     * the name gives them; none where the name carries a full tag, which says
+     * where it stands, whether the guide knows that place or not.
+     */
     static List<Integer> runningNumbers(String fileName) {
         List<Integer> numbers = new ArrayList<>();
+        if (EpisodeTags.parse(fileName).isPresent()) {
+            return numbers;
+        }
         Matcher matcher = STANDALONE_NUMBER.matcher(fileName);
         while (matcher.find()) {
             int number = Integer.parseInt(matcher.group(1));

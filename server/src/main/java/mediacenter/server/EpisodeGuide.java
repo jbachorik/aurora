@@ -93,11 +93,18 @@ final class EpisodeGuide {
 
     /**
      * The episode a number counting from the series' first names, as "Interny
-     * 121" does: its season worked out from how many episodes each has.
+     * 121" does: its season worked out from how many episodes each has. Only
+     * a number past the first season counts so: a smaller one is as likely
+     * an episode of a season of its own.
      */
     Optional<EpisodeDetails> counted(long seriesId, int number) {
         Optional<Map<Integer, Integer>> perSeason = seasonSizes(seriesId);
         if (perSeason.isEmpty()) {
+            return Optional.empty();
+        }
+        Optional<Integer> firstSeason = perSeason.get().entrySet().stream()
+                .filter(season -> season.getKey() >= 1).min(Map.Entry.comparingByKey()).map(Map.Entry::getValue);
+        if (firstSeason.isEmpty() || number <= firstSeason.get()) {
             return Optional.empty();
         }
         int before = 0;

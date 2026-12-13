@@ -109,13 +109,20 @@ final class TitleScraping implements AutoCloseable {
         Optional<Integer> folderSeason = Optional.empty();
         Path folder = video.getParent();
         for (int depth = 0; depth < SERIES_DEPTH && folder != null && folder.getFileName() != null; depth++) {
+            Optional<Integer> named = SeriesEvidenceCollector.seasonWithin(folder.getFileName().toString());
             series = folder(rootType, folder);
             if (series.isPresent()) {
+                // A season folder identified as a series of its own gives way
+                // to the series above it, and its season counts.
+                Optional<ScrapedMetadata> above = folder.getParent() == null ? Optional.empty()
+                        : folder(rootType, folder.getParent());
+                if (named.isPresent() && above.isPresent()) {
+                    series = above;
+                    folderSeason = folderSeason.or(() -> named);
+                }
                 break;
             }
-            if (folderSeason.isEmpty()) {
-                folderSeason = SeriesEvidenceCollector.seasonWithin(folder.getFileName().toString());
-            }
+            folderSeason = folderSeason.or(() -> named);
             folder = folder.getParent();
         }
         String name = video.getFileName().toString();

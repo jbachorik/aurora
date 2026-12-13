@@ -37,11 +37,19 @@ class EpisodeReadingTest {
     }
 
     @Test
+    @DisplayName("an episode number without a season is in the folder's season, never the first")
+    void folderSeasonOnly() {
+        assertEquals(List.of(new Position(10, 1)),
+                EpisodeReading.positions("Interny.01.serija.2014.WEB-DLRip.mkv", Optional.of(10)));
+    }
+
+    @Test
     @DisplayName("numbers that may count from the series' first episode")
     void runningNumbers() {
         assertEquals(List.of(121), EpisodeReading.runningNumbers("Interny.121.avi"));
         assertEquals(List.of(81), EpisodeReading.runningNumbers("Interny.(5.sezon.81.serija).2011.XviD.avi"));
         assertEquals(List.of(), EpisodeReading.runningNumbers("Show.1080p.2011.mkv"));
+        assertEquals(List.of(), EpisodeReading.runningNumbers("Futurama.S12E01.1080p.x265.mkv"), "a tag says where");
     }
 
     @Test
