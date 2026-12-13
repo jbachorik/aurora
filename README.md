@@ -895,7 +895,9 @@ with a phone or a computer:
 
 - **Up and down** move between fields; **left and right** move along a line.
 - **OK** opens a field for typing, ticks a box or presses a button. OK again,
-  or up or down, ends the typing; Back puts back what was there.
+  up or down, or putting the television's on-screen keyboard away with its
+  Done key or Back, ends the typing and keeps what was typed; Escape on a
+  keyboard puts back what was there.
 - **Back** returns to the library, after a warning if there are unsaved
   changes.
 

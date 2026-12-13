@@ -16,7 +16,8 @@
     'use strict';
 
     // Key codes rather than names: a television's remote reports numbers.
-    var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACKSPACE: 8, ESCAPE: 27, TIZEN_BACK: 10009 };
+    var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACKSPACE: 8, ESCAPE: 27, TIZEN_BACK: 10009,
+        IME_DONE: 65376, IME_CANCEL: 65385 };
 
     // One tab at a time; on each, the settings most often changed come first
     // and the rest (more: true) wait behind "More settings". A group says
@@ -480,8 +481,15 @@
 
         if (editing) {
             // Typing: the field keeps its keys, except those that end typing.
-            if (code === KEY.ENTER) { event.preventDefault(); closeTyping(true); return; }
-            if (code === KEY.TIZEN_BACK || code === KEY.ESCAPE) { event.preventDefault(); closeTyping(false); return; }
+            // The television's on-screen keyboard is put away with its Done key
+            // or with Back, and both keep what was typed; only Escape on a
+            // keyboard, or the on-screen Cancel, puts back what was there.
+            if (code === KEY.ENTER || code === KEY.IME_DONE || code === KEY.TIZEN_BACK) {
+                event.preventDefault();
+                closeTyping(true);
+                return;
+            }
+            if (code === KEY.ESCAPE || code === KEY.IME_CANCEL) { event.preventDefault(); closeTyping(false); return; }
             if (code === KEY.UP || code === KEY.DOWN) {
                 event.preventDefault();
                 closeTyping(true);
