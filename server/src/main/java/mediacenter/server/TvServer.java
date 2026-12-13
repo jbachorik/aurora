@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -181,6 +182,7 @@ public final class TvServer implements AutoCloseable {
     private final Optional<PhotoLabeller> labeller;
     private final PhotoSearch photoSearch;
     private final MusicPlaylist playlists;
+    private final ManualLabels manualLabels;
     private final MusicMix mixes;
     private final TrackTempo tempos;
     private final TempoPass tempoPass;
@@ -239,8 +241,9 @@ public final class TvServer implements AutoCloseable {
         this.musicVideos = new MusicVideos(settings.stateDirectory().resolve(MusicVideos.FOLDER),
                 () -> tools.flatMap(ConversionTools::ffmpeg));
         this.labeller = labeller(settings);
+        this.manualLabels = new ManualLabels(settings.stateDirectory());
         this.photoSearch = new PhotoSearch(textModel(settings).map(model -> (prompt, subject) ->
-                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), photos::labels, ZoneId.systemDefault());
+                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), this::photoLabels, ZoneId.systemDefault());
         this.playlists = new MusicPlaylist(textModel(settings).map(model -> (prompt, subject) ->
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), new Random());
         this.tempos = new TrackTempo(settings.stateDirectory(), () -> tools.flatMap(ConversionTools::ffmpeg));
@@ -267,6 +270,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/ls", guarded(this::handleList));
         server.createContext("/api/progress", guarded(this::handleProgress));
         server.createContext("/api/watched", guarded(this::handleWatched));
+        server.createContext("/api/labels", guarded(this::handleLabels));
         server.createContext("/media", guarded(this::handleMedia));
         server.createContext("/art", guarded(this::handleArtwork));
         server.createContext("/api/convert", guarded(this::handleConvert));
@@ -570,9 +574,11 @@ public final class TvServer implements AutoCloseable {
             smartSoundtrack.ifPresent(smart -> smart.label(folder, tracks.tracks()));
         }
         progress.at(job, "choosing");
-        MusicPlaylist.Playlist playlist = playlists.make(words, tracks.tracks(),
-                album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)));
         String base = root.get().relative();
+        Map<String, List<String>> given = givenToAlbums(base, tracks.tracks());
+        MusicPlaylist.Playlist playlist = playlists.make(words, tracks.tracks(),
+                album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)),
+                album -> given.getOrDefault(album, List.of()));
         List<JsonValue> items = new ArrayList<>();
         for (String track : playlist.tracks()) {
             items.add(trackItem(base.isEmpty() ? track : base + "/" + track));
@@ -674,6 +680,10 @@ public final class TvServer implements AutoCloseable {
     private Optional<SmartSoundtrack.Mood> trackMood(Path track) {
         Optional<SmartSoundtrack.Mood> album = albumMood(track);
         Optional<TrackMoods.Label> own = trackMoods.flatMap(labels -> labels.of(track));
+        // Moods given by hand, to the track or its folders, outweigh any guessed.
+        List<String> givenMoods = manualLabels.isEmpty() ? List.of()
+                : clientPath(track, MediaRootType.MUSIC).map(manualLabels::all).orElse(List.of()).stream()
+                        .filter(SmartSoundtrack.MOODS::contains).limit(3).toList();
         List<Integer> energies = new ArrayList<>();
         if (own.isPresent()) {
             energies.add(own.get().energy());
@@ -681,11 +691,11 @@ public final class TvServer implements AutoCloseable {
             tempos.energy(track).ifPresent(energies::add);
             album.ifPresent(mood -> energies.add(mood.energy()));
         }
-        if (energies.isEmpty()) {
+        if (energies.isEmpty() && givenMoods.isEmpty()) {
             return Optional.empty();
         }
         int energy = (int) Math.round(energies.stream().mapToInt(Integer::intValue).average().orElse(3));
-        List<String> moods = own.map(TrackMoods.Label::moods)
+        List<String> moods = !givenMoods.isEmpty() ? givenMoods : own.map(TrackMoods.Label::moods)
                 .or(() -> album.map(SmartSoundtrack.Mood::moods)).orElse(List.of());
         return Optional.of(new SmartSoundtrack.Mood(moods, energy));
     }
@@ -976,8 +986,13 @@ public final class TvServer implements AutoCloseable {
 
     /** A file's path as the page names it: its photo root's name, then the folders inside. */
     private Optional<String> clientPath(Path file) {
+        return clientPath(file, MediaRootType.PHOTOS);
+    }
+
+    /** A file's path as the page knows it, where it is in a media root of the type. */
+    private Optional<String> clientPath(Path file, MediaRootType type) {
         for (MediaRoot root : library.roots()) {
-            if (root.type() == MediaRootType.PHOTOS && file.startsWith(root.path())) {
+            if (root.type() == type && file.startsWith(root.path())) {
                 StringBuilder path = new StringBuilder(root.displayName());
                 for (Path name : root.path().relativize(file)) {
                     path.append('/').append(name);
@@ -1390,6 +1405,111 @@ public final class TvServer implements AutoCloseable {
      * forgets where a video stopped. {@code {path, watched: true|false}} or
      * {@code {path, forgetResume: true}}.
      */
+    /**
+     * The labels given by hand to a photograph, a track or a folder of
+     * either: GET tells its own and those from the folders above, POST
+     * {"path": …, "labels": "a, b" or ["a", "b"]} gives it these in place of
+     * its own.
+     */
+    private void handleLabels(HttpExchange exchange) throws IOException {
+        boolean post = exchange.getRequestMethod().equals("POST");
+        JsonObject request = new JsonObject(Map.of());
+        if (post) {
+            try {
+                byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+                request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+            } catch (JsonException e) {
+                respondJson(exchange, 400, error("Send {\"path\": …, \"labels\": \"a, b\"}"));
+                return;
+            }
+        }
+        String asked = post ? request.string("path").orElse("") : query(exchange).getOrDefault("path", "");
+        Optional<Location> location = library.resolve(asked);
+        Optional<MediaRootType> type = location.flatMap(found -> library.rootOf(found.relative())).map(MediaRoot::type);
+        if (location.isEmpty() || location.get().root() || !Files.exists(location.get().path())
+                || type.isEmpty() || type.get() != MediaRootType.PHOTOS && type.get() != MediaRootType.MUSIC) {
+            respondJson(exchange, 404, error("There is no such photograph, track or folder"));
+            return;
+        }
+        String path = location.get().relative();
+        if (post) {
+            List<String> words = switch (request.members().get("labels")) {
+                case JsonString text -> ManualLabels.parse(text.value());
+                case JsonArray list -> list.elements().stream().filter(JsonString.class::isInstance)
+                        .map(word -> ((JsonString) word).value()).toList();
+                case null, default -> List.of();
+            };
+            List<String> kept = manualLabels.set(path, words);
+            LOG.info(() -> "Labels for " + path + ": " + (kept.isEmpty() ? "none" : String.join(", ", kept)));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("path", new JsonString(path));
+        body.put("own", strings(manualLabels.own(path)));
+        body.put("inherited", strings(manualLabels.inherited(path)));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    private static JsonArray strings(List<String> words) {
+        return new JsonArray(words.stream().<JsonValue>map(JsonString::new).toList());
+    }
+
+    /**
+     * Every photograph the model labelled, with the labels given by hand to it
+     * or its folders added to its own; and the photographs labelled only by
+     * hand, so that a search finds them too.
+     */
+    private Map<Path, PhotoNotes.Labelled> photoLabels() {
+        Map<Path, PhotoNotes.Labelled> labels = photos.labels();
+        if (manualLabels.isEmpty()) {
+            return labels;
+        }
+        Map<Path, PhotoNotes.Labelled> joined = new HashMap<>();
+        labels.forEach((file, label) -> {
+            List<String> given = clientPath(file).map(manualLabels::all).orElse(List.of());
+            if (given.isEmpty()) {
+                joined.put(file, label);
+            } else {
+                List<String> tags = new ArrayList<>(label.tags());
+                given.stream().filter(word -> !tags.contains(word)).forEach(tags::add);
+                joined.put(file, new PhotoNotes.Labelled(label.description(), tags, label.people(), label.place(),
+                        label.taken()));
+            }
+        });
+        manualLabels.given().forEach((path, words) -> library.resolve(path)
+                .filter(found -> library.rootOf(found.relative()).map(MediaRoot::type)
+                        .filter(MediaRootType.PHOTOS::equals).isPresent())
+                .map(Location::path)
+                .filter(file -> !joined.containsKey(file) && Files.isRegularFile(file))
+                .ifPresent(file -> joined.put(file, new PhotoNotes.Labelled("", manualLabels.all(path), 0,
+                        Optional.empty(), 0))));
+        return joined;
+    }
+
+    /**
+     * The labels given by hand to each album of a music folder's tracks: to
+     * the album, the folders above it, or any of its tracks.
+     *
+     * @param base   the music folder's path as the page knows it
+     * @param tracks its tracks, relative to it
+     */
+    private Map<String, List<String>> givenToAlbums(String base, List<String> tracks) {
+        if (manualLabels.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<String>> given = new HashMap<>();
+        SmartSoundtrack.albums(tracks).forEach((album, inside) -> {
+            String albumPath = album.isEmpty() ? base : base.isEmpty() ? album : base + "/" + album;
+            Set<String> words = new LinkedHashSet<>(manualLabels.all(albumPath));
+            for (String track : inside) {
+                words.addAll(manualLabels.own(base.isEmpty() ? track : base + "/" + track));
+            }
+            if (!words.isEmpty()) {
+                given.put(album, List.copyOf(words));
+            }
+        });
+        return given;
+    }
+
     private void handleWatched(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equals("POST")) {
             respondJson(exchange, 405, error("Use POST"));

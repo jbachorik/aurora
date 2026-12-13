@@ -442,7 +442,7 @@
 
         // The television's browser may drive a pointer with the arrows, OK
         // clicking what is under it: the menu then needs something to click.
-        if (entry.type === 'video' || entry.type === 'dir') {
+        if (hasMenu(entry)) {
             var more = document.createElement('div');
             more.className = 'more';
             more.setAttribute('role', 'button');
@@ -655,22 +655,71 @@
     /** The menu where a row has one; the Settings row just opens. */
     function menuOrOpen() {
         var entry = state.folder && state.folder.entries[state.focus];
-        if (entry && (entry.type === 'video' || entry.type === 'dir')) { openMenu(); } else { activate(); }
+        if (hasMenu(entry)) { openMenu(); } else { activate(); }
+    }
+
+    /** Whether a row has a menu: videos, folders, and photographs and tracks, which can be labelled. */
+    function hasMenu(entry) {
+        return !!entry && (entry.type === 'video' || entry.type === 'dir' || entry.type === 'photo'
+            || entry.type === 'track');
+    }
+
+    /** Asks for labels for a photograph, a track or a folder of either, showing those it has. */
+    function editLabels(entry) {
+        fetch('/api/labels?path=' + encodeURIComponent(entry.path))
+            .then(function (response) { return response.json(); })
+            .then(function (answer) {
+                if (answer.error) { toast(answer.error); return; }
+                state.labelling = entry;
+                openSearch('labels');
+                el['search-title'].textContent = 'Labels for ' + shownName(entry);
+                el['search-input'].value = (answer.own || []).join(', ');
+                el['search-hint'].textContent = (answer.inherited && answer.inherited.length
+                    ? 'From the folders above: ' + answer.inherited.join(', ') + ' · ' : '')
+                    + 'Commas between labels · OK to keep · Back to close';
+            })
+            .catch(function () { toast('The server is not answering'); });
+    }
+
+    function saveLabels(entry, words) {
+        fetch('/api/labels', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: entry.path, labels: words }) })
+            .then(function (response) { return response.json(); })
+            .then(function (answer) {
+                if (answer.error) { toast(answer.error); return; }
+                toast(answer.own.length ? 'Labelled ' + answer.own.join(', ') : 'Labels taken away');
+            })
+            .catch(function () { toast('The server is not answering'); });
     }
 
     function openMenu() {
         var entry = state.folder && state.folder.entries[state.focus];
-        if (!entry || (entry.type !== 'video' && entry.type !== 'dir')) { return; }
+        if (!hasMenu(entry)) { return; }
         var options = [];
+        var labelled = state.folder.rootType === 'photos' || state.folder.rootType === 'music';
+        if (entry.type === 'photo' || entry.type === 'track') {
+            options.push({ label: entry.type === 'photo' ? 'Show' : 'Play', run: activate });
+            options.push({ label: 'Labels…', run: function () { editLabels(entry); } });
+            ask(shownName(entry), options);
+            return;
+        }
         if (entry.type === 'dir') {
             if (state.folder.rootType === 'photos') {
                 options.push({ label: 'Slideshow', run: function () { slideshow(entry.path); } });
+                if (labelled) {
+                    options.push({ label: 'Labels…', run: function () { editLabels(entry); } });
+                }
+                ask(shownName(entry), options);
+                return;
             }
             if (state.folder.rootType === 'music') {
                 options.push({ label: 'Play', run: function () { playTracksBelow(entry, false); } });
                 options.push({ label: 'Shuffle', run: function () { playTracksBelow(entry, true); } });
                 if (mixesPlay()) {
                     options.push({ label: 'Mix like a DJ', run: function () { mixFolder(entry); } });
+                }
+                if (labelled) {
+                    options.push({ label: 'Labels…', run: function () { editLabels(entry); } });
                 }
                 ask(shownName(entry), options);
                 return;
@@ -771,7 +820,9 @@
         photos: { title: 'Find photographs', hint: 'OK to start the slideshow · Back to close',
             example: 'What to see, in any language: sea, Dominicana, no people' },
         music: { title: 'Make a playlist', hint: 'OK to play · Back to close',
-            example: 'What to hear, in any language: calm music for a rainy evening' }
+            example: 'What to hear, in any language: calm music for a rainy evening' },
+        labels: { title: 'Labels', hint: 'OK to keep · Back to close',
+            example: 'Words to find it by, with commas between: Grandma, sea, wedding' }
     };
 
     function openSearch(kind) {
@@ -796,6 +847,11 @@
         var kind = state.searching;
         words = words.trim();
         closeSearch();
+        if (kind === 'labels') {
+            // No words take the labels away.
+            saveLabels(state.labelling, words);
+            return;
+        }
         if (!words) { return; }
         state.lastSearch = state.lastSearch || {};
         state.lastSearch[kind] = words;

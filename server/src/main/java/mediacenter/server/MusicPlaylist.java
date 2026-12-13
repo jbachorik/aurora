@@ -59,11 +59,21 @@ final class MusicPlaylist {
      * @param moods  what an album, by its folder, was labelled with, if it was
      */
     Playlist make(String words, List<String> tracks, Function<String, Optional<SmartSoundtrack.Mood>> moods) {
+        return make(words, tracks, moods, album -> List.of());
+    }
+
+    /**
+     * @param tracks every track, relative to the music's folder
+     * @param moods  what an album, by its folder, was labelled with, if it was
+     * @param given  the labels given an album, its folders or its tracks by hand
+     */
+    Playlist make(String words, List<String> tracks, Function<String, Optional<SmartSoundtrack.Mood>> moods,
+            Function<String, List<String>> given) {
         Map<String, List<String>> albums = SmartSoundtrack.albums(tracks);
         List<String> names = shown(new ArrayList<>(albums.keySet()));
         List<String> chosen = new ArrayList<>();
         String title = words.strip();
-        Optional<JsonObject> answer = model.flatMap(ask -> ask.answer(prompt(words, names, moods), words));
+        Optional<JsonObject> answer = model.flatMap(ask -> ask.answer(prompt(words, names, moods, given), words));
         if (answer.isPresent()) {
             for (int number : numbers(answer.get())) {
                 if (number >= 1 && number <= names.size() && chosen.size() < MOST_ALBUMS) {
@@ -102,11 +112,17 @@ final class MusicPlaylist {
     }
 
     static String prompt(String words, List<String> albums, Function<String, Optional<SmartSoundtrack.Mood>> moods) {
+        return prompt(words, albums, moods, album -> List.of());
+    }
+
+    static String prompt(String words, List<String> albums, Function<String, Optional<SmartSoundtrack.Mood>> moods,
+            Function<String, List<String>> given) {
         StringBuilder prompt = new StringBuilder("Someone wants a playlist from their music collection and asked, "
                 + "perhaps not in English: \"" + words + "\".\n"
                 + "Below is every album, numbered, by its folders (usually artist, then album), with what it was "
                 + "labelled with where known: genres, decade, language sung in, moods, energy from 1 (quiet) to 5 "
-                + "(loud) and occasions it suits. Use what you know of the "
+                + "(loud) and occasions it suits, and in braces the owner's own labels, which weigh most. "
+                + "Use what you know of the "
                 + "artists too: their genre, era, country and language.\n"
                 + "Choose up to " + MOST_ALBUMS + " albums that clearly suit the request, the best first: fewer is "
                 + "better than one that does not fit, for a request about a time of year, a language or a genre "
@@ -117,6 +133,10 @@ final class MusicPlaylist {
             String album = albums.get(i);
             prompt.append(i + 1).append(": ").append(album.isEmpty() ? "(loose tracks)" : album.replace("/", " / "));
             moods.apply(album).ifPresent(mood -> prompt.append(" [").append(mood.described()).append(']'));
+            List<String> labels = given.apply(album);
+            if (!labels.isEmpty()) {
+                prompt.append(" {").append(String.join(", ", labels)).append('}');
+            }
             prompt.append('\n');
         }
         return prompt.toString();
