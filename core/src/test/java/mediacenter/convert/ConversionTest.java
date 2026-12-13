@@ -1,10 +1,11 @@
-package mediacenter.ingest;
+package mediacenter.convert;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -13,8 +14,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
-import mediacenter.ingest.Converter.ConversionException;
-import mediacenter.ingest.IngestFixture.FakeTools;
+import mediacenter.convert.Converter.ConversionException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,12 +22,17 @@ import org.junit.jupiter.api.io.TempDir;
 /** What ffprobe's answer means, which command follows from it, and when its output is accepted. */
 class ConversionTest {
 
+    private static Path touch(Path file) throws IOException {
+        Files.writeString(file, "original", StandardCharsets.UTF_8);
+        return file;
+    }
+
     private static final Path FFMPEG = Path.of("ffmpeg");
     private static final Path IN = Path.of("in.avi");
     private static final Path OUT = Path.of("out.mp4");
 
     private static MediaProbe probe(String video, String audio) {
-        return new MediaProbe(Optional.ofNullable(video), Optional.ofNullable(audio), "avi",
+        return MediaProbe.of(Optional.ofNullable(video), Optional.ofNullable(audio), "avi",
                 Optional.of(Duration.ofMinutes(20)));
     }
 
@@ -53,6 +58,38 @@ class ConversionTest {
         assertTrue(probe.videoIsTvCodec());
         assertFalse(probe.audioIsTvCodec());
         assertFalse(probe.isMp4());
+        assertEquals(List.of("ac3", "aac"), probe.audioCodecs());
+        assertEquals(1, probe.textSubtitles().size());
+    }
+
+    @Test
+    void subtitleTracksKeepTheirLanguageAndKind() throws Exception {
+        MediaProbe probe = MediaProbe.parse("""
+                {"streams": [
+                   {"codec_type": "video", "codec_name": "h264"},
+                   {"codec_type": "subtitle", "codec_name": "subrip", "tags": {"language": "CZE"}},
+                   {"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle", "tags": {"language": "eng"}},
+                   {"codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "und"}}],
+                 "format": {"format_name": "matroska,webm", "duration": "60"}}
+                """);
+
+        assertEquals(List.of(
+                        new MediaProbe.Subtitle(0, "subrip", Optional.of("cze")),
+                        new MediaProbe.Subtitle(1, "hdmv_pgs_subtitle", Optional.of("eng")),
+                        new MediaProbe.Subtitle(2, "ass", Optional.empty())),
+                probe.subtitles());
+        assertEquals(List.of(0, 2), probe.textSubtitles().stream().map(MediaProbe.Subtitle::index).toList());
+        assertTrue(probe.hasPictureSubtitles());
+    }
+
+    @Test
+    void audioIsCopiedOnlyWhenEveryTrackIsAac() throws Exception {
+        MediaProbe mixed = new MediaProbe(Optional.of("h264"), List.of("aac", "ac3"), List.of(), "matroska,webm",
+                Optional.empty());
+
+        assertFalse(ConversionPlan.forSource(mixed).copyAudio());
+        assertEquals("remux: video h264 copied, 2 audio tracks (aac, ac3) -> aac",
+                ConversionPlan.forSource(mixed).describe(mixed));
     }
 
     @Test
@@ -69,7 +106,7 @@ class ConversionTest {
         ConversionPlan plan = ConversionPlan.forSource(probe("mpeg4", "mp3"));
 
         assertEquals(ConversionPlan.Kind.TRANSCODE, plan.kind());
-        assertEquals("ffmpeg -hide_banner -nostdin -y -fflags +genpts -i in.avi -map 0:v:0 -map 0:a:0? "
+        assertEquals("ffmpeg -hide_banner -nostdin -y -fflags +genpts -i in.avi -map 0:v:0 -map 0:a? "
                 + "-vf format=nv12 -c:v h264_qsv -preset medium -global_quality 22 "
                 + "-c:a aac -b:a 160k -ac 2 -movflags +faststart -f mp4 out.mp4",
                 line(plan.command(FFMPEG, IN, OUT)));
@@ -104,8 +141,35 @@ class ConversionTest {
         String command = line(ConversionPlan.forSource(probe("mpeg4", "aac")).tolerant().command(FFMPEG, IN, OUT));
 
         assertEquals("ffmpeg -hide_banner -nostdin -y -err_detect ignore_err -fflags +genpts+discardcorrupt "
-                + "-i in.avi -map 0:v:0 -map 0:a:0? -c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p "
+                + "-i in.avi -map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p "
                 + "-c:a aac -b:a 160k -ac 2 -movflags +faststart -f mp4 out.mp4", command);
+    }
+
+    @Test
+    void theLiveCommandStreamsWhileItWritesTheFinishedFile() {
+        ConversionPlan plan = ConversionPlan.forSource(probe("mpeg4", "mp3"));
+
+        List<String> command = plan.liveCommand(FFMPEG, IN, List.of(new ConversionPlan.SubtitleOutput(1, "Film.cze.vtt")));
+
+        String line = line(command);
+        assertTrue(line.startsWith("ffmpeg -hide_banner -nostdin -y -fflags +genpts -i in.avi -progress progress.txt "
+                + "-map 0:v:0 -map 0:a? -vf format=nv12 -c:v h264_qsv"), line);
+        // The tee muxer cannot ask the encoders for headers; the command must.
+        assertTrue(line.contains("-flags:v +global_header"), line);
+        assertTrue(line.contains("-c:a aac -b:a 160k -ac 2 -flags:a +global_header -f tee"), line);
+        String outputs = command.get(command.indexOf("tee") + 1);
+        assertEquals("[f=hls:select=\\'v:0,a:0\\':hls_time=6:hls_playlist_type=event:hls_segment_type=fmp4"
+                + ":hls_fmp4_init_filename=init.mp4:hls_segment_filename=seg%05d.m4s]index.m3u8"
+                + "|[f=mp4:movflags=+faststart]output.mp4", outputs);
+        assertTrue(line.endsWith("-map 0:s:1 -c:s webvtt Film.cze.vtt"), line);
+    }
+
+    @Test
+    void aRemuxStreamsWithoutTouchingTheVideo() {
+        String line = line(ConversionPlan.forSource(probe("h264", "aac")).liveCommand(FFMPEG, IN, List.of()));
+
+        assertTrue(line.contains("-c:v copy -c:a copy -f tee"), line);
+        assertFalse(line.contains("global_header"), line);
     }
 
     @Test
@@ -121,8 +185,8 @@ class ConversionTest {
 
     @Test
     void aCleanConversionIsAcceptedOnTheFirstAttempt(@TempDir Path dir) throws Exception {
-        FakeTools tools = new FakeTools();
-        Path source = IngestFixture.touch(dir.resolve("source.avi"));
+        FakeFfmpeg tools = new FakeFfmpeg();
+        Path source = touch(dir.resolve("source.avi"));
 
         Converter.Result result = new Converter(tools, FFMPEG, Duration.ofMinutes(15))
                 .convert(source, tools.probe(source), dir.resolve("output.mp4"));
@@ -135,10 +199,10 @@ class ConversionTest {
 
     @Test
     void aDamagedSourceIsRetriedTolerantlyAndFlaggedPartial(@TempDir Path dir) throws Exception {
-        FakeTools tools = new FakeTools();
+        FakeFfmpeg tools = new FakeFfmpeg();
         tools.firstExit = 1;
         tools.tolerantDuration = Duration.ofMinutes(18);
-        Path source = IngestFixture.touch(dir.resolve("source.avi"));
+        Path source = touch(dir.resolve("source.avi"));
 
         Converter.Result result = new Converter(tools, FFMPEG, Duration.ofMinutes(15))
                 .convert(source, tools.probe(source), dir.resolve("output.mp4"));
@@ -150,10 +214,10 @@ class ConversionTest {
 
     @Test
     void lessThan85PercentIsNotAccepted(@TempDir Path dir) throws Exception {
-        FakeTools tools = new FakeTools();
+        FakeFfmpeg tools = new FakeFfmpeg();
         tools.firstExit = 1;
         tools.tolerantDuration = Duration.ofMinutes(16);
-        Path source = IngestFixture.touch(dir.resolve("source.avi"));
+        Path source = touch(dir.resolve("source.avi"));
 
         Converter converter = new Converter(tools, FFMPEG, Duration.ofMinutes(15));
         assertThrows(ConversionException.class,

@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import mediacenter.convert.Converter;
+import mediacenter.convert.MediaProbe;
 import mediacenter.config.TvSettings;
 import mediacenter.json.Json;
 import mediacenter.json.JsonException;
@@ -103,59 +105,5 @@ final class IngestFixture {
 
     private static String json(Path path) {
         return path.toString().replace('\\', '/');
-    }
-
-    /**
-     * ffprobe and ffmpeg, pretended. A source's streams are told from its
-     * extension; "ffmpeg" writes a small file and reports whatever the test
-     * arranged.
-     */
-    static final class FakeTools implements Converter.Tools {
-
-        /** Every ffmpeg command line that was run. */
-        final List<List<String>> commands = new ArrayList<>();
-        Duration sourceDuration = Duration.ofMinutes(20);
-        /** What the first, ordinary attempt exits with. */
-        int firstExit;
-        /** How long the tolerant attempt's output runs; the ordinary one's runs as long as the source. */
-        Duration tolerantDuration = Duration.ofMinutes(20);
-
-        private boolean lastWasTolerant;
-
-        @Override
-        public MediaProbe probe(Path file) throws IOException {
-            String name = file.getFileName().toString();
-            if (!Files.isRegularFile(file)) {
-                throw new IOException("no such file " + file);
-            }
-            if (name.equals("output.mp4")) {
-                return new MediaProbe(Optional.of("h264"), Optional.of("aac"), "mov,mp4,m4a,3gp,3g2,mj2",
-                        Optional.of(lastWasTolerant ? tolerantDuration : sourceDuration));
-            }
-            if (name.endsWith(".avi")) {
-                return new MediaProbe(Optional.of("mpeg4"), Optional.of("mp3"), "avi", Optional.of(sourceDuration));
-            }
-            if (name.endsWith(".mkv")) {
-                return new MediaProbe(Optional.of("h264"), Optional.of("ac3"), "matroska,webm",
-                        Optional.of(sourceDuration));
-            }
-            if (name.endsWith(".mp4")) {
-                return new MediaProbe(Optional.of("h264"), Optional.of("aac"), "mov,mp4,m4a,3gp,3g2,mj2",
-                        Optional.of(sourceDuration));
-            }
-            return new MediaProbe(Optional.empty(), Optional.empty(), "", Optional.empty());
-        }
-
-        @Override
-        public Optional<Integer> run(List<String> command, Duration timeout, Path log) throws IOException {
-            commands.add(List.copyOf(command));
-            lastWasTolerant = command.contains("ignore_err");
-            Files.writeString(log, "pretend ffmpeg\n", StandardCharsets.UTF_8);
-            int exit = lastWasTolerant ? 0 : firstExit;
-            if (exit == 0) {
-                Files.writeString(Path.of(command.getLast()), "converted", StandardCharsets.UTF_8);
-            }
-            return Optional.of(exit);
-        }
     }
 }

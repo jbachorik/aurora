@@ -24,8 +24,12 @@ import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import mediacenter.convert.ConversionPlan;
+import mediacenter.convert.Converter;
+import mediacenter.convert.MediaProbe;
+import mediacenter.convert.SrtToVtt;
 import mediacenter.config.TvSettings;
-import mediacenter.ingest.Converter.ConversionException;
+import mediacenter.convert.Converter.ConversionException;
 import mediacenter.ingest.DestinationRouter.Destination;
 import mediacenter.ingest.DownloadScanner.Candidate;
 import mediacenter.media.TvReadiness;

@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 
+import mediacenter.convert.FakeFfmpeg;
 import mediacenter.ingest.CategoryAdvisor.Advice;
-import mediacenter.ingest.IngestFixture.FakeTools;
 import mediacenter.ingest.Ingestor.Summary;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -33,7 +33,7 @@ class IngestorTest {
     Path temp;
 
     private IngestFixture fixture;
-    private final FakeTools tools = new FakeTools();
+    private final FakeFfmpeg tools = new FakeFfmpeg();
     private final ByteArrayOutputStream printed = new ByteArrayOutputStream();
 
     @BeforeEach

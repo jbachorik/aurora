@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import mediacenter.convert.FfmpegTools;
 import mediacenter.config.ScraperSettings;
 import mediacenter.config.TvSettings;
 import mediacenter.json.JsonException;

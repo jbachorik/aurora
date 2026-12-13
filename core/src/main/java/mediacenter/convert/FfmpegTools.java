@@ -1,4 +1,4 @@
-package mediacenter.ingest;
+package mediacenter.convert;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,14 +12,14 @@ import java.util.concurrent.TimeUnit;
 import mediacenter.json.JsonException;
 
 /** The real ffprobe and ffmpeg, started as processes with plain argument lists. */
-final class FfmpegTools implements Converter.Tools {
+public final class FfmpegTools implements Converter.Tools {
 
     /** Reading a header takes a moment; this is for a share that has stopped answering. */
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(90);
 
     private final Path ffprobe;
 
-    FfmpegTools(Path ffprobe) {
+    public FfmpegTools(Path ffprobe) {
         this.ffprobe = ffprobe;
     }
 
@@ -48,8 +48,10 @@ final class FfmpegTools implements Converter.Tools {
     }
 
     @Override
-    public Optional<Integer> run(List<String> command, Duration timeout, Path log) throws IOException {
+    public Optional<Integer> run(List<String> command, Path directory, Duration timeout, Path log)
+            throws IOException {
         Process process = new ProcessBuilder(command)
+                .directory(directory.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(log.toFile())
                 .start();

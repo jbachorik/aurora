@@ -1,4 +1,4 @@
-package mediacenter.ingest;
+package mediacenter.convert;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  * from the wild are as often in a Windows code page. A file that is valid
  * UTF-8 is taken as such; one that is not is read in the fallback code page.
  */
-final class SrtToVtt {
+public final class SrtToVtt {
 
     /** {@code 00:01:02,345 --> 00:01:05,000}, tolerating a one-digit hour and stray spaces. */
     private static final Pattern TIMING = Pattern.compile(
@@ -26,11 +26,11 @@ final class SrtToVtt {
     private SrtToVtt() {
     }
 
-    static String convert(byte[] srt, Charset fallback) {
+    public static String convert(byte[] srt, Charset fallback) {
         return convert(decode(srt, fallback));
     }
 
-    static String convert(String srt) {
+    public static String convert(String srt) {
         StringBuilder vtt = new StringBuilder("WEBVTT\n\n");
         String text = srt.startsWith("﻿") ? srt.substring(1) : srt;
         for (String line : text.split("\\r?\\n|\\r", -1)) {
@@ -40,7 +40,7 @@ final class SrtToVtt {
         return vtt.toString().stripTrailing() + "\n";
     }
 
-    static String decode(byte[] bytes, Charset fallback) {
+    public static String decode(byte[] bytes, Charset fallback) {
         try {
             return StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)

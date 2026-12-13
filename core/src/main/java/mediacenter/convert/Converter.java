@@ -1,4 +1,4 @@
-package mediacenter.ingest;
+package mediacenter.convert;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -26,15 +26,15 @@ import java.util.logging.Logger;
  * from a network share stalls, and a stall looks to ffmpeg exactly like a
  * damaged file.
  */
-final class Converter {
+public final class Converter {
 
     private static final Logger LOG = Logger.getLogger(Converter.class.getName());
 
     /** The share of the running time a damaged source must still yield. */
-    static final double MINIMUM_PARTIAL_FRACTION = 0.85;
+    public static final double MINIMUM_PARTIAL_FRACTION = 0.85;
 
     /** The external tools, behind an interface so tests need neither of them. */
-    interface Tools {
+    public interface Tools {
 
         /** What ffprobe says about a file. */
         MediaProbe probe(Path file) throws IOException;
@@ -42,10 +42,11 @@ final class Converter {
         /**
          * Runs a command to completion.
          *
-         * @param log where its output is written
+         * @param directory the folder it runs in
+         * @param log       where its output is written
          * @return the exit code, or empty when it ran past the timeout and was stopped
          */
-        Optional<Integer> run(List<String> command, Duration timeout, Path log) throws IOException;
+        Optional<Integer> run(List<String> command, Path directory, Duration timeout, Path log) throws IOException;
     }
 
     /**
@@ -53,15 +54,15 @@ final class Converter {
      * @param plan    the plan that produced it
      * @param partial whether part of the running time is missing
      */
-    record Result(Path output, ConversionPlan plan, boolean partial, Optional<Duration> duration) {
+    public record Result(Path output, ConversionPlan plan, boolean partial, Optional<Duration> duration) {
     }
 
     /** A conversion that produced nothing usable; the message says why. */
-    static final class ConversionException extends Exception {
+    public static final class ConversionException extends Exception {
 
         private static final long serialVersionUID = 1L;
 
-        ConversionException(String message) {
+        public ConversionException(String message) {
             super(message);
         }
     }
@@ -70,7 +71,7 @@ final class Converter {
     private final Path ffmpeg;
     private final Duration timeout;
 
-    Converter(Tools tools, Path ffmpeg, Duration timeout) {
+    public Converter(Tools tools, Path ffmpeg, Duration timeout) {
         this.tools = tools;
         this.ffmpeg = ffmpeg;
         this.timeout = timeout;
@@ -81,7 +82,7 @@ final class Converter {
      * @param sourceProbe what ffprobe said about it
      * @param output      where to write the result; overwritten if present
      */
-    Result convert(Path source, MediaProbe sourceProbe, Path output) throws ConversionException {
+    public Result convert(Path source, MediaProbe sourceProbe, Path output) throws ConversionException {
         if (!sourceProbe.hasVideo()) {
             throw new ConversionException("the file has no video stream");
         }
@@ -120,7 +121,7 @@ final class Converter {
         Path log = output.resolveSibling(output.getFileName() + "." + plan.kind().name().toLowerCase() + ".log");
         try {
             Files.deleteIfExists(output);
-            Optional<Integer> exit = tools.run(plan.command(ffmpeg, source, output), timeout, log);
+            Optional<Integer> exit = tools.run(plan.command(ffmpeg, source, output), output.getParent(), timeout, log);
             if (exit.isEmpty()) {
                 return "ffmpeg ran past " + timeout.toMinutes() + " minutes and was stopped";
             }
@@ -145,7 +146,7 @@ final class Converter {
     }
 
     /** Within two seconds or one percent, whichever is more. A source of unknown length cannot disagree. */
-    static boolean sameDuration(Optional<Duration> source, Optional<Duration> output) {
+    public static boolean sameDuration(Optional<Duration> source, Optional<Duration> output) {
         if (output.isEmpty()) {
             return false;
         }
@@ -156,7 +157,7 @@ final class Converter {
         return Math.abs(source.get().toMillis() - output.get().toMillis()) <= allowed;
     }
 
-    static double fraction(Optional<Duration> source, Optional<Duration> output) {
+    public static double fraction(Optional<Duration> source, Optional<Duration> output) {
         if (source.isEmpty() || output.isEmpty() || source.get().isZero()) {
             return 0;
         }
