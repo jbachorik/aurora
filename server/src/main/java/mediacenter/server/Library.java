@@ -13,10 +13,10 @@ import mediacenter.media.MediaRoot;
  * path that would lead anywhere else.
  *
  * <p>A client path is relative and uses forward slashes: {@code
- * Series/The Simpsons/Season 01}. With a single media root it is relative to
- * that root, so the client sees the root's own folders at the top. With
- * several, the first segment names the root and the top level lists the roots.
- * Either way what the client browses is the hierarchy as it is on disk.
+ * Movies/Action}. The first segment names the media root, and the top level
+ * lists the roots, even when there is only one, so that the top is always the
+ * same place to start from. Below a root, what the client browses is the
+ * hierarchy as it is on disk.
  */
 final class Library {
 
@@ -52,9 +52,9 @@ final class Library {
         return settings.mediaRoots();
     }
 
-    /** Whether the top level is a list of roots rather than a folder of its own. */
+    /** Whether the top level is a list of roots rather than a folder of its own: always, now. */
     boolean topIsVirtual() {
-        return settings.mediaRoots().size() > 1;
+        return true;
     }
 
     boolean isHidden(String folderName) {
