@@ -23,7 +23,7 @@ final class WindowsEventLog extends Handler {
 
     private static final Logger LOG = Logger.getLogger(WindowsEventLog.class.getName());
 
-    /** The source the install script registers, by writing the first event with it. */
+    /** The source the install script registers. */
     static final String SOURCE = "Aurora TV server";
 
     /** Windows' own limit is far larger; past this an event is no longer read in Event Viewer anyway. */
@@ -50,7 +50,7 @@ final class WindowsEventLog extends Handler {
 
     /** A note that is not a warning: the server started, or stopped. */
     void note(String message) {
-        offer("INFORMATION", 1, message);
+        offer("Information", 1, message);
     }
 
     @Override
@@ -75,7 +75,7 @@ final class WindowsEventLog extends Handler {
         String source = record.getLoggerName() == null ? "" : record.getLoggerName()
                 .substring(record.getLoggerName().lastIndexOf('.') + 1) + ": ";
         boolean error = record.getLevel().intValue() >= Level.SEVERE.intValue();
-        offer(error ? "ERROR" : "WARNING", error ? 3 : 2, source + message);
+        offer(error ? "Error" : "Warning", error ? 3 : 2, source + message);
     }
 
     private void offer(String type, int id, String message) {
@@ -96,14 +96,21 @@ final class WindowsEventLog extends Handler {
                 continue;
             }
             try {
-                Process process = new ProcessBuilder("eventcreate", "/L", "APPLICATION", "/SO", SOURCE,
-                        "/T", event[0], "/ID", event[1], "/D", plain(event[2]))
+                // The text goes through the environment, where nothing in it is read as a command.
+                ProcessBuilder builder = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
+                        "Write-EventLog -LogName Application -Source $env:AURORA_EVENT_SOURCE"
+                                + " -EntryType $env:AURORA_EVENT_TYPE -EventId $env:AURORA_EVENT_ID"
+                                + " -Message $env:AURORA_EVENT_MESSAGE -ErrorAction Stop")
                         .redirectErrorStream(true)
-                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                        .start();
-                if (!process.waitFor(20, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD);
+                builder.environment().put("AURORA_EVENT_SOURCE", SOURCE);
+                builder.environment().put("AURORA_EVENT_TYPE", event[0]);
+                builder.environment().put("AURORA_EVENT_ID", event[1]);
+                builder.environment().put("AURORA_EVENT_MESSAGE", plain(event[2]));
+                Process process = builder.start();
+                if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
                     process.destroy();
-                    stop("eventcreate refused it; is the event source set up (packaging\\windows\\install-service.ps1)?");
+                    stop("Windows refused it; is the event source set up (packaging\\windows\\install-service.ps1)?");
                 }
             } catch (IOException e) {
                 stop(e.getMessage());
