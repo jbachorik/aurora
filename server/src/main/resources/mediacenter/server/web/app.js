@@ -21,8 +21,6 @@
     var PROGRESS_INTERVAL_SECONDS = 10;
     var SEEK_BACK_SECONDS = 10;
     var SEEK_FORWARD_SECONDS = 30;
-    // Holding OK this long opens the menu instead of opening or playing.
-    var LONG_PRESS_MILLIS = 600;
 
     var el = {};
     ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'status', 'dialog',
@@ -296,7 +294,7 @@
         node.addEventListener('click', function () {
             if (state.focus === index) { activate(); } else { focus(index, false); }
         });
-        // A right click, or a held finger, opens the same menu a held OK does.
+        // A right click, or a held finger, opens the same menu the right arrow does.
         node.addEventListener('contextmenu', function (event) {
             event.preventDefault();
             focus(index, false);
@@ -387,7 +385,17 @@
         }
     }
 
-    // -- the menu on a held OK -----------------------------------------------------
+    // -- the menu on the right arrow --------------------------------------------------
+
+    // A television's browser reports OK only when it is let go, so a held OK
+    // cannot be told from a short one: the menu is on the right arrow, which
+    // pairs with the left arrow going up.
+
+    /** The menu where a row has one; the Settings row just opens. */
+    function menuOrOpen() {
+        var entry = state.folder && state.folder.entries[state.focus];
+        if (entry && (entry.type === 'video' || entry.type === 'dir')) { openMenu(); } else { activate(); }
+    }
 
     function openMenu() {
         var entry = state.folder && state.folder.entries[state.focus];
@@ -438,31 +446,6 @@
                 load(state.path, true);
             })
             .catch(function () { toast('The server is not answering'); });
-    }
-
-    // OK acts when it is let go, so that holding it can mean something else.
-    var press = { down: false, held: false, timer: null };
-
-    function pressStarted() {
-        press.down = true;
-        press.held = false;
-        clearTimeout(press.timer);
-        press.timer = setTimeout(function () {
-            press.held = true;
-            openMenu();
-        }, LONG_PRESS_MILLIS);
-    }
-
-    function pressEnded() {
-        if (!press.down) { return; }
-        press.down = false;
-        clearTimeout(press.timer);
-        if (!press.held) { activate(); }
-    }
-
-    function pressForgotten() {
-        press.down = false;
-        clearTimeout(press.timer);
     }
 
     function up() {
@@ -596,7 +579,7 @@
             var option = dialog.options[dialog.focus];
             closeDialog();
             option.run();
-        } else if (isBack(code)) {
+        } else if (isBack(code) || code === KEY.LEFT) {
             cancelDialog();
         }
     }
@@ -743,8 +726,8 @@
             case KEY.DOWN: focus(state.focus + 1, false); break;
             case KEY.PAGE_UP: case KEY.REWIND: focus(state.focus - page, false); break;
             case KEY.PAGE_DOWN: case KEY.FAST_FORWARD: focus(state.focus + page, false); break;
-            case KEY.ENTER: pressStarted(); break;
-            case KEY.RIGHT: case KEY.PLAY: case KEY.PLAY_PAUSE: activate(); break;
+            case KEY.ENTER: case KEY.PLAY: case KEY.PLAY_PAUSE: activate(); break;
+            case KEY.RIGHT: menuOrOpen(); break;
             case KEY.LEFT: up(); break;
             default: if (isBack(code)) { up(); }
         }
@@ -755,16 +738,10 @@
         var handled = Object.keys(KEY).some(function (name) { return KEY[name] === code; });
         if (!handled) { return; }
         if (!isBack(code)) { fullScreen(); }
-        if (code === KEY.ENTER && press.down) {
-            // The same OK, still held: neither a second press nor, once the
-            // menu is open, a choice in it.
-            if (event.repeat || press.held) { return; }
-            pressForgotten();
-        }
         // Back must never leave the page: at the top of the library it does nothing.
         event.preventDefault();
         if (state.dialog) {
-            if (state.waiting && isBack(code)) { stopWaiting(); } else { dialogKey(code); }
+            if (state.waiting && (isBack(code) || code === KEY.LEFT)) { stopWaiting(); } else { dialogKey(code); }
         }
         else if (state.playing) { playerKey(code); }
         else { listKey(code); }
@@ -780,14 +757,6 @@
     } catch (ignored) { /* not a Tizen application */ }
 
     document.addEventListener('click', fullScreen);
-
-    document.addEventListener('keyup', function (event) {
-        if (event.keyCode === KEY.ENTER && press.down) {
-            event.preventDefault();
-            pressEnded();
-        }
-    });
-    window.addEventListener('blur', pressForgotten);
 
     window.addEventListener('hashchange', function () { load(pathFromHash(), false); });
     window.addEventListener('pagehide', function () { if (state.playing) { report(video.currentTime); } });

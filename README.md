@@ -838,7 +838,9 @@ folders are on disk and lets a television's browser play the files directly.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up.
 
-Holding OK on a row opens a menu (a right click does the same on a computer):
+The right arrow on a row opens a menu, and the left arrow or Back closes it
+(a right click does the same on a computer). The television's browser reports
+OK only once it is let go, so a held OK cannot be told from a short one.
 
 - **On a video:** mark it watched or not watched. If it stopped part-way,
   you can also play it from the beginning or forget where it stopped.
