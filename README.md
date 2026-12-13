@@ -1188,6 +1188,10 @@ rest of the build keeps its own JDK. On Windows `native-image` also needs the
 Visual Studio C++ build tools. The executable runs only on the OS and CPU it
 was built on.
 
+Java's imaging is not whole in a native executable, so there photographs are
+made small with ffmpeg instead, turned upright by their EXIF orientation as
+Java turns them; ffmpeg is found, or fetched, when `conversion.enabled` is on.
+
 A native executable has no `java` launcher, so it applies the `-D` settings
 from `JDK_JAVA_OPTIONS` itself — on a machine where Unix-domain sockets cannot
 be created in the temporary folder, `-Djdk.net.unixdomain.tmpdir=<short folder>`

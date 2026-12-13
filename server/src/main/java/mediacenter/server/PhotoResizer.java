@@ -51,6 +51,12 @@ final class PhotoResizer {
 
     private static final Duration FFMPEG_TIMEOUT = Duration.ofSeconds(60);
 
+    /**
+     * Whether this is the native executable, whose Java imaging is not
+     * whole (AWT's toolkit is missing): there ffmpeg does it all.
+     */
+    private static final boolean NATIVE = System.getProperty("org.graalvm.nativeimage.imagecode") != null;
+
     private final Supplier<Optional<Path>> ffmpeg;
     private final Semaphore decoding = new Semaphore(AT_ONCE);
 
@@ -67,7 +73,8 @@ final class PhotoResizer {
             return Optional.empty();
         }
         try {
-            Optional<byte[]> made = PhotoFormats.THROUGH_FFMPEG.contains(PhotoFormats.extension(photo.toString()))
+            Optional<byte[]> made = NATIVE
+                    || PhotoFormats.THROUGH_FFMPEG.contains(PhotoFormats.extension(photo.toString()))
                     ? Optional.empty()
                     : withJava(photo, maxWidth, maxHeight);
             return made.isPresent() ? made : withFfmpeg(photo, maxWidth, maxHeight);
@@ -107,7 +114,7 @@ final class PhotoResizer {
             } finally {
                 reader.dispose();
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | LinkageError e) {
             LOG.log(Level.FINE, e, () -> "Java could not read " + photo);
             return Optional.empty();
         }
@@ -161,7 +168,9 @@ final class PhotoResizer {
             return Optional.empty();
         }
         String scale = String.format(Locale.ROOT,
-                "scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2", maxWidth, maxHeight);
+                // Only ever smaller, as the Java way: a small picture keeps its size.
+                "scale=w='min(iw,%d)':h='min(ih,%d)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                maxWidth, maxHeight);
         ProcessBuilder command = new ProcessBuilder(tool.get().toString(), "-v", "error", "-nostdin",
                 "-i", photo.toString(), "-frames:v", "1", "-vf", scale, "-q:v", "3",
                 "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
