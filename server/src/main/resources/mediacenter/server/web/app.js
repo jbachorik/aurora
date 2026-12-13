@@ -344,15 +344,14 @@
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' ? '⚙'
             : entry.type === 'photo' ? '▣' : '▶';
         if (entry.art) {
-            // In the page from the start, hidden: a lazy picture outside the
-            // page is never fetched at all.
+            // In the page from the start, laid out and unseen: a lazy picture
+            // outside the page, or not laid out, is never fetched at all.
             var image = document.createElement('img');
             image.loading = 'lazy';
             image.alt = '';
-            image.style.display = 'none';
             image.onload = function () {
                 if (thumb.firstChild && thumb.firstChild.nodeType === Node.TEXT_NODE) { thumb.removeChild(thumb.firstChild); }
-                image.style.display = '';
+                image.classList.add('arrived');
             };
             thumb.appendChild(image);
             image.src = entry.art;

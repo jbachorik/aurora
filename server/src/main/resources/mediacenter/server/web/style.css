@@ -73,10 +73,13 @@ main { flex: 1; display: flex; min-height: 0; padding: 1.4vw 3vw; gap: 2.5vw; }
 }
 .row .thumb {
     width: 3.2vw; height: 4.4vw; flex: none; border-radius: 0.3vw; overflow: hidden;
-    display: flex; align-items: center; justify-content: center;
+    display: flex; align-items: center; justify-content: center; position: relative;
     background: var(--mc-page); color: var(--mc-accent); font-size: 1.7vw;
 }
-.row .thumb img { width: 100%; height: 100%; object-fit: cover; }
+/* Laid out but unseen until it arrives, over the row's symbol: a lazy picture
+   that is not laid out is never fetched. */
+.row .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.row .thumb img.arrived { opacity: 1; }
 .row .name { flex: 1; min-width: 0; font-size: 1.8vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .meta { flex: none; color: var(--mc-text-dim); font-size: 1.2vw; text-align: right; }
 .row .dot { flex: none; width: 0.9vw; height: 0.9vw; border-radius: 50%; background: transparent; }
