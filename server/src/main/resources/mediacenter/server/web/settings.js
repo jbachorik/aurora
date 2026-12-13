@@ -76,12 +76,28 @@
                 { key: 'subtitleCharset', type: 'text', label: 'Subtitle encoding', more: true }
             ] },
             { key: 'ingest', title: 'Recognising titles', fields: [
-                { key: 'ollamaEndpoint', type: 'text', label: 'Ollama address' },
-                { key: 'ollamaModel', type: 'text', label: 'Ollama model' },
-                { key: 'ollamaApiKey', type: 'secret', label: 'Ollama API key' },
-                { key: 'tvdbApiKey', type: 'secret', label: 'TheTVDB API key' },
+                { key: 'confidenceThreshold', type: 'number', label: 'Trust the model from (0–1)', step: 0.05,
+                  help: 'The keys and the model are on the Scraping tab.' }
+            ] }
+        ] },
+        { id: 'scraping', title: 'Scraping', groups: [
+            { key: 'scraper', title: 'Titles and posters', fields: [
+                { key: 'enabled', type: 'bool', label: 'Find titles and posters for TV and movie roots',
+                  help: 'Kept in the state folder: the media is only read.' },
                 { key: 'tmdbApiKey', type: 'secret', label: 'TMDB API key' },
-                { key: 'confidenceThreshold', type: 'number', label: 'Trust the model from (0–1)', step: 0.05, more: true }
+                { key: 'tvdbApiKey', type: 'secret', label: 'TheTVDB API key',
+                  help: 'One of the two is needed; TheTVDB is used when both are set.' }
+            ] },
+            { key: 'scraper', title: 'Reading messy names (Ollama)', fields: [
+                { key: 'ollamaApiKey', type: 'secret', label: 'Ollama API key' },
+                { key: 'ollamaModel', type: 'text', label: 'Ollama model', more: true },
+                { key: 'ollamaEndpoint', type: 'text', label: 'Ollama address', more: true }
+            ] },
+            { key: 'scraper', title: 'Second opinion on unsure matches (Jev)', fields: [
+                { key: 'jevApiKey', type: 'secret', label: 'Jev API key',
+                  help: 'Asked only when a title cannot be settled otherwise.' },
+                { key: 'jevModel', type: 'text', label: 'Jev model', more: true },
+                { key: 'jevEndpoint', type: 'text', label: 'Jev address', more: true }
             ] }
         ] },
         { id: 'server', title: 'Server', groups: [

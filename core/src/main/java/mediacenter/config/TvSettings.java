@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 import mediacenter.json.JsonException;
 import mediacenter.json.JsonFiles;
@@ -51,9 +52,38 @@ public record TvSettings(
         Path stateDirectory,
         Server server,
         Ingest ingest,
-        Conversion conversion) {
+        Conversion conversion,
+        Scraping scraping) {
 
     public static final String FILE_NAME = "tv.json";
+
+    /**
+     * Finding the titles and posters of TV and movie roots' folders. What is
+     * learned is kept in the state folder; the media is only read.
+     *
+     * @param enabled     whether the server scrapes at all
+     * @param services    the metadata database keys and the Ollama endpoint,
+     *                    model and key, shared with the ingest tool
+     * @param jevApiKey   the decision model's key, which turns on its second
+     *                    opinion for titles the matcher would not settle
+     * @param jevEndpoint where the decision model answers
+     * @param jevModel    which decision model
+     */
+    public record Scraping(
+            boolean enabled,
+            ScraperSettings services,
+            Optional<String> jevApiKey,
+            String jevEndpoint,
+            String jevModel) {
+
+        public static final String DEFAULT_JEV_ENDPOINT = "https://api.defapi.org";
+        public static final String DEFAULT_JEV_MODEL = "typesafe/jev-1.14.0";
+
+        /** Whether scraping can run: switched on, with a database to ask. */
+        public boolean ready() {
+            return enabled && services.readyToScrape();
+        }
+    }
 
     /**
      * @param bindAddress    the address to listen on; {@code 0.0.0.0} is every
@@ -267,14 +297,34 @@ public record TvSettings(
         Path stateDirectory = document.nonBlankString("stateDirectory")
                 .map(Path::of)
                 .orElse(defaultStateDirectory);
-        Ingest ingest = readIngest(object(document, "ingest"), roots.getFirst().path(), stateDirectory);
+        // Its own section now; keys a file still keeps under "ingest", where
+        // they lived first, are read from there and move on the next save.
+        JsonObject scraperSection = object(document, "scraper");
+        JsonObject ingestSection = object(document, "ingest");
+        Function<String, Optional<String>> scraperKey = key ->
+                scraperSection.nonBlankString(key).or(() -> ingestSection.nonBlankString(key));
+        ScraperSettings services = new ScraperSettings(
+                true,
+                scraperKey.apply("tvdbApiKey"),
+                scraperKey.apply("tmdbApiKey"),
+                scraperKey.apply("ollamaEndpoint").orElse(null),
+                scraperKey.apply("ollamaApiKey"),
+                scraperKey.apply("ollamaModel").orElse(null));
+        Ingest ingest = readIngest(ingestSection, services, roots.getFirst().path(), stateDirectory);
+        Scraping scraping = new Scraping(
+                scraperSection.booleanValue("enabled", true),
+                services,
+                scraperSection.nonBlankString("jevApiKey"),
+                scraperSection.nonBlankString("jevEndpoint").orElse(Scraping.DEFAULT_JEV_ENDPOINT),
+                scraperSection.nonBlankString("jevModel").orElse(Scraping.DEFAULT_JEV_MODEL));
         return new TvSettings(
                 roots,
                 new LinkedHashSet<>(strings(document, "hiddenFolderNames")),
                 stateDirectory,
                 readServer(object(document, "server")),
                 ingest,
-                readConversion(object(document, "conversion"), ingest));
+                readConversion(object(document, "conversion"), ingest),
+                scraping);
     }
 
     /**
@@ -320,12 +370,20 @@ public record TvSettings(
         ingestMembers.put("ffmpegTimeoutMinutes", minutes(ingest.ffmpegTimeout()));
         ingestMembers.put("confidenceThreshold", new JsonNumber(ingest.confidenceThreshold()));
         ingestMembers.put("subtitleCharset", new JsonString(ingest.subtitleCharset()));
-        ingestMembers.put("ollamaEndpoint", new JsonString(ingest.scraper().ollamaEndpoint()));
-        ingestMembers.put("ollamaModel", new JsonString(ingest.scraper().ollamaModel()));
-        ingestMembers.put("ollamaApiKey", new JsonString(ingest.scraper().ollamaApiKey().orElse("")));
-        ingestMembers.put("tvdbApiKey", new JsonString(ingest.scraper().tvdbApiKey().orElse("")));
-        ingestMembers.put("tmdbApiKey", new JsonString(ingest.scraper().tmdbApiKey().orElse("")));
         document.put("ingest", new JsonObject(ingestMembers));
+
+        Map<String, JsonValue> scraperMembers = new LinkedHashMap<>();
+        ScraperSettings services = scraping.services();
+        scraperMembers.put("enabled", new JsonBoolean(scraping.enabled()));
+        scraperMembers.put("tmdbApiKey", new JsonString(services.tmdbApiKey().orElse("")));
+        scraperMembers.put("tvdbApiKey", new JsonString(services.tvdbApiKey().orElse("")));
+        scraperMembers.put("ollamaEndpoint", new JsonString(services.ollamaEndpoint()));
+        scraperMembers.put("ollamaModel", new JsonString(services.ollamaModel()));
+        scraperMembers.put("ollamaApiKey", new JsonString(services.ollamaApiKey().orElse("")));
+        scraperMembers.put("jevApiKey", new JsonString(scraping.jevApiKey().orElse("")));
+        scraperMembers.put("jevEndpoint", new JsonString(scraping.jevEndpoint()));
+        scraperMembers.put("jevModel", new JsonString(scraping.jevModel()));
+        document.put("scraper", new JsonObject(scraperMembers));
 
         Map<String, JsonValue> conversionMembers = new LinkedHashMap<>();
         conversionMembers.put("enabled", new JsonBoolean(conversion.enabled()));
@@ -399,14 +457,8 @@ public record TvSettings(
                 seconds(document, "listingMaxAgeSeconds", defaults.listingMaxAge()));
     }
 
-    private static Ingest readIngest(JsonObject document, Path firstRoot, Path stateDirectory) {
-        ScraperSettings scraper = new ScraperSettings(
-                true,
-                document.nonBlankString("tvdbApiKey"),
-                document.nonBlankString("tmdbApiKey"),
-                document.nonBlankString("ollamaEndpoint").orElse(null),
-                document.nonBlankString("ollamaApiKey"),
-                document.nonBlankString("ollamaModel").orElse(null));
+    private static Ingest readIngest(JsonObject document, ScraperSettings scraper, Path firstRoot,
+            Path stateDirectory) {
         Optional<Path> ffmpeg = document.nonBlankString("ffmpegPath").map(Path::of);
         Optional<Path> ffprobe = document.nonBlankString("ffprobePath").map(Path::of)
                 .or(() -> ffmpeg.map(TvSettings::probeBeside));

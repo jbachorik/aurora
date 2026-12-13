@@ -197,6 +197,38 @@ class TvSettingsTest {
     }
 
     @Test
+    @DisplayName("scraping has its own section; keys still kept under ingest are read from there")
+    void scrapingHasItsOwnSection() throws JsonException {
+        TvSettings own = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "V"}],
+                 "scraper": {"tmdbApiKey": "tmdb", "ollamaApiKey": "ollama", "jevApiKey": "jev"},
+                 "ingest": {"tmdbApiKey": "old"}}
+                """), STATE);
+        assertTrue(own.scraping().enabled());
+        assertTrue(own.scraping().ready());
+        assertEquals(Optional.of("tmdb"), own.scraping().services().tmdbApiKey());
+        assertEquals(Optional.of("ollama"), own.ingest().scraper().ollamaApiKey());
+        assertEquals(Optional.of("jev"), own.scraping().jevApiKey());
+        assertEquals(TvSettings.Scraping.DEFAULT_JEV_MODEL, own.scraping().jevModel());
+
+        TvSettings old = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "V"}], "ingest": {"tvdbApiKey": "tvdb"}}
+                """), STATE);
+        assertEquals(Optional.of("tvdb"), old.scraping().services().tvdbApiKey());
+        JsonObject written = old.toJson();
+        assertEquals(Optional.of("tvdb"), ((JsonObject) written.get("scraper").orElseThrow()).string("tvdbApiKey"));
+        assertTrue(((JsonObject) written.get("ingest").orElseThrow()).get("tvdbApiKey").isEmpty());
+
+        TvSettings off = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "V"}], "scraper": {"enabled": false, "tmdbApiKey": "tmdb"}}
+                """), STATE);
+        assertFalse(off.scraping().ready());
+        assertFalse(TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "V"}]}
+                """), STATE).scraping().ready(), "no database to ask");
+    }
+
+    @Test
     @DisplayName("the example shipped in the repository is a valid configuration")
     void theShippedExampleParses() throws IOException, JsonException {
         Path example = Path.of("..", "config.example.json");

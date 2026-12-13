@@ -36,7 +36,7 @@ final class SettingsPage {
     /** What the page shows in place of a key that is set. */
     static final String SECRET_MASK = "********";
 
-    private static final List<String> SECRET_KEYS = List.of("ollamaApiKey", "tvdbApiKey", "tmdbApiKey");
+    private static final List<String> SECRET_KEYS = List.of("ollamaApiKey", "tvdbApiKey", "tmdbApiKey", "jevApiKey");
 
     private final Path file;
     private final TvSettings current;
@@ -60,10 +60,10 @@ final class SettingsPage {
 
     /** The settings as the page shows them, keys masked. */
     JsonObject shown() {
-        return withIngest(current.toJson(), ingest -> {
+        return withScraper(current.toJson(), scraper -> {
             for (String key : SECRET_KEYS) {
-                if (ingest.get(key) instanceof JsonString(String value) && !value.isEmpty()) {
-                    ingest.put(key, new JsonString(SECRET_MASK));
+                if (scraper.get(key) instanceof JsonString(String value) && !value.isEmpty()) {
+                    scraper.put(key, new JsonString(SECRET_MASK));
                 }
             }
         });
@@ -84,11 +84,11 @@ final class SettingsPage {
      * @return the settings as saved
      */
     TvSettings save(JsonObject submitted) throws Refused, IOException {
-        JsonObject document = withIngest(submitted, ingest -> {
-            JsonObject before = (JsonObject) current.toJson().get("ingest").orElseThrow();
+        JsonObject document = withScraper(submitted, scraper -> {
+            JsonObject before = (JsonObject) current.toJson().get("scraper").orElseThrow();
             for (String key : SECRET_KEYS) {
-                if (ingest.get(key) instanceof JsonString(String value) && value.equals(SECRET_MASK)) {
-                    ingest.put(key, before.get(key).orElse(new JsonString("")));
+                if (scraper.get(key) instanceof JsonString(String value) && value.equals(SECRET_MASK)) {
+                    scraper.put(key, before.get(key).orElse(new JsonString("")));
                 }
             }
         });
@@ -205,12 +205,13 @@ final class SettingsPage {
     }
 
     /** A copy of the document with its ingest section changed. */
-    private static JsonObject withIngest(JsonObject document, Change change) {
+    /** The document with its scraper section changed: where the keys are kept. */
+    private static JsonObject withScraper(JsonObject document, Change change) {
         Map<String, JsonValue> members = new LinkedHashMap<>(document.members());
-        Map<String, JsonValue> ingest = new LinkedHashMap<>(section(document, "ingest")
+        Map<String, JsonValue> scraper = new LinkedHashMap<>(section(document, "scraper")
                 .map(JsonObject::members).orElse(Map.of()));
-        change.apply(ingest);
-        members.put("ingest", new JsonObject(ingest));
+        change.apply(scraper);
+        members.put("scraper", new JsonObject(scraper));
         return new JsonObject(members);
     }
 }

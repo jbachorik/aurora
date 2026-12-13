@@ -70,11 +70,15 @@ class SettingsPageTest {
     void showsEverySettingButNoKeys() throws Exception {
         JsonObject body = Json.parseObject(get("/api/settings").body());
         JsonObject settings = (JsonObject) body.get("settings").orElseThrow();
-        JsonObject ingest = (JsonObject) settings.get("ingest").orElseThrow();
+        // The file keeps the key under "ingest", where keys lived first; it is
+        // shown, masked, in the scraper section it has moved to.
+        JsonObject scraper = (JsonObject) settings.get("scraper").orElseThrow();
         JsonObject conversion = (JsonObject) settings.get("conversion").orElseThrow();
 
-        assertEquals(SettingsPage.SECRET_MASK, ingest.string("tmdbApiKey").orElseThrow());
-        assertEquals("", ingest.string("tvdbApiKey").orElseThrow());
+        assertEquals(SettingsPage.SECRET_MASK, scraper.string("tmdbApiKey").orElseThrow());
+        assertEquals("", scraper.string("tvdbApiKey").orElseThrow());
+        assertEquals("", scraper.string("jevApiKey").orElseThrow());
+        assertTrue(((JsonObject) settings.get("ingest").orElseThrow()).get("tmdbApiKey").isEmpty());
         assertTrue(conversion.get("downloadFfmpeg").isPresent());
         assertEquals(file.toString(), body.string("file").orElseThrow());
         assertFalse(get("/api/settings").body().contains("the-real-key"));
@@ -106,12 +110,14 @@ class SettingsPageTest {
         page.save(Json.parseObject(changed));
 
         JsonObject written = Json.parseObject(Files.readString(file));
-        assertEquals(Set.of("mediaRoots", "stateDirectory", "server", "ingest", "conversion"),
+        // The key moved from "ingest" to "scraper" on the way.
+        assertEquals(Set.of("mediaRoots", "stateDirectory", "server", "scraper", "conversion"),
                 written.members().keySet());
         assertEquals(Set.of("bindAddress", "port"),
                 ((JsonObject) written.get("server").orElseThrow()).members().keySet());
         assertEquals(Set.of("tmdbApiKey"),
-                ((JsonObject) written.get("ingest").orElseThrow()).members().keySet());
+                ((JsonObject) written.get("scraper").orElseThrow()).members().keySet());
+        assertEquals(Optional.of("the-real-key"), TvSettings.read(file).scraping().services().tmdbApiKey());
         assertEquals(Set.of("verifyDecode"),
                 ((JsonObject) written.get("conversion").orElseThrow()).members().keySet());
         assertFalse(TvSettings.read(file).conversion().verifyDecode());
