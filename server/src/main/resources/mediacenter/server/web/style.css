@@ -78,6 +78,14 @@ main { flex: 1; display: flex; min-height: 0; padding: 1.4vw 3vw; gap: 2.5vw; }
 .row .tag.convertible { border-color: var(--mc-accent); color: var(--mc-accent); }
 .row .progress { height: 0.25vw; width: 7vw; background: var(--mc-border); border-radius: 0.2vw; margin-top: 0.3vw; margin-left: auto; }
 .row .progress div { height: 100%; background: var(--mc-accent); border-radius: 0.2vw; }
+.row .more {
+    flex: none; display: flex; align-items: center; justify-content: center;
+    width: 3.6vw; height: 3.6vw; border-radius: 0.6vw; border: 0.15vw solid var(--mc-border);
+    color: var(--mc-text-dim); font-size: 2.2vw; line-height: 1; cursor: pointer;
+}
+.row.focused .more { color: var(--mc-text); border-color: var(--mc-accent); }
+.row .more:hover { background: var(--mc-accent); color: var(--mc-on-accent); border-color: var(--mc-accent); }
+.row, .option { cursor: pointer; }
 
 aside { width: 24vw; flex: none; display: flex; flex-direction: column; }
 #poster {

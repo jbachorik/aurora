@@ -838,9 +838,13 @@ folders are on disk and lets a television's browser play the files directly.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up.
 
-The right arrow on a row opens a menu, and the left arrow or Back closes it
-(a right click does the same on a computer). The television's browser reports
-OK only once it is let go, so a held OK cannot be told from a short one.
+Each film and folder row has a menu: open it with its "⋯" button, the right
+arrow or a right click, and close it with the left arrow or Back.
+
+Samsung's TV browser may use the arrows to move a pointer, with OK clicking
+whatever is under it. The page works that way too: pointing at a row selects
+it, one click opens or plays it, and the "⋯" button opens the menu. It cannot
+use a held OK, because that browser reports OK only once it is let go.
 
 - **On a video:** mark it watched or not watched. If it stopped part-way,
   you can also play it from the beginning or forget where it stopped.

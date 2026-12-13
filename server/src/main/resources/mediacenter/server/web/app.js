@@ -236,6 +236,17 @@
         focus(index, true);
     }
 
+    // Rows moving under a still pointer (the list scrolling to the focus) is
+    // not pointing: only a pointer that really moved chooses a row.
+    var pointer = { x: -1, y: -1 };
+
+    function pointerMoved(event) {
+        if (event.clientX === pointer.x && event.clientY === pointer.y) { return false; }
+        pointer.x = event.clientX;
+        pointer.y = event.clientY;
+        return true;
+    }
+
     function row(entry, index) {
         var node = document.createElement('div');
         node.className = 'row';
@@ -291,8 +302,29 @@
         }
         node.appendChild(meta);
 
+        // The television's browser may drive a pointer with the arrows, OK
+        // clicking what is under it: the menu then needs something to click.
+        if (entry.type === 'video' || entry.type === 'dir') {
+            var more = document.createElement('div');
+            more.className = 'more';
+            more.setAttribute('role', 'button');
+            more.setAttribute('aria-label', 'Menu');
+            more.textContent = '⋯';
+            more.addEventListener('click', function (event) {
+                event.stopPropagation();
+                focus(index, false);
+                openMenu();
+            });
+            node.appendChild(more);
+        }
+
+        // Pointing at a row is choosing it, and one click opens or plays it.
+        node.addEventListener('mousemove', function (event) {
+            if (pointerMoved(event) && state.focus !== index) { focus(index, false); }
+        });
         node.addEventListener('click', function () {
-            if (state.focus === index) { activate(); } else { focus(index, false); }
+            focus(index, false);
+            activate();
         });
         // A right click, or a held finger, opens the same menu the right arrow does.
         node.addEventListener('contextmenu', function (event) {
@@ -550,6 +582,13 @@
             node.className = 'option' + (index === 0 ? ' focused' : '');
             node.textContent = option.label;
             node.addEventListener('click', function () { closeDialog(); option.run(); });
+            node.addEventListener('mousemove', function (event) {
+                if (!pointerMoved(event) || !state.dialog) { return; }
+                state.dialog.focus = index;
+                Array.prototype.forEach.call(el['dialog-options'].children, function (other, i) {
+                    other.classList.toggle('focused', i === index);
+                });
+            });
             el['dialog-options'].appendChild(node);
         });
         el.dialog.hidden = false;
