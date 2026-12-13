@@ -1657,9 +1657,11 @@
         }
     }
 
-    function stopMusic(viewing) {
+    /** @param fadeMs how long the music takes to fade out; the usual when not given */
+    function stopMusic(viewing, fadeMs) {
         var music = viewing.music;
         if (!music) { return; }
+        var fading = fadeMs || MUSIC_FADE_MS;
         viewing.music = null;
         clearInterval(music.fade);
         clearInterval(music.poll);
@@ -1667,7 +1669,7 @@
         var from = audio.volume;
         var started = Date.now();
         var fade = setInterval(function () {
-            var done = Math.min(1, (Date.now() - started) / MUSIC_FADE_MS);
+            var done = Math.min(1, (Date.now() - started) / fading);
             try { audio.volume = from * (1 - done); } catch (ignored) { /* a volume not set */ }
             if (done >= 1) {
                 clearInterval(fade);
@@ -1707,6 +1709,7 @@
         keepAwake(false);
         state.viewing = null;
         el.photos.hidden = true;
+        el.photos.classList.remove('ending');
         ['photo-a', 'photo-b'].forEach(function (id) {
             el[id].onload = el[id].onerror = null;
             el[id].classList.remove('shown');
@@ -1910,8 +1913,35 @@
             schedule(viewing);
             return;
         }
+        if (viewing.playing && delta > 0 && viewing.index === count - 1) {
+            endSlideshow(viewing);
+            return;
+        }
         viewing.index = (viewing.index + delta + count) % count;
         showPhoto();
+    }
+
+    /** How long the end of a slideshow takes: the last photograph and the music fading away. */
+    var SLIDESHOW_END_MS = 3000;
+
+    /**
+     * Every photograph shown: the last fades to black and the music with it,
+     * then the folder is back. Back or Stop meanwhile closes it at once.
+     */
+    function endSlideshow(viewing) {
+        if (viewing.ending) { return; }
+        viewing.ending = true;
+        viewing.playing = false;
+        clearTimeout(viewing.timer);
+        clearTimeout(viewing.captionTimer);
+        el.photos.classList.add('ending');
+        ['photo-a', 'photo-b'].forEach(function (id) { el[id].classList.remove('shown'); });
+        el['photo-caption'].classList.remove('visible');
+        el['photo-about'].classList.remove('visible');
+        stopMusic(viewing, SLIDESHOW_END_MS);
+        viewing.timer = setTimeout(function () {
+            if (state.viewing === viewing) { closePhotos(); }
+        }, SLIDESHOW_END_MS + 300);
     }
 
     function caption(text, lasting) {
@@ -1928,6 +1958,11 @@
 
     function photoKey(code) {
         var viewing = state.viewing;
+        if (viewing.ending) {
+            // Ending: only leaving, at once, is left to do.
+            if (code === KEY.STOP || isBack(code)) { closePhotos(); }
+            return;
+        }
         switch (code) {
             case KEY.RIGHT: case KEY.FAST_FORWARD: case KEY.PAGE_DOWN: stepPhoto(1); break;
             case KEY.LEFT: case KEY.REWIND: case KEY.PAGE_UP: stepPhoto(-1); break;
@@ -1955,6 +1990,7 @@
 
     el.photos.addEventListener('click', function (event) {
         event.stopPropagation();
+        if (state.viewing && state.viewing.ending) { return; }
         stepPhoto(1);
     });
 
