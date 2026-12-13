@@ -306,6 +306,9 @@ public final class TvServer implements AutoCloseable {
         boolean convertible = fact.map(known -> !known.ready()).orElse(false)
                 && conversions.allows(library.withinRoot(childPath), entry.name());
         members.put("convertible", new JsonBoolean(convertible));
+        if (convertible) {
+            members.put("replaces", new JsonBoolean(conversions.replaces(library.withinRoot(childPath))));
+        }
         conversions.status(file).ifPresent(status -> members.put("conversion", conversionJson(status, folder)));
         members.put("watched", new JsonBoolean(viewing.isWatched(file)));
         members.put("resume", viewing.resume(file).<JsonValue>map(TvServer::resumeJson).orElse(JsonNull.INSTANCE));
@@ -438,7 +441,8 @@ public final class TvServer implements AutoCloseable {
             respondJson(exchange, 404, error("There is no such video"));
             return;
         }
-        respondJson(exchange, 200, conversionJson(conversions.request(video.path()), folder));
+        boolean replace = conversions.replaces(library.withinRoot(video.relative()));
+        respondJson(exchange, 200, conversionJson(conversions.request(video.path(), replace), folder));
     }
 
     private static JsonObject conversionJson(Conversions.Status status, Location folder) {
@@ -456,6 +460,8 @@ public final class TvServer implements AutoCloseable {
         members.put("subtitles", status.streaming() && !status.subtitles().isEmpty()
                 ? new JsonString(live + encode(status.subtitles().getFirst()))
                 : JsonNull.INSTANCE);
+        // A stream-only conversion's finished file is played from where it was made.
+        status.watchFile().ifPresent(name -> members.put("media", new JsonString(live + name)));
         status.resultName().ifPresent(name -> {
             String resultPath = Library.child(folder.relative(), name);
             members.put("result", new JsonString(resultPath));

@@ -43,7 +43,8 @@
 
   "conversion": {
     "enabled": false,
-    "excludedFolders": ["camera"],
+    "excludedFolders": [],
+    "streamOnlyFolders": ["camera"],
     "workDirectory": "",
     "ffmpegPath": "",
     "ffprobePath": "",

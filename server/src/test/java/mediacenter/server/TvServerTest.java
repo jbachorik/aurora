@@ -175,6 +175,48 @@ class TvServerTest {
         assertEquals(403, post("/api/convert", "{\"path\":\"Movies/Film.avi\"}").statusCode());
     }
 
+    @Test
+    @DisplayName("a video in a stream-only folder plays converted and stays as it is")
+    void streamOnlyFoldersAreWatchedNotReplaced() throws Exception {
+        server.close();
+        FakeFfmpeg ffmpeg = new FakeFfmpeg();
+        ffmpeg.outputBytes = episode;
+        Path camera = Files.createDirectories(library.resolve("camera"));
+        byte[] clip = {1, 2, 3, 4, 5, 6, 7, 8};
+        Files.write(camera.resolve("clip.mkv"), clip);
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Video", "path": %s}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0},
+                  "conversion": {"enabled": true, "ffmpegPath": "ffmpeg.exe", "workDirectory": %s,
+                                 "minimumFreeSpaceGb": 0, "streamOnlyFolders": ["camera"]}
+                }
+                """.formatted(quoted(library), quoted(state), quoted(temp.resolve("work")));
+        TvSettings settings = TvSettings.fromJson(Json.parseObject(config), state);
+        server = new TvServer(settings,
+                new Listings(settings::isHidden, Duration.ofSeconds(4), Duration.ofSeconds(60)),
+                new MediaFacts(state.resolve("tv-media-facts.json")),
+                replaced -> new Conversions(settings.conversion(), state.resolve(TvServer.CONVERSION_JOURNAL),
+                        ffmpeg, replaced));
+        server.start();
+
+        JsonObject entry = listWhenChecked("camera").objectArray("entries").getFirst();
+        assertTrue(entry.booleanValue("convertible", false));
+        assertFalse(entry.booleanValue("replaces", true));
+        assertEquals(200, post("/api/convert", "{\"path\":\"camera/clip.mkv\"}").statusCode());
+        JsonObject done = conversion("camera/clip.mkv", status -> status.string("state").orElseThrow().equals("done"));
+
+        assertFalse(done.get("result").isPresent());
+        String media = done.string("media").orElseThrow();
+        assertTrue(media.startsWith("/live/") && media.endsWith("/output.mp4"), media);
+        HttpResponse<byte[]> played = get(media, "Range", "bytes=0-9");
+        assertEquals(206, played.statusCode());
+        assertArrayEquals(Arrays.copyOf(episode, 10), played.body());
+        assertArrayEquals(clip, Files.readAllBytes(camera.resolve("clip.mkv")));
+        assertEquals(List.of("clip.mkv"), names(listWhenChecked("camera")));
+    }
+
     private JsonObject conversion(String path, Predicate<JsonObject> until) throws Exception {
         for (int i = 0; i < 300; i++) {
             HttpResponse<byte[]> response = get("/api/convert?path=" + encode(path));

@@ -71,6 +71,11 @@ import mediacenter.media.VideoFiles;
  * <p>The swap on the share is written to a journal first, so a server that
  * stops half-way finishes or undoes it when it starts again. At every moment
  * at least one complete copy of the film is on the share.
+ *
+ * <p>A video in a stream-only folder is converted the same way but only to be
+ * watched: nothing is checked, swapped or written beside it, and the finished
+ * file stays in the work directory, served from there, until nobody has asked
+ * for it in a while.
  */
 final class Conversions implements AutoCloseable {
 
@@ -99,6 +104,8 @@ final class Conversions implements AutoCloseable {
      * @param streaming   whether the live stream has something to play
      * @param subtitles   the WebVTT files beside the live stream
      * @param resultName  the name of the file that took the original's place
+     * @param watchFile   in a stream-only conversion that has finished, the
+     *                    finished file's name among the live stream's files
      */
     record Status(
             String id,
@@ -108,13 +115,16 @@ final class Conversions implements AutoCloseable {
             Optional<Duration> duration,
             boolean streaming,
             List<String> subtitles,
-            Optional<String> resultName) {
+            Optional<String> resultName,
+            Optional<String> watchFile) {
     }
 
     private final class Job {
         final Path source;
         final String id;
         final Path directory;
+        /** Whether the result takes the original's place; otherwise it is only watched. */
+        final boolean replace;
         volatile State state = State.QUEUED;
         volatile String reason;
         volatile Duration duration;
@@ -123,8 +133,9 @@ final class Conversions implements AutoCloseable {
         volatile Map<String, String> subtitles = Map.of();
         volatile long touched;
 
-        Job(Path source) {
+        Job(Path source, boolean replace) {
             this.source = source;
+            this.replace = replace;
             this.id = idOf(source);
             this.directory = settings.workDirectory().resolve(id);
             this.touched = clock.getAsLong();
@@ -133,7 +144,13 @@ final class Conversions implements AutoCloseable {
         Status status() {
             return new Status(id, state, progress(this), Optional.ofNullable(reason), Optional.ofNullable(duration),
                     state != State.QUEUED && playable(directory.resolve(ConversionPlan.LIVE_PLAYLIST)),
-                    List.copyOf(subtitles.keySet()), Optional.ofNullable(resultName));
+                    List.copyOf(subtitles.keySet()), Optional.ofNullable(resultName),
+                    watchable() ? Optional.of(ConversionPlan.LIVE_OUTPUT) : Optional.empty());
+        }
+
+        /** A stream-only conversion that finished and whose file is still kept. */
+        boolean watchable() {
+            return !replace && state == State.DONE && Files.isRegularFile(directory.resolve(ConversionPlan.LIVE_OUTPUT));
         }
     }
 
@@ -195,19 +212,30 @@ final class Conversions implements AutoCloseable {
                 && VideoFiles.isVideoFileName(fileName);
     }
 
+    /** Whether a converted video at this path takes the original's place, or is only watched. */
+    boolean replaces(String relativePath) {
+        return settings.replaces(relativePath);
+    }
+
     /**
      * Starts converting a video unless that is already under way or done, and
-     * says how it is going. A conversion that failed is tried again.
+     * says how it is going. A conversion that failed is tried again, and so is
+     * a stream-only one whose finished file has since been cleared away.
+     *
+     * @param replace whether the result takes the original's place; otherwise
+     *                it is only watched
      */
-    Status request(Path source) {
+    Status request(Path source, boolean replace) {
         Job job = jobs.compute(source, (key, existing) -> {
-            if (existing != null && existing.state != State.FAILED) {
+            boolean gone = existing != null && !existing.replace && existing.state == State.DONE
+                    && !existing.watchable();
+            if (existing != null && existing.state != State.FAILED && !gone) {
                 return existing;
             }
             if (existing != null) {
                 byId.remove(existing.id);
             }
-            Job fresh = new Job(key);
+            Job fresh = new Job(key, replace);
             byId.put(fresh.id, fresh);
             worker.execute(() -> convert(fresh));
             return fresh;
@@ -259,7 +287,11 @@ final class Conversions implements AutoCloseable {
                 throw new Refusal("ffprobe found no picture in it");
             }
             job.duration = probe.duration().orElse(null);
-            ensureRoom(job.source.getParent(), Files.size(job.source));
+            if (job.replace) {
+                ensureRoom(job.source.getParent(), Files.size(job.source));
+            } else {
+                ensureWorkRoom(Files.size(job.source));
+            }
 
             String base = VideoFiles.withoutExtension(job.source.getFileName().toString());
             List<SubtitleOutput> named = subtitleOutputs(probe, base, namesIn(job.source.getParent()));
@@ -274,7 +306,8 @@ final class Conversions implements AutoCloseable {
             }
             job.subtitles = names;
             ConversionPlan plan = ConversionPlan.forSource(probe);
-            LOG.log(Level.INFO, () -> "Converting " + job.source + ": " + plan.describe(probe));
+            LOG.log(Level.INFO, () -> (job.replace ? "Converting " : "Converting to watch ") + job.source + ": "
+                    + plan.describe(probe));
             Path log = job.directory.resolve("ffmpeg.log");
             Optional<Integer> exit = tools.run(
                     plan.liveCommand(settings.ffmpeg().orElseThrow(), job.source, subtitles),
@@ -284,6 +317,12 @@ final class Conversions implements AutoCloseable {
             }
             if (exit.get() != 0) {
                 throw new Refusal("ffmpeg failed: " + lastLine(log));
+            }
+
+            if (!job.replace) {
+                job.state = State.DONE;
+                LOG.log(Level.INFO, () -> "Converted " + job.source + " to watch; the original stays as it is");
+                return;
             }
 
             job.state = State.VERIFYING;
@@ -306,11 +345,14 @@ final class Conversions implements AutoCloseable {
             fail(job, "the conversion broke: " + e);
         } finally {
             // The stream stays for whoever is still watching it; the finished
-            // file has either gone to the library or is not wanted.
-            try {
-                Files.deleteIfExists(output);
-            } catch (IOException e) {
-                LOG.log(Level.FINE, e, () -> "Could not delete " + output);
+            // file has either gone to the library or is not wanted — unless it
+            // is a stream-only one, which is played from here.
+            if (!job.watchable()) {
+                try {
+                    Files.deleteIfExists(output);
+                } catch (IOException e) {
+                    LOG.log(Level.FINE, e, () -> "Could not delete " + output);
+                }
             }
             job.touched = clock.getAsLong();
         }
@@ -359,6 +401,15 @@ final class Conversions implements AutoCloseable {
         if (free >= 0 && free < bytes + settings.minimumFreeSpace()) {
             throw new Refusal("not enough free space beside it (" + gigabytes(free) + " free, "
                     + gigabytes(bytes + settings.minimumFreeSpace()) + " needed)");
+        }
+    }
+
+    /** Room in the work directory for a stream-only result, which never goes to the share. */
+    private void ensureWorkRoom(long bytes) throws Refusal {
+        long free = freeSpace.applyAsLong(settings.workDirectory());
+        if (free >= 0 && free < bytes) {
+            throw new Refusal("not enough free space in the work folder (" + gigabytes(free) + " free, "
+                    + gigabytes(bytes) + " needed)");
         }
     }
 

@@ -235,7 +235,8 @@
                 case 'failed': return entry.convertible ? 'conversion failed — OK to retry' : 'conversion failed';
             }
         }
-        return entry.convertible ? 'convert & play' : 'not converted';
+        if (!entry.convertible) { return 'not converted'; }
+        return entry.replaces === false ? 'stream & play' : 'convert & play';
     }
 
     function describe(entry) {
@@ -314,7 +315,9 @@
         if (status.state === 'done' && status.media) {
             stopWaiting();
             var converted = {
-                type: 'video', title: entry.title, path: status.result, media: status.media,
+                // A stream-only result is the original, watched; progress
+                // belongs to the original's path.
+                type: 'video', title: entry.title, path: status.result || entry.path, media: status.media,
                 duration: status.duration, resume: entry.resume, subtitles: null
             };
             load(state.path, true);

@@ -86,6 +86,18 @@ class TvSettingsTest {
     }
 
     @Test
+    void streamOnlyFoldersAreConvertedButNotReplaced() throws JsonException {
+        TvSettings.Conversion conversion = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "a"}],
+                 "conversion": {"streamOnlyFolders": ["camera"]}}
+                """), STATE).conversion();
+
+        assertTrue(conversion.allows("camera/2019/clip.mts"));
+        assertFalse(conversion.replaces("camera/2019/clip.mts"));
+        assertTrue(conversion.replaces("Movies/Film.avi"));
+    }
+
+    @Test
     void everythingCanBeSet() throws JsonException {
         TvSettings settings = TvSettings.fromJson(Json.parseObject("""
                 {

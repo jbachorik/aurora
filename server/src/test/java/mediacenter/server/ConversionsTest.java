@@ -69,7 +69,8 @@ class ConversionsTest {
         TvSettings settings = TvSettings.fromJson(Json.parseObject("""
                 {"mediaRoots": [{"path": %s}],
                  "conversion": {"enabled": true, "workDirectory": %s, "ffmpegPath": "ffmpeg.exe",
-                                "excludedFolders": ["camera"], "minimumFreeSpaceGb": 1 %s}}
+                                "excludedFolders": ["camera"], "streamOnlyFolders": ["home"],
+                                "minimumFreeSpaceGb": 1 %s}}
                 """.formatted(quoted(library.getParent()), quoted(work), extra)), temp.resolve("state"));
         conversions = new Conversions(settings.conversion(), journal, ffmpeg,
                 file -> new Verdict(!unready.contains(file.getFileName().toString()), "not ready", Optional.empty()),
@@ -107,7 +108,7 @@ class ConversionsTest {
         ffmpeg.holdLive = new CountDownLatch(1);
         start();
 
-        conversions.request(avi);
+        conversions.request(avi, true);
         Status midway = waitFor(avi, status -> status.streaming());
         assertEquals(State.CONVERTING, midway.state());
         assertEquals(0.5, midway.progress(), 0.01);
@@ -325,6 +326,9 @@ class ConversionsTest {
 
         assertTrue(conversions.allows("Movies/Film.avi", "Film.avi"));
         assertFalse(conversions.allows("camera/2019/clip.mts", "clip.mts"));
+        assertTrue(conversions.allows("home/2019/clip.mts", "clip.mts"));
+        assertFalse(conversions.replaces("home/2019/clip.mts"));
+        assertTrue(conversions.replaces("Movies/Film.avi"));
         assertFalse(conversions.allows("Movies/notes.txt", "notes.txt"));
         conversions.close();
 
@@ -379,6 +383,56 @@ class ConversionsTest {
         assertFalse(Conversions.playable(playlist));
         Files.writeString(playlist, "#EXTINF:6.0,\nseg00001.m4s\n", StandardOpenOption.APPEND);
         assertTrue(Conversions.playable(playlist));
+    }
+
+    @Test
+    @DisplayName("a stream-only video is converted to watch and the original is left exactly as it was")
+    void streamOnlyLeavesTheOriginal() throws Exception {
+        Path mkv = file("Clip.mkv");
+        ffmpeg.mkvSubtitles = List.of("subrip", "hdmv_pgs_subtitle");
+        ffmpeg.decodeExit = 1;
+        start();
+
+        Status done = convert(mkv, false);
+
+        assertEquals(State.DONE, done.state(), done.reason().orElse(""));
+        assertEquals(List.of("Clip.mkv"), names(), "nothing is written beside it");
+        assertEquals("original Clip.mkv", Files.readString(mkv));
+        assertEquals(List.of(), replacedCalls);
+        assertEquals(Optional.empty(), done.resultName());
+        assertEquals(Optional.of("output.mp4"), done.watchFile());
+        assertTrue(conversions.liveFile(done.id(), "output.mp4").isPresent(), "the finished file is played from here");
+        assertTrue(conversions.liveFile(done.id(), "sub-0.vtt").isPresent());
+        assertFalse(ffmpeg.commands.stream().anyMatch(command -> command.contains("-xerror")), "no checks");
+        assertFalse(Files.exists(journal) && Files.readString(journal).contains("Clip"));
+    }
+
+    @Test
+    @DisplayName("a stream-only result that has been cleared away is converted again when asked")
+    void aClearedStreamOnlyResultIsMadeAgain() throws Exception {
+        Path mov = file("Clip.avi");
+        start();
+        Status first = convert(mov, false);
+        Files.delete(work.resolve(first.id()).resolve("output.mp4"));
+
+        Status asked = conversions.request(mov, false);
+
+        assertTrue(asked.state() != State.DONE || asked.watchFile().isPresent());
+        assertEquals(State.DONE, finished(mov).state());
+        assertEquals(2, ffmpeg.commands.stream().filter(command -> command.contains("tee")).count());
+    }
+
+    @Test
+    @DisplayName("a stream-only conversion needs room only in the work folder")
+    void streamOnlyNeedsRoomOnlyLocally() throws Exception {
+        Path avi = file("Clip.avi");
+        freeSpace = 4;
+        start();
+
+        Status refused = convert(avi, false);
+
+        assertEquals(State.FAILED, refused.state());
+        assertTrue(refused.reason().orElseThrow().startsWith("not enough free space in the work folder"));
     }
 
     // -- a server stopped half-way -------------------------------------------------------
@@ -445,7 +499,11 @@ class ConversionsTest {
     // -- helpers -------------------------------------------------------------------------
 
     private Status convert(Path source) throws InterruptedException {
-        conversions.request(source);
+        return convert(source, true);
+    }
+
+    private Status convert(Path source, boolean replace) throws InterruptedException {
+        conversions.request(source, replace);
         return finished(source);
     }
 

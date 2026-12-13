@@ -885,6 +885,12 @@ It is off by default because it changes the library. What it does:
   The copy on the share is checked again before the original is deleted.
   A file with picture subtitles (DVD or Blu-ray) is streamed but never
   replaced, because an MP4 cannot carry them.
+- **Stream-only folders.** Videos under `streamOnlyFolders` — your own
+  recordings, say — are converted only to be watched. Nothing is written
+  beside them and nothing is replaced. The finished file stays in
+  `workDirectory` and is played from there until nobody has asked for it for
+  30 minutes; the next viewing converts it again. Resume points stay with
+  the original.
 - **What stops it before anything is written:**
   - a folder under `excludedFolders` (relative to the media root)
   - less free space than the new file plus `minimumFreeSpaceGb`

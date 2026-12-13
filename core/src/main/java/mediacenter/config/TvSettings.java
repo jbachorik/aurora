@@ -129,6 +129,10 @@ public record TvSettings(
      * @param excludedFolders  folders never converted, relative to a media root
      *                         ({@code camera}, {@code Movies/Kids}) and compared
      *                         without regard to case
+     * @param streamOnlyFolders folders, given the same way, whose videos are
+     *                         converted only to be watched: streamed, kept in
+     *                         the work directory for a while, and never put
+     *                         in the library or in the original's place
      * @param workDirectory    local space the live stream and the result are
      *                         written to before the result goes to the library
      * @param ffmpeg           the ffmpeg executable; the ingest tool's when not
@@ -145,6 +149,7 @@ public record TvSettings(
     public record Conversion(
             boolean enabled,
             List<String> excludedFolders,
+            List<String> streamOnlyFolders,
             Path workDirectory,
             Optional<Path> ffmpeg,
             Optional<Path> ffprobe,
@@ -155,6 +160,7 @@ public record TvSettings(
 
         public Conversion {
             excludedFolders = List.copyOf(excludedFolders);
+            streamOnlyFolders = List.copyOf(streamOnlyFolders);
         }
 
         /** Whether ffmpeg and ffprobe are known, without which nothing can be converted. */
@@ -167,9 +173,21 @@ public record TvSettings(
          * {@code /} between folders, may be converted.
          */
         public boolean allows(String relativePath) {
+            return !within(relativePath, excludedFolders);
+        }
+
+        /**
+         * Whether a converted file at this path takes the original's place;
+         * in a stream-only folder it is only watched.
+         */
+        public boolean replaces(String relativePath) {
+            return !within(relativePath, streamOnlyFolders);
+        }
+
+        private static boolean within(String relativePath, List<String> folders) {
             String path = relativePath.replace('\\', '/').toLowerCase(Locale.ROOT);
-            for (String excluded : excludedFolders) {
-                String folder = excluded.replace('\\', '/').toLowerCase(Locale.ROOT);
+            for (String listed : folders) {
+                String folder = listed.replace('\\', '/').toLowerCase(Locale.ROOT);
                 while (folder.endsWith("/")) {
                     folder = folder.substring(0, folder.length() - 1);
                 }
@@ -177,10 +195,10 @@ public record TvSettings(
                     folder = folder.substring(1);
                 }
                 if (!folder.isEmpty() && (path.equals(folder) || path.startsWith(folder + "/"))) {
-                    return false;
+                    return true;
                 }
             }
-            return true;
+            return false;
         }
     }
 
@@ -256,6 +274,7 @@ public record TvSettings(
         return new Conversion(
                 document.get("enabled").map(value -> value instanceof JsonBoolean(boolean on) && on).orElse(false),
                 strings(document, "excludedFolders"),
+                strings(document, "streamOnlyFolders"),
                 document.nonBlankString("workDirectory").map(Path::of)
                         .orElseGet(() -> Path.of(System.getProperty("java.io.tmpdir"), "aurora-tv-convert")),
                 ffmpeg,
