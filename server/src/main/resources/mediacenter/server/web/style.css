@@ -109,9 +109,9 @@ aside { width: 24vw; flex: none; display: flex; flex-direction: column; overflow
   font-size: 1.3vw; line-height: 1.55; color: var(--mc-text); }
 #detail-name { margin-top: 1vw; font-size: 1.5vw; overflow-wrap: anywhere; }
 #detail-meta { margin-top: 0.4vw; color: var(--mc-text-dim); font-size: 1.2vw; }
-/* What scraping learned about the title: a few lines, cut short where it runs on. */
+/* What scraping learned about the title: what does not fit drifts through. */
 #detail-overview { margin-top: 0.8vw; color: var(--mc-text-dim); font-size: 1.1vw; line-height: 1.4;
-  display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
+  flex: 1 1 auto; min-height: 0; overflow: hidden; }
 
 footer {
     display: flex; justify-content: center; gap: 3vw;

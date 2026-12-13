@@ -418,7 +418,8 @@
             el['detail-overview'].textContent = '';
             el['poster-image'].style.display = 'none';
             el['poster-text'].style.display = 'none';
-            drift(null);
+            drift('poster-text', null);
+            drift('detail-overview', null);
             return;
         }
         index = Math.max(0, Math.min(rows.length - 1, index));
@@ -433,6 +434,7 @@
         el['detail-meta'].textContent = describe(entry);
         // A file's story fills the poster's place; a folder's goes below its poster.
         el['detail-overview'].textContent = description(entry) ? '' : entry.overview || '';
+        drift('detail-overview', el['detail-overview'].textContent ? el['detail-overview'] : null);
         // The poster follows the focus a moment later, so holding an arrow
         // down does not ask for every poster on the way.
         clearTimeout(posterTimer);
@@ -479,17 +481,17 @@
     // so that the whole of it can be read without a key being pressed.
     var DRIFT_PAUSE_MS = 3000;
     var DRIFT_SECONDS_PER_LINE = 1.5;
-    var drifting = null;
-    function drift(box) {
-        if (drifting) { cancelAnimationFrame(drifting.frame); drifting = null; }
+    var drifting = {};
+    function drift(key, box) {
+        if (drifting[key]) { cancelAnimationFrame(drifting[key].frame); delete drifting[key]; }
         if (!box) { return; }
         box.scrollTop = 0;
         // Kept here, not read back: a browser may round scrollTop to whole
         // pixels, and a slow drift moves less than one a frame.
         var mine = { frame: 0, direction: 1, restUntil: 0, last: 0, position: 0 };
-        drifting = mine;
+        drifting[key] = mine;
         function step(now) {
-            if (drifting !== mine) { return; }
+            if (drifting[key] !== mine) { return; }
             var room = box.scrollHeight - box.clientHeight;
             if (room > 1) {
                 if (!mine.restUntil) { mine.restUntil = now + DRIFT_PAUSE_MS; }
@@ -522,7 +524,7 @@
         var text = description(entry);
         el['poster-text'].textContent = text;
         el['poster-text'].style.display = text ? 'block' : 'none';
-        drift(text ? el['poster-text'] : null);
+        drift('poster-text', text ? el['poster-text'] : null);
         image.style.display = 'none';
         if (text) {
             image.removeAttribute('src');
