@@ -246,6 +246,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/settings", guarded(this::handleSettings));
         server.createContext("/api/browse", guarded(this::handleBrowse));
         server.createContext("/api/usage", guarded(this::handleUsage));
+        server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
@@ -1077,6 +1078,40 @@ public final class TvServer implements AutoCloseable {
      * {@code GET} reports the language models' use and its cost; {@code POST}
      * from the settings page starts counting afresh.
      */
+    /** How many lines the television may write to the log in a minute. */
+    private static final int TELEVISION_LINES_A_MINUTE = 120;
+    private long televisionMinute;
+    private int televisionLines;
+
+    /**
+     * A line from the page on the television, written to the log: what it
+     * does with its music and the screen saver, where nothing else can see.
+     */
+    private void handleTelevisionLog(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use POST"));
+            return;
+        }
+        String line = new String(exchange.getRequestBody().readNBytes(500), StandardCharsets.UTF_8)
+                .replaceAll("\\p{Cntrl}", " ").strip();
+        boolean written = false;
+        synchronized (this) {
+            long minute = System.currentTimeMillis() / 60_000;
+            if (minute != televisionMinute) {
+                televisionMinute = minute;
+                televisionLines = 0;
+            }
+            if (!line.isEmpty() && televisionLines < TELEVISION_LINES_A_MINUTE) {
+                televisionLines++;
+                written = true;
+            }
+        }
+        if (written) {
+            LOG.info(() -> "Television: " + line);
+        }
+        respondJson(exchange, 200, new JsonObject(Map.of()));
+    }
+
     private void handleUsage(HttpExchange exchange) throws IOException {
         if (isRead(exchange)) {
             respondJson(exchange, 200, UsageReport.of(scraping.usage(), settings.scraping()));

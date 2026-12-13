@@ -75,15 +75,36 @@
 
     // The television's screen saver, off while the page shows a slideshow:
     // nobody presses a key, and the pictures are what is being watched.
+    // Told again every minute while it should stay off, in case the television
+    // forgets; what it answers goes back to the page, which reports it.
+    var awakeTimer = null;
     function screenSaver(on) {
+        clearInterval(awakeTimer);
+        awakeTimer = null;
+        setScreenSaver(on);
+        if (!on) { awakeTimer = setInterval(function () { setScreenSaver(false); }, 60000); }
+    }
+
+    function setScreenSaver(on) {
         try {
             var common = window.webapis && webapis.appcommon;
-            if (!common) { return; }
+            if (!common) { tell({ aurora: 'screensaver-result', on: on, error: 'no webapis.appcommon' }); return; }
             var states = common.AppCommonScreenSaverState;
             common.setScreenSaver(on ? states.SCREEN_SAVER_ON : states.SCREEN_SAVER_OFF,
-                function () { }, function () { });
-        } catch (ignored) { /* not on a Samsung television */ }
+                function () { tell({ aurora: 'screensaver-result', on: on, ok: true }); },
+                function (error) { tell({ aurora: 'screensaver-result', on: on, error: String(error && (error.name + ' ' + error.message)) }); });
+        } catch (e) {
+            tell({ aurora: 'screensaver-result', on: on, error: String(e) });
+        }
     }
+
+    function tell(message) {
+        try { if (frame && frame.contentWindow) { frame.contentWindow.postMessage(message, serverOrigin); } } catch (ignored) { }
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        tell({ aurora: 'visibility', hidden: document.hidden });
+    });
 
     // Only the server's own page may close the app or keep the screen awake.
     window.addEventListener('message', function (event) {

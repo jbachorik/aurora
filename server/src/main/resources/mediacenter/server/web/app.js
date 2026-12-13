@@ -95,6 +95,26 @@
     // has the keys, and only the app itself can close (see leaveApp).
     var IN_APP = window.parent !== window;
 
+    /** A line for the server's log, from the television only, where nothing else shows what happens. */
+    function tvLog(text) {
+        if (!IN_APP) { return; }
+        try { fetch('/api/tv-log', { method: 'POST', body: String(text).slice(0, 400) }).catch(function () { }); } catch (ignored) { }
+    }
+
+    // What the app around the page reports: Samsung's answers, and being sent to the background.
+    window.addEventListener('message', function (event) {
+        var data = event.data;
+        if (!IN_APP || event.source !== window.parent || !data) { return; }
+        if (data.aurora === 'screensaver-result') {
+            tvLog('screen saver ' + (data.on ? 'on' : 'off') + ': ' + (data.ok ? 'done' : 'refused, ' + data.error));
+        } else if (data.aurora === 'visibility') {
+            tvLog('the app was ' + (data.hidden ? 'sent to the background' : 'brought back'));
+        }
+    });
+    document.addEventListener('visibilitychange', function () {
+        tvLog('the page is ' + (document.hidden ? 'hidden' : 'shown'));
+    });
+
     function fullScreen() {
         if (!ON_TELEVISION || IN_APP || isFullScreen()) { return; }
         var root = document.documentElement;
@@ -1019,8 +1039,11 @@
                 var audio = new Audio();
                 audio.preload = 'auto';
                 viewing.music = { audio: audio, tracks: tracks, index: -1, failures: 0, mood: list.mood };
-                audio.addEventListener('ended', function () { nextTrack(viewing); });
+                audio.addEventListener('ended', function () { tvLog('slideshow track ended'); nextTrack(viewing); });
+                audio.addEventListener('pause', function () { tvLog('slideshow music paused'); });
+                audio.addEventListener('stalled', function () { tvLog('slideshow music stalled'); });
                 audio.addEventListener('error', function () {
+                    tvLog('slideshow track failed: ' + (audio.error ? 'code ' + audio.error.code : 'no error'));
                     // One that will not play is skipped; a run of them stops the music.
                     if (viewing.music && ++viewing.music.failures < 5) { nextTrack(viewing); }
                 });
@@ -1037,9 +1060,10 @@
         var track = music.tracks[music.index];
         music.audio.src = '/soundtrack?track=' + encodeURIComponent(track);
         music.audio.volume = 0;
+        tvLog('slideshow track ' + (music.index + 1) + ' of ' + music.tracks.length + (viewing.playing ? '' : ' (slideshow paused)'));
         if (viewing.playing) {
             var playing = music.audio.play();
-            if (playing && playing.catch) { playing.catch(function () { }); }
+            if (playing && playing.catch) { playing.catch(function (e) { tvLog('slideshow track would not play: ' + (e && e.name) + ' ' + (e && e.message)); }); }
         }
         fadeMusic(viewing, MUSIC_VOLUME);
         // The first says what the music was chosen for.
@@ -1278,6 +1302,7 @@
     function keepAwake(awake) {
         if (!IN_APP || screenSaverOn === !awake) { return; }
         screenSaverOn = !awake;
+        tvLog('asking for the screen saver ' + (screenSaverOn ? 'on' : 'off'));
         window.parent.postMessage({ aurora: 'screensaver', on: screenSaverOn }, '*');
     }
 
