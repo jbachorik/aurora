@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -46,11 +47,12 @@ public final class OllamaTitleService {
     private static final Logger LOG = Logger.getLogger(OllamaTitleService.class.getName());
 
     /**
-     * Generous on purpose: a cold model is loaded on first use, and the hosted
-     * free tier queues. A scrape runs in the background where a slow answer
-     * costs nothing visible; a lost one costs the better search term.
+     * An answer takes seconds, but now and then a request to the hosted service
+     * hangs and never answers at all. Scrapes run one at a time, so a long wait
+     * holds up every folder behind it, while giving up costs only the better
+     * search term: the folder's own name is searched instead.
      */
-    private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(90);
+    private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(30);
 
     private final String endpoint;
     private final Optional<String> apiKey;
@@ -108,6 +110,10 @@ public final class OllamaTitleService {
             return parseResponse(response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return Optional.empty();
+        } catch (HttpTimeoutException e) {
+            LOG.log(Level.INFO, () -> "Ollama did not answer within " + RESPONSE_TIMEOUT.toSeconds()
+                    + " s for \"" + folderName + "\"; searching for the name as it is");
             return Optional.empty();
         } catch (Exception e) {
             LOG.log(Level.INFO, e, () -> "Ollama title guess failed for \"" + folderName + "\"");
