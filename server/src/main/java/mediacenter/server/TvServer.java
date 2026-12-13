@@ -19,6 +19,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -174,6 +175,8 @@ public final class TvServer implements AutoCloseable {
     private final Optional<Path> soundtrackFolder;
     private final Optional<SmartSoundtrack> smartSoundtrack;
     private final MusicVideos musicVideos;
+    private final Optional<PhotoLabeller> labeller;
+    private final PhotoSearch photoSearch;
     private final Optional<MusicCovers> covers;
     private final Optional<MusicLyrics> lyrics;
     /** Kept to be closed with the server; tests hand in their own and have none. */
@@ -224,6 +227,9 @@ public final class TvServer implements AutoCloseable {
         this.smartSoundtrack = smartSoundtrack(settings);
         this.musicVideos = new MusicVideos(settings.stateDirectory().resolve(MusicVideos.FOLDER),
                 () -> tools.flatMap(ConversionTools::ffmpeg));
+        this.labeller = labeller(settings);
+        this.photoSearch = new PhotoSearch(textModel(settings).map(model -> (prompt, subject) ->
+                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), photos::labels, ZoneId.systemDefault());
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
                         URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
@@ -253,6 +259,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
         server.createContext("/api/track-length", guarded(this::handleTrackLength));
         server.createContext("/music-video", guarded(this::handleMusicVideo));
+        server.createContext("/api/photo-search", guarded(this::handlePhotoSearch));
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
@@ -299,6 +306,32 @@ public final class TvServer implements AutoCloseable {
         VisionPhotoDescriber describer = new VisionPhotoDescriber(settings.scraping().services().ollamaEndpoint(),
                 settings.scraping().services().ollamaApiKey(), settings.scraping().ollamaVisionModel(), scraping.usage());
         return Optional.of(describer::describe);
+    }
+
+    /** Every photograph labelled in the background, where wanted and the vision model is set up. */
+    private Optional<PhotoLabeller> labeller(TvSettings settings) {
+        if (!settings.photos().describe() || !settings.photos().labelAll()
+                || !settings.scraping().services().ollamaConfigured()) {
+            return Optional.empty();
+        }
+        VisionPhotoDescriber vision = new VisionPhotoDescriber(settings.scraping().services().ollamaEndpoint(),
+                settings.scraping().services().ollamaApiKey(), settings.scraping().ollamaVisionModel(), scraping.usage());
+        return Optional.of(new PhotoLabeller(photos,
+                jpeg -> vision.label(jpeg).map(found -> new PhotoLabeller.Label(found.description(), found.tags(),
+                        found.people())),
+                () -> library.roots().stream().filter(root -> root.type() == MediaRootType.PHOTOS)
+                        .map(MediaRoot::path).toList(),
+                settings::isHidden, settings.photos().labellingMegabits()));
+    }
+
+    /** Ollama's text model, where it is set up. */
+    private Optional<OllamaTitleService> textModel(TvSettings settings) {
+        if (!settings.scraping().services().ollamaConfigured()) {
+            return Optional.empty();
+        }
+        return Optional.of(new OllamaTitleService(settings.scraping().services().ollamaEndpoint(),
+                settings.scraping().services().ollamaApiKey(), settings.scraping().services().ollamaModel(),
+                scraping.usage()));
     }
 
     /** Ollama's text model choosing slideshows' music, where it is set up, wanted, and there is music to choose. */
@@ -561,6 +594,51 @@ public final class TvServer implements AutoCloseable {
         respondJson(exchange, 200, new JsonObject(body));
     }
 
+    /**
+     * Photographs found by what they show, a page at a time as a slideshow's:
+     * {@code q} the words, in any language; {@code from} where the page starts.
+     */
+    private void handlePhotoSearch(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        String words = query.getOrDefault("q", "").strip();
+        if (words.isEmpty()) {
+            respondJson(exchange, 400, error("Say what to look for"));
+            return;
+        }
+        List<Path> found = photoSearch.find(words);
+        int from = Math.clamp(number(query.get("from")).orElse(0), 0, found.size());
+        int to = Math.min(found.size(), from + PHOTOS_AT_ONCE);
+        List<JsonValue> items = new ArrayList<>();
+        for (Path photo : found.subList(from, to)) {
+            clientPath(photo).ifPresent(path -> items.add(new JsonString(path)));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("photos", new JsonArray(items));
+        body.put("next", new JsonNumber(to));
+        body.put("complete", new JsonBoolean(to >= found.size()));
+        body.put("found", new JsonNumber(found.size()));
+        body.put("labelled", new JsonNumber(photos.labelledCount()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** A file's path as the page names it: its photo root's name, then the folders inside. */
+    private Optional<String> clientPath(Path file) {
+        for (MediaRoot root : library.roots()) {
+            if (root.type() == MediaRootType.PHOTOS && file.startsWith(root.path())) {
+                StringBuilder path = new StringBuilder(root.displayName());
+                for (Path name : root.path().relativize(file)) {
+                    path.append('/').append(name);
+                }
+                return Optional.of(path.toString());
+            }
+        }
+        return Optional.empty();
+    }
+
     private static Optional<Integer> number(String text) {
         if (text == null) {
             return Optional.empty();
@@ -585,6 +663,7 @@ public final class TvServer implements AutoCloseable {
 
     public void start() {
         server.start();
+        labeller.ifPresent(PhotoLabeller::start);
         LOG.log(Level.INFO, () -> "Television server listening on " + server.getAddress());
     }
 
@@ -596,6 +675,7 @@ public final class TvServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
+        labeller.ifPresent(PhotoLabeller::stop);
         executor.shutdownNow();
         conversions.close();
         tools.ifPresent(ConversionTools::close);
@@ -716,6 +796,7 @@ public final class TvServer implements AutoCloseable {
                 .filter(MediaRootType.PHOTOS::equals).isPresent()) {
             body.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
             body.put("soundtrack", new JsonBoolean(soundtrack.configured()));
+            body.put("labelled", new JsonNumber(photos.labelledCount()));
             for (Entry photo : listing.get().photos()) {
                 entries.add(photoEntry(photo, Library.child(location.relative(), photo.name())));
             }

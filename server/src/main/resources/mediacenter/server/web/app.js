@@ -25,7 +25,7 @@
     var el = {};
     ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
-        'bar-fill', 'overlay-time', 'toast', 'photos', 'photo-a', 'photo-b', 'photo-caption',
+        'bar-fill', 'overlay-time', 'toast', 'search', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption',
         'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
         'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics'].forEach(function (id) {
@@ -272,6 +272,11 @@
         })) {
             folder.entries = [{ type: 'slideshow', name: '\u0000slideshow', title: 'Slideshow' }].concat(folder.entries);
         }
+        // A photo root's top starts with finding photographs by what they show, once some are labelled.
+        if (folder.rootType === 'photos' && folder.path.indexOf('/') < 0 && folder.labelled > 0) {
+            folder.entries = [{ type: 'photosearch', name: '\u0000photosearch', title: 'Find photographs…' }]
+                .concat(folder.entries);
+        }
         // While music plays, every folder starts with the way to it.
         if (music) {
             folder.entries = [{ type: 'nowplaying', name: '\u0000nowplaying', title: 'Now playing' }].concat(folder.entries);
@@ -517,6 +522,9 @@
         if (entry.type === 'dir') { return onDisk ? 'Folder  ·  ' + onDisk : 'Folder'; }
         if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
         if (entry.type === 'slideshow') { return 'Every photograph here and in the folders inside, one after another'; }
+        if (entry.type === 'photosearch') {
+            return 'A slideshow of what you ask for, in any language · ' + state.folder.labelled + ' photographs labelled so far';
+        }
         if (entry.type === 'photo') { return ['Photograph', day(entry.modified), onDisk].filter(Boolean).join('  ·  '); }
         if (entry.type === 'track') { return ['Track', megabytes(entry.size), onDisk].filter(Boolean).join('  ·  '); }
         if (entry.type === 'nowplaying') { return 'The music playing, its cover and its words'; }
@@ -598,6 +606,7 @@
         if (entry.type === 'settings') { location.href = '/settings'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
+        if (entry.type === 'photosearch') { openSearch(); return; }
         if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
         if (entry.type === 'nowplaying') { openMusicView(); return; }
         // In a TV root, or a folder of episodes anywhere, the next one follows.
@@ -732,6 +741,47 @@
             .map(function (item) { return item.path; });
         openPhotos(photos, Math.max(0, photos.indexOf(entry.path)), false, null);
         state.viewing.folder = state.folder.path;
+    }
+
+    // -- finding photographs by what they show -------------------------------------------
+
+    function openSearch() {
+        state.searching = true;
+        el.search.hidden = false;
+        el['search-input'].value = state.lastSearch || '';
+        // Focused, the television's own keyboard opens, with its microphone where it has one.
+        el['search-input'].focus();
+        el['search-input'].select();
+    }
+
+    function closeSearch() {
+        state.searching = false;
+        el.search.hidden = true;
+        el['search-input'].blur();
+    }
+
+    /** A slideshow of the photographs the words ask for. */
+    function searchSlideshow(words) {
+        words = words.trim();
+        closeSearch();
+        if (!words) { return; }
+        state.lastSearch = words;
+        openPhotos([], 0, true, { search: words, next: 0, complete: false, fetching: false });
+        caption('Looking for: ' + words, true);
+        morePhotos();
+        if (state.folder && state.folder.soundtrack && !musicPlaying()) { startMusic(state.viewing); }
+    }
+
+    /** Keys while the words are typed: OK or the keyboard's Done starts, Back closes, the rest is typing. */
+    function searchKey(event) {
+        var code = event.keyCode;
+        if (code === 13 || code === 65376) {
+            event.preventDefault();
+            searchSlideshow(el['search-input'].value);
+        } else if (isBack(code) || code === 65385 || code === 27) {
+            event.preventDefault();
+            closeSearch();
+        }
     }
 
     /** Every photograph below a folder, one after another, gathered while they are shown. */
@@ -1320,7 +1370,8 @@
         var source = viewing && viewing.source;
         if (!source || source.complete || source.fetching) { return; }
         source.fetching = true;
-        fetch('/api/photos?path=' + encodeURIComponent(source.path) + '&from=' + source.next)
+        fetch((source.search ? '/api/photo-search?q=' + encodeURIComponent(source.search)
+            : '/api/photos?path=' + encodeURIComponent(source.path)) + '&from=' + source.next)
             .then(function (response) { return response.json(); })
             .then(function (page) {
                 if (state.viewing !== viewing) { return; }
@@ -1339,7 +1390,8 @@
                     setTimeout(morePhotos, page.photos && page.photos.length ? 0 : PHOTO_RETRY_MS);
                 } else if (!viewing.photos.length) {
                     closePhotos();
-                    toast('There are no photographs here');
+                    toast(source.search ? 'No photographs match "' + source.search + '" · '
+                        + (page.labelled || 0) + ' are labelled so far' : 'There are no photographs here');
                 }
             })
             .catch(function () {
@@ -2006,6 +2058,7 @@
     }
 
     document.addEventListener('keydown', function (event) {
+        if (state.searching) { searchKey(event); return; }
         var code = event.keyCode;
         var handled = Object.keys(KEY).some(function (name) { return KEY[name] === code; });
         if (!handled) { return; }

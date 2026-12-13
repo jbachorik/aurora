@@ -1021,6 +1021,20 @@ read.
 
 #### Music
 
+Photographs can be found by what they show. With `photos.labelAll` (on by
+default, with `photos.describe` and Ollama set up), the vision model labels
+every photograph in the photo roots in the background, one at a time: a line
+about it, up to a dozen English tags, and how many people are in it, kept in
+`photo-labels.json` beside the small copies, with where and when it was
+taken. Reading the photographs from their share is held to
+`photos.labellingMegabits` (20 by default), so the rest of the network stays
+usable; the roots are gone through again every six hours for new ones. Once
+some are labelled, a photo root's top starts with "Find photographs…": what is
+typed there, or dictated with the television keyboard's microphone, in any
+language ("more, Dominikána, bez ľudí"), is turned by the text model into
+English tags, places, people and dates, and the photographs that match play
+as a slideshow, in the order they were taken.
+
 A root of the kind `music` lists its folders' tracks (MP3, AAC, FLAC, Ogg,
 Opus, WAV) after their folders, named without their numbers and without an
 artist or album the folders above already name. A folder's picture is its
