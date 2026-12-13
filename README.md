@@ -1061,6 +1061,20 @@ The tracks are made into the stream's segments, with a black picture, when
 first asked for and two ahead, kept in `music-mix` for the last three mixes;
 the stream can be skipped through and sought in as a film.
 
+Mood in a mix is the track's own where it is known. In the background, the
+text model is asked about the slideshows' music forty songs at a time, by
+artist, album and title, for each song's moods and energy
+(`music-track-labels.json`); while finding a track's tempo, its loudness and
+busyness are measured too (`music-sound.json`), a rougher energy used with
+the album's until the song has its own label.
+
+"Labels…" in the menu of a photograph, a track, or a folder of either gives
+it labels of your own, typed with commas between (`manual-labels.json`; the
+media is not touched). A folder's labels are its contents' too. A photograph
+search finds photographs by them, a playlist's request weighs them above the
+model's labels, and labels that are moods (calm, dreamy, festive…) set the
+moods a mix goes by. No words take a thing's labels away.
+
 While music plays, every folder starts with a "Now playing" row: the cover
 full size, the time, and the words, the line being sung lit and kept in the
 middle where they are timed. A music folder without a picture gets its
