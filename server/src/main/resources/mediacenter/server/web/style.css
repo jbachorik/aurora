@@ -75,6 +75,7 @@ main { flex: 1; display: flex; min-height: 0; padding: 1.4vw 3vw; gap: 2.5vw; }
 .row.watched .name { color: var(--mc-text-dim); }
 .row.unready .name { color: var(--mc-text-dim); font-style: italic; }
 .row .tag { display: inline-block; padding: 0.1vw 0.6vw; border: 1px solid var(--mc-border); border-radius: 0.4vw; }
+.row .tag.convertible { border-color: var(--mc-accent); color: var(--mc-accent); }
 .row .progress { height: 0.25vw; width: 7vw; background: var(--mc-border); border-radius: 0.2vw; margin-top: 0.3vw; margin-left: auto; }
 .row .progress div { height: 100%; background: var(--mc-accent); border-radius: 0.2vw; }
 

@@ -155,7 +155,8 @@ class ConversionTest {
         assertTrue(line.startsWith("ffmpeg -hide_banner -nostdin -y -fflags +genpts -i in.avi -progress progress.txt "
                 + "-map 0:v:0 -map 0:a? -vf format=nv12 -c:v h264_qsv"), line);
         // The tee muxer cannot ask the encoders for headers; the command must.
-        assertTrue(line.contains("-flags:v +global_header"), line);
+        assertTrue(line.contains("-force_key_frames expr:gte(t,n_forced*6) -forced_idr 1 -flags:v +global_header"),
+                line);
         assertTrue(line.contains("-c:a aac -b:a 160k -ac 2 -flags:a +global_header -f tee"), line);
         String outputs = command.get(command.indexOf("tee") + 1);
         assertEquals("[f=hls:select=\\'v:0,a:0\\':hls_time=6:hls_playlist_type=event:hls_segment_type=fmp4"

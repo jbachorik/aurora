@@ -34,6 +34,9 @@ public record ConversionPlan(Kind kind, boolean copyAudio, boolean hevc) {
     /** The finished file, in the conversion's working folder. */
     public static final String LIVE_OUTPUT = "output.mp4";
 
+    /** How long one segment of the live stream runs. */
+    public static final int SEGMENT_SECONDS = 6;
+
     /** Where ffmpeg reports how far it has got, in the conversion's working folder. */
     public static final String LIVE_PROGRESS = "progress.txt";
 
@@ -78,7 +81,7 @@ public record ConversionPlan(Kind kind, boolean copyAudio, boolean hevc) {
         command.addAll(List.of("-f", "tee",
                 // The quotes are tee's own, escaped so its option parser keeps
                 // the colons in the stream selection.
-                "[f=hls:select=\\'v:0,a:0\\':hls_time=6:hls_playlist_type=event:hls_segment_type=fmp4"
+                "[f=hls:select=\\'v:0,a:0\\':hls_time=" + SEGMENT_SECONDS + ":hls_playlist_type=event:hls_segment_type=fmp4"
                         + ":hls_fmp4_init_filename=init.mp4:hls_segment_filename=seg%05d.m4s]" + LIVE_PLAYLIST
                         + "|[f=mp4:movflags=+faststart]" + LIVE_OUTPUT));
         for (SubtitleOutput subtitle : subtitleOutputs) {
@@ -126,6 +129,12 @@ public record ConversionPlan(Kind kind, boolean copyAudio, boolean hevc) {
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"));
         }
         if (tee && kind != Kind.REMUX) {
+            // A keyframe at every segment boundary, so the stream's segments
+            // are as short as asked and playing starts sooner.
+            arguments.addAll(List.of("-force_key_frames", "expr:gte(t,n_forced*" + SEGMENT_SECONDS + ")"));
+            if (kind == Kind.TRANSCODE) {
+                arguments.addAll(List.of("-forced_idr", "1"));
+            }
             arguments.addAll(List.of("-flags:v", "+global_header"));
         }
         if (copyAudio) {

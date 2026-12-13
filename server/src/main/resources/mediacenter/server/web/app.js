@@ -37,8 +37,17 @@
         retry: null,           // timer for a listing that is still loading
         playing: null,         // the entry in the player
         lastReported: 0,
-        dialog: null           // { options: [...], focus: n }
+        dialog: null,          // { options: [...], focus: n }
+        waiting: null          // { path, timer }: a conversion being waited for
     };
+
+    var CONVERTING = { queued: true, converting: true, verifying: true, filing: true };
+
+    // Whether this browser plays an HLS stream by itself, as a television's
+    // does; one that cannot waits for the finished file instead.
+    var playsHls = !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
+
+
 
     // -- helpers -----------------------------------------------------------------
 
@@ -100,7 +109,8 @@
                 }
                 show(folder, quiet);
                 var checking = folder.entries.some(function (entry) {
-                    return entry.type === 'video' && entry.tvReady === null;
+                    return entry.type === 'video'
+                        && (entry.tvReady === null || (entry.conversion && CONVERTING[entry.conversion.state]));
                 });
                 if (checking) { state.retry = setTimeout(function () { load(path, true); }, 2000); }
             })
@@ -162,7 +172,11 @@
         meta.className = 'meta';
         if (entry.type === 'video') {
             if (entry.tvReady === false) {
-                meta.innerHTML = '<span class="tag">not converted</span>';
+                var tag = document.createElement('span');
+                tag.className = 'tag';
+                tag.textContent = conversionLabel(entry);
+                if (entry.convertible) { tag.classList.add('convertible'); }
+                meta.appendChild(tag);
             } else if (entry.tvReady === null) {
                 meta.textContent = 'checking…';
             } else {
@@ -210,11 +224,26 @@
         posterTimer = setTimeout(function () { poster(entry); }, instant ? 0 : 180);
     }
 
+    function conversionLabel(entry) {
+        var conversion = entry.conversion;
+        if (conversion) {
+            switch (conversion.state) {
+                case 'queued': return 'waiting to convert';
+                case 'converting': return 'converting ' + Math.round(100 * conversion.progress) + '%';
+                case 'verifying': return 'checking the result';
+                case 'filing': return 'putting it in place';
+                case 'failed': return entry.convertible ? 'conversion failed — OK to retry' : 'conversion failed';
+            }
+        }
+        return entry.convertible ? 'convert & play' : 'not converted';
+    }
+
     function describe(entry) {
         if (entry.type === 'dir') { return 'Folder'; }
         var parts = [megabytes(entry.size)];
         if (entry.duration) { parts.push(clock(entry.duration)); }
-        if (entry.tvReady === false) { parts.push('not converted (' + entry.reason + ')'); }
+        if (entry.tvReady === false) { parts.push(conversionLabel(entry) + ' (' + entry.reason + ')'); }
+        if (entry.conversion && entry.conversion.reason) { parts.push(entry.conversion.reason); }
         if (entry.resume) { parts.push('stopped at ' + clock(entry.resume.position)); }
         if (entry.watched) { parts.push('watched'); }
         return parts.join('  ·  ');
@@ -235,7 +264,10 @@
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
-        if (entry.tvReady === false) { toast('Not converted for the television yet (' + entry.reason + ')'); return; }
+        if (entry.tvReady === false) {
+            if (entry.convertible) { convert(entry); } else { toast('Not converted for the television (' + entry.reason + ')'); }
+            return;
+        }
         if (entry.resume && entry.resume.position >= RESUME_WORTH_ASKING_SECONDS) {
             ask(entry.title, [
                 { label: 'Resume from ' + clock(entry.resume.position), run: function () { play(entry, entry.resume.position); } },
@@ -249,6 +281,89 @@
     function up() {
         if (!state.folder || state.folder.parent === null || state.folder.parent === undefined) { return; }
         go(state.folder.parent);
+    }
+
+    // -- converting ------------------------------------------------------------------
+
+    /**
+     * Starts or joins the conversion of a video, then plays it: from the live
+     * stream as soon as there is one, or — in a browser that cannot play a
+     * stream — from the finished file.
+     */
+    function convert(entry) {
+        fetch('/api/convert', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: entry.path })
+        })
+            .then(function (response) { return response.json(); })
+            .then(function (status) {
+                if (status.error) { toast(status.error); return; }
+                wait(entry, status);
+            })
+            .catch(function () { toast('The server is not answering'); });
+    }
+
+    function wait(entry, status) {
+        if (status.state === 'failed') {
+            stopWaiting();
+            toast('Could not convert "' + entry.title + '": ' + status.reason);
+            load(state.path, true);
+            return;
+        }
+        if (status.state === 'done' && status.media) {
+            stopWaiting();
+            var converted = {
+                type: 'video', title: entry.title, path: status.result, media: status.media,
+                duration: status.duration, resume: entry.resume, subtitles: null
+            };
+            load(state.path, true);
+            if (converted.resume && converted.resume.position >= RESUME_WORTH_ASKING_SECONDS) {
+                ask(converted.title, [
+                    { label: 'Resume from ' + clock(converted.resume.position), run: function () { play(converted, converted.resume.position); } },
+                    { label: 'Start from the beginning', run: function () { play(converted, 0); } }
+                ]);
+            } else {
+                play(converted, 0);
+            }
+            return;
+        }
+        if (playsHls && status.stream && !state.playing) {
+            stopWaiting();
+            var live = {
+                type: 'video', title: entry.title, path: entry.path, media: status.stream,
+                duration: status.duration, subtitles: status.subtitles, live: true, source: entry
+            };
+            var encoded = (status.duration || 0) * status.progress;
+            var from = entry.resume && entry.resume.position < encoded - 30 ? entry.resume.position : 0;
+            play(live, from);
+            return;
+        }
+        if (!state.waiting || state.waiting.path !== entry.path) {
+            stopWaiting();
+            state.waiting = { path: entry.path, timer: null };
+            ask(entry.title, [{ label: 'Stop waiting (the conversion carries on)', run: stopWaiting }]);
+        }
+        el['dialog-title'].textContent = entry.title + ' — ' + conversionLabel({ conversion: status, convertible: true });
+        state.waiting.timer = setTimeout(function () {
+            fetch('/api/convert?path=' + encodeURIComponent(entry.path))
+                .then(function (response) { return response.json(); })
+                .then(function (next) {
+                    if (!state.waiting || state.waiting.path !== entry.path) { return; }
+                    if (next.error) { stopWaiting(); toast(next.error); return; }
+                    wait(entry, next);
+                })
+                .catch(function () {
+                    if (state.waiting && state.waiting.path === entry.path) { wait(entry, status); }
+                });
+        }, 2000);
+    }
+
+    function stopWaiting() {
+        if (!state.waiting) { return; }
+        clearTimeout(state.waiting.timer);
+        state.waiting = null;
+        if (state.dialog) { closeDialog(); }
     }
 
     // -- the resume question ----------------------------------------------------------
@@ -316,21 +431,28 @@
         flash();
     }
 
+    /** How long the film runs: a live stream's own length grows while it converts. */
+    function lengthOf(entry) {
+        if (entry && entry.live && entry.duration) { return entry.duration; }
+        return isFinite(video.duration) && video.duration > 0 ? video.duration : (entry && entry.duration) || 0;
+    }
+
     function report(position) {
         var entry = state.playing;
-        if (!entry || !isFinite(video.duration) || video.duration <= 0) { return; }
+        var length = lengthOf(entry);
+        if (!entry || length <= 0) { return; }
         state.lastReported = position;
         fetch('/api/progress', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: entry.path, position: position, duration: video.duration }),
+            body: JSON.stringify({ path: entry.path, position: position, duration: length }),
             keepalive: true
         }).catch(function () { /* the next report carries the position anyway */ });
     }
 
     function stop(finished) {
         if (!state.playing) { return; }
-        report(finished ? video.duration : video.currentTime);
+        report(finished ? lengthOf(state.playing) : video.currentTime);
         state.playing = null;
         video.pause();
         video.removeAttribute('src');
@@ -349,8 +471,11 @@
     }
 
     function seek(delta) {
-        if (!isFinite(video.duration)) { return; }
-        video.currentTime = Math.max(0, Math.min(video.duration - 1, video.currentTime + delta));
+        // A live stream can be sought only as far as it is converted, which
+        // is what the video element's seekable range says.
+        var end = video.seekable && video.seekable.length ? video.seekable.end(video.seekable.length - 1) : video.duration;
+        if (!isFinite(end)) { return; }
+        video.currentTime = Math.max(0, Math.min(end - 1, video.currentTime + delta));
         flash();
     }
 
@@ -361,9 +486,11 @@
 
     video.addEventListener('timeupdate', function () {
         if (!state.playing) { return; }
-        if (isFinite(video.duration) && video.duration > 0) {
-            el['bar-fill'].style.width = (100 * video.currentTime / video.duration) + '%';
-            el['overlay-time'].textContent = clock(video.currentTime) + ' / ' + clock(video.duration)
+        var length = lengthOf(state.playing);
+        if (length > 0) {
+            el['bar-fill'].style.width = (100 * video.currentTime / length) + '%';
+            el['overlay-time'].textContent = clock(video.currentTime) + ' / ' + clock(length)
+                + (state.playing.live ? '  ·  converting' : '')
                 + (video.paused ? '  ·  paused' : '');
         }
         if (Math.abs(video.currentTime - state.lastReported) >= PROGRESS_INTERVAL_SECONDS) {
@@ -374,6 +501,16 @@
     video.addEventListener('ended', function () { stop(true); });
     video.addEventListener('error', function () {
         if (!state.playing) { return; }
+        if (state.playing.live) {
+            // The television would not take the stream: wait for the
+            // finished file instead, which it does play.
+            var source = state.playing.source;
+            state.playing = null;
+            el.player.hidden = true;
+            playsHls = false;
+            convert(source);
+            return;
+        }
         var title = state.playing.title;
         state.playing = null;
         el.player.hidden = true;
@@ -418,7 +555,9 @@
         if (!handled) { return; }
         // Back must never leave the page: at the top of the library it does nothing.
         event.preventDefault();
-        if (state.dialog) { dialogKey(code); }
+        if (state.dialog) {
+            if (state.waiting && isBack(code)) { stopWaiting(); } else { dialogKey(code); }
+        }
         else if (state.playing) { playerKey(code); }
         else { listKey(code); }
     });

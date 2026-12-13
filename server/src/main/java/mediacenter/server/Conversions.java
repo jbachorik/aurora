@@ -87,6 +87,9 @@ final class Conversions implements AutoCloseable {
 
     private static final int MAX_SUBTITLE_TRACKS = 20;
 
+    /** Segments a live playlist must list before it is offered: a little to buffer. */
+    private static final int MIN_LIVE_SEGMENTS = 2;
+
     enum State { QUEUED, CONVERTING, VERIFYING, FILING, DONE, FAILED }
 
     /**
@@ -129,8 +132,7 @@ final class Conversions implements AutoCloseable {
 
         Status status() {
             return new Status(id, state, progress(this), Optional.ofNullable(reason), Optional.ofNullable(duration),
-                    Files.isRegularFile(directory.resolve(ConversionPlan.LIVE_PLAYLIST))
-                            && state != State.QUEUED,
+                    state != State.QUEUED && playable(directory.resolve(ConversionPlan.LIVE_PLAYLIST)),
                     List.copyOf(subtitles.keySet()), Optional.ofNullable(resultName));
         }
     }
@@ -622,6 +624,20 @@ final class Conversions implements AutoCloseable {
                         / 1000.0 / duration.toMillis());
             }
         };
+    }
+
+    /**
+     * Whether a live playlist has enough in it to start playing: a player
+     * handed one that lists no segment yet gives up rather than waiting.
+     */
+    static boolean playable(Path playlist) {
+        try (Stream<String> lines = Files.lines(playlist, StandardCharsets.UTF_8)) {
+            return lines.filter(line -> line.startsWith("#EXTINF") || line.startsWith("#EXT-X-ENDLIST"))
+                    .limit(MIN_LIVE_SEGMENTS)
+                    .count() >= MIN_LIVE_SEGMENTS;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     /** The last position ffmpeg reported, from its {@code -progress} file. */

@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -365,6 +366,19 @@ class ConversionsTest {
                 new SubtitleOutput(1, "Film.cze-s2.vtt"),
                 new SubtitleOutput(3, "Film.und-s2.vtt"),
                 new SubtitleOutput(4, "Film.und-s3.vtt")), outputs);
+    }
+
+    @Test
+    @DisplayName("a live playlist is offered once it lists enough to start playing")
+    void aPlaylistIsOfferedOnceItHasSegments() throws IOException {
+        Path playlist = temp.resolve("index.m3u8");
+        assertFalse(Conversions.playable(playlist));
+        Files.writeString(playlist, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n");
+        assertFalse(Conversions.playable(playlist));
+        Files.writeString(playlist, "#EXTINF:6.0,\nseg00000.m4s\n", StandardOpenOption.APPEND);
+        assertFalse(Conversions.playable(playlist));
+        Files.writeString(playlist, "#EXTINF:6.0,\nseg00001.m4s\n", StandardOpenOption.APPEND);
+        assertTrue(Conversions.playable(playlist));
     }
 
     // -- a server stopped half-way -------------------------------------------------------

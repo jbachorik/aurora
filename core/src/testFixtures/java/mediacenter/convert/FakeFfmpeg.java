@@ -114,10 +114,12 @@ public final class FakeFfmpeg implements Converter.Tools {
             return Optional.of(exit);
         }
         Files.writeString(directory.resolve(ConversionPlan.LIVE_PLAYLIST),
-                "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6.0,\nseg00000.m4s\n",
+                "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6.0,\nseg00000.m4s\n"
+                        + "#EXTINF:6.0,\nseg00001.m4s\n",
                 StandardCharsets.UTF_8);
         Files.writeString(directory.resolve("init.mp4"), "init", StandardCharsets.UTF_8);
         Files.writeString(directory.resolve("seg00000.m4s"), "segment", StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve("seg00001.m4s"), "segment", StandardCharsets.UTF_8);
         long halfway = sourceDuration.toMillis() * 500;
         Files.writeString(directory.resolve(ConversionPlan.LIVE_PROGRESS),
                 "out_time_us=" + halfway + "\nprogress=continue\n", StandardCharsets.UTF_8);
