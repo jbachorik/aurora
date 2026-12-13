@@ -898,6 +898,20 @@ these" as an answer, and a pick counts only at 80 % probability or more. It
 is asked only after the matcher declined, so it adds matches and never
 overturns one.
 
+A name can belong to a cartoon and a live-action film alike — Disney's
+*Hercules* and the one with Dwayne Johnson. When the candidates a name could
+be are of both kinds (TMDB's genres say which is which), the server looks at
+the file: ffmpeg takes three stills from around the middle, at 40, 50 and 60 %
+of its length, clear of intros and credits, and an Ollama vision model
+(`ollamaVisionModel`, `gemma4:31b` by default) says of each whether it is
+animated. The majority rules out the other kind before the matching. Only
+files with such a conflict are looked at, and the stills are read from
+ffmpeg's output: nothing is written.
+
+Episodes of a series TMDB identified show their names, as "S01E01 · Pilot",
+and their own stories beside the list. A season is fetched once, when one of
+its episodes is first listed, and kept under `scraped/episodes/`.
+
 The television's browser passes the remote's keys, Back included, to the page
 only in full screen, so on a television the page goes full screen at the first
 key press. That browser spends a Back on leaving full screen without telling
