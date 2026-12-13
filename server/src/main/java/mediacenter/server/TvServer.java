@@ -272,6 +272,7 @@ public final class TvServer implements AutoCloseable {
         body.put("photos", new JsonArray(items));
         body.put("next", new JsonNumber(page.next()));
         body.put("complete", new JsonBoolean(page.complete()));
+        body.put("found", new JsonNumber(page.found()));
         respondJson(exchange, 200, new JsonObject(body));
     }
 

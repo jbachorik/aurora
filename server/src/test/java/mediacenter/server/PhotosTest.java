@@ -10,7 +10,9 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -80,19 +82,29 @@ class PhotosTest {
     }
 
     @Test
-    @DisplayName("a slideshow holds a folder's photographs, then its folders', in order, hidden folders left out")
+    @DisplayName("a slideshow holds every photograph below, in the order taken, hidden folders left out")
     void slideshowOrder() throws IOException {
         picture("b.jpg", 10, 10);
-        picture("a 10.jpg", 10, 10);
         picture("a 2.jpg", 10, 10);
         picture("Day 2/x.jpg", 10, 10);
         picture("Day 10/y.png", 10, 10);
         picture("hidden/z.jpg", 10, 10);
         Files.writeString(library.resolve("notes.txt"), "");
+        // No camera dates in these: their files' times order them.
+        time("Day 10/y.png", 1);
+        time("b.jpg", 2);
+        time("Day 2/x.jpg", 3);
+        time("a 2.jpg", 3);
         Photos.Page page = photos().page(library, 0, 100);
         assertTrue(page.complete());
-        assertEquals(List.of("a 2.jpg", "a 10.jpg", "b.jpg", "Day 2/x.jpg", "Day 10/y.png"), page.photos());
-        Photos.Page rest = photos().page(library, 3, 100);
-        assertEquals(List.of("Day 2/x.jpg", "Day 10/y.png"), rest.photos());
+        assertEquals(List.of("Day 10/y.png", "b.jpg", "a 2.jpg", "Day 2/x.jpg"), page.photos(),
+                "taken at the same moment, the folder's own first, as listed");
+        assertEquals(4, page.found());
+        assertEquals(List.of("a 2.jpg", "Day 2/x.jpg"), photos().page(library, 2, 100).photos());
+    }
+
+    private void time(String path, int hour) throws IOException {
+        Files.setLastModifiedTime(library.resolve(path),
+                FileTime.from(Instant.parse("2024-06-01T00:00:00Z").plusSeconds(3600L * hour)));
     }
 }

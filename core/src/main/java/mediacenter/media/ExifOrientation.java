@@ -95,7 +95,7 @@ public final class ExifOrientation {
      * "Exif\0\0" — those six bytes can occur in the pixels, and reading whatever
      * follows them as a TIFF header produces confident nonsense.
      */
-    private static int exifSegmentStart(byte[] header) {
+    static int exifSegmentStart(byte[] header) {
         if (header.length < 4 || (header[0] & 0xFF) != 0xFF || (header[1] & 0xFF) != 0xD8) {
             return -1;
         }
