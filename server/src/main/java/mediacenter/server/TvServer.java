@@ -182,6 +182,8 @@ public final class TvServer implements AutoCloseable {
     private final PhotoSearch photoSearch;
     private final MusicPlaylist playlists;
     private final MusicMix mixes;
+    private final TrackTempo tempos;
+    private final TempoPass tempoPass;
     private final Progress progress = new Progress();
     private final Map<Path, Soundtrack> musicTracks = new ConcurrentHashMap<>();
     private final Optional<MusicCovers> covers;
@@ -229,7 +231,8 @@ public final class TvServer implements AutoCloseable {
         this.viewing = new ViewingState(settings.stateDirectory());
         this.photos = new Photos(settings.photos(), () -> tools.flatMap(ConversionTools::ffmpeg),
                 settings::isHidden, executor, Clock.systemUTC(), describer(settings), places(settings));
-        this.soundtrack = new Soundtrack(settings.photos().soundtrackFolder(), Clock.systemUTC());
+        this.soundtrack = new Soundtrack(settings.photos().soundtrackFolder(), Clock.systemUTC(),
+                Optional.of(settings.stateDirectory().resolve("soundtrack-tracks.json")));
         this.soundtrackFolder = settings.photos().soundtrackFolder().map(path -> path.toAbsolutePath().normalize());
         this.smartSoundtrack = smartSoundtrack(settings);
         this.musicVideos = new MusicVideos(settings.stateDirectory().resolve(MusicVideos.FOLDER),
@@ -239,10 +242,10 @@ public final class TvServer implements AutoCloseable {
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), photos::labels, ZoneId.systemDefault());
         this.playlists = new MusicPlaylist(textModel(settings).map(model -> (prompt, subject) ->
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), new Random());
+        this.tempos = new TrackTempo(settings.stateDirectory(), () -> tools.flatMap(ConversionTools::ffmpeg));
         this.mixes = new MusicMix(settings.stateDirectory().resolve(MusicMix.FOLDER),
-                () -> tools.flatMap(ConversionTools::ffmpeg),
-                new TrackTempo(settings.stateDirectory(), () -> tools.flatMap(ConversionTools::ffmpeg)),
-                this::durationOf);
+                () -> tools.flatMap(ConversionTools::ffmpeg), tempos, this::durationOf);
+        this.tempoPass = new TempoPass(soundtrack::tracks, soundtrack::file, tempos);
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
                         URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
@@ -785,7 +788,62 @@ public final class TvServer implements AutoCloseable {
         }
         body.put("tracks", new JsonArray(items));
         body.put("complete", new JsonBoolean(complete));
+        // Asked for as a mix, once the music is chosen: one stream, each track running into the next.
+        if (query(exchange).containsKey("mix") && complete && !played.isEmpty()) {
+            List<MusicMix.Track> toMix = slideshowMix(played);
+            mixes.start(toMix, track -> albumMood(track.file()), (done, total) -> { })
+                    .flatMap(mixes::mix)
+                    .ifPresent(mix -> {
+                        body.put("mix", new JsonString(mix.id));
+                        List<JsonValue> parts = new ArrayList<>();
+                        for (MusicMix.Part part : mix.parts()) {
+                            Map<String, JsonValue> item = new LinkedHashMap<>();
+                            item.put("start", new JsonNumber(part.start()));
+                            item.put("track", new JsonString(part.track().path()));
+                            parts.add(new JsonObject(item));
+                        }
+                        body.put("parts", new JsonArray(parts));
+                    });
+        }
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** Most tracks in a slideshow's mix, and most of them whose tempo is still to be read. */
+    private static final int SLIDESHOW_MIX = 30;
+    private static final int SLIDESHOW_MIX_UNKNOWN = 8;
+
+    /**
+     * The tracks of a slideshow's mix, from those chosen for it: those whose
+     * tempo is known first, so that it starts at once, and only a few still
+     * to be read, the background pass reading the rest in time.
+     */
+    private List<MusicMix.Track> slideshowMix(List<String> chosen) {
+        List<String> order = new ArrayList<>(chosen);
+        Collections.shuffle(order);
+        List<MusicMix.Track> known = new ArrayList<>();
+        List<MusicMix.Track> unknown = new ArrayList<>();
+        for (String track : order) {
+            if (known.size() >= SLIDESHOW_MIX) {
+                break;
+            }
+            Optional<Path> file = soundtrack.file(track);
+            if (file.isEmpty()) {
+                continue;
+            }
+            MusicMix.Track item = new MusicMix.Track(track, file.get());
+            if (tempos.known(file.get()).isPresent()) {
+                known.add(item);
+            } else if (unknown.size() < SLIDESHOW_MIX_UNKNOWN) {
+                unknown.add(item);
+            }
+        }
+        List<MusicMix.Track> tracks = new ArrayList<>(known);
+        for (MusicMix.Track item : unknown) {
+            if (tracks.size() < SLIDESHOW_MIX) {
+                tracks.add(item);
+            }
+        }
+        return tracks;
     }
 
     /** One of the soundtrack's tracks, in parts as the player asks. */
@@ -918,6 +976,9 @@ public final class TvServer implements AutoCloseable {
     public void start() {
         server.start();
         labeller.ifPresent(PhotoLabeller::start);
+        if (soundtrack.configured()) {
+            tempoPass.start();
+        }
         LOG.log(Level.INFO, () -> "Television server listening on " + server.getAddress());
     }
 
@@ -930,6 +991,7 @@ public final class TvServer implements AutoCloseable {
     public void close() {
         server.stop(0);
         labeller.ifPresent(PhotoLabeller::stop);
+        tempoPass.stop();
         executor.shutdownNow();
         conversions.close();
         tools.ifPresent(ConversionTools::close);

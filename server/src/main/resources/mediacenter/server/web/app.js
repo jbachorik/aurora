@@ -1448,10 +1448,13 @@
     function startMusic(viewing) {
         var forSlideshow = viewing.source && viewing.source.path
             ? '?for=' + encodeURIComponent(viewing.source.path) : '';
-        fetch('/api/soundtrack' + forSlideshow)
+        // Where the player plays the server's mixes, the music is one, as a DJ would play it.
+        var asMix = mixesPlay() ? (forSlideshow ? '&' : '?') + 'mix=1' : '';
+        fetch('/api/soundtrack' + forSlideshow + asMix)
             .then(function (response) { return response.json(); })
             .then(function (list) {
                 if (state.viewing !== viewing) { return; }
+                if (list.mix && list.parts && list.parts.length) { slideshowMix(viewing, list); return; }
                 var tracks = (list.tracks || []).slice();
                 if (!tracks.length) {
                     // Still being looked through the first time: ask again shortly.
@@ -1490,9 +1493,57 @@
             .catch(function () { /* no music, then */ });
     }
 
+    /**
+     * A slideshow's music as a mix: one stream, each track running into the
+     * next; the track playing named as it comes, a new mix when it ends.
+     */
+    function slideshowMix(viewing, list) {
+        var audio = pageAudio();
+        var timing = { mix: list.mix, parts: list.parts, complete: true, elapsed: 0, since: null, reported: false, done: false };
+        viewing.music = { audio: audio, tracks: list.parts.map(function (part) { return part.track; }), index: -1,
+            failures: 0, mood: list.mood, timing: timing, mix: list.mix };
+        var music = viewing.music;
+        audio.addEventListener('ended', function () {
+            if (viewing.music !== music) { return; }
+            tvLog('slideshow mix ended');
+            stopMusic(viewing);
+            if (state.viewing === viewing) { startMusic(viewing); }
+        });
+        audio.addEventListener('error', function () {
+            if (viewing.music !== music) { return; }
+            tvLog('slideshow mix failed: ' + (audio.error ? 'code ' + audio.error.code : 'no error'));
+            stopMusic(viewing);
+        });
+        // The track the mix has reached, named as it comes.
+        music.poll = setInterval(function () {
+            if (viewing.music !== music) { return; }
+            var index = music.timing.parts.indexOf(mixPart(music.timing, audio));
+            if (index >= 0 && index !== music.index) {
+                music.index = index;
+                caption('♪  ' + trackName(music.tracks[index]) + (index === 0 && music.mood ? '   ·   ' + music.mood : ''), false);
+            }
+        }, 1000);
+        audio.src = '/mix/' + list.mix + '/index.m3u8';
+        audio.volume = 0;
+        tvLog('slideshow mix of ' + list.parts.length + ' tracks' + (viewing.playing ? '' : ' (slideshow paused)'));
+        if (viewing.playing) {
+            var playing = audio.play();
+            if (playing && playing.catch) { playing.catch(function (e) { tvLog('slideshow mix would not play: ' + (e && e.name)); }); }
+            clockRuns(timing, true);
+        }
+        refreshAwake();
+        fadeMusic(viewing, MUSIC_VOLUME);
+    }
+
     function nextTrack(viewing) {
         var music = viewing.music;
         if (!music || state.viewing !== viewing) { return; }
+        if (music.mix) {
+            // In a mix, the next track is a place further on in the stream.
+            var next = music.timing.parts[music.index + 1];
+            if (next) { music.audio.currentTime = next.start; }
+            return;
+        }
         music.index = (music.index + 1) % music.tracks.length;
         var track = music.tracks[music.index];
         music.audio.src = trackSource('track=' + encodeURIComponent(track), '/soundtrack?track=' + encodeURIComponent(track));
