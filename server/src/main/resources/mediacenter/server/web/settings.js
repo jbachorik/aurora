@@ -18,68 +18,84 @@
     // Key codes rather than names: a television's remote reports numbers.
     var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACKSPACE: 8, ESCAPE: 27, TIZEN_BACK: 10009 };
 
+    // One tab at a time; on each, the settings most often changed come first
+    // and the rest (more: true) wait behind "More settings". A group says
+    // which part of tv.json its fields live in (key; null for the top level).
     // type: text, number, bool, list (one entry per line), roots, secret
-    var SECTIONS = [
-        { title: 'Library', key: null, fields: [
-            { key: 'mediaRoots', type: 'roots', label: 'Media roots',
-              help: 'The folders the television shows, exactly as they are on disk.' },
-            { key: 'hiddenFolderNames', type: 'list', label: 'Hidden folders', item: 'folder name',
-              help: 'Folder names never shown. Names starting with _ are always hidden.' },
-            { key: 'stateDirectory', type: 'text', label: 'State folder',
-              help: 'Where watched marks, history, caches and logs are kept.' }
+    var TABS = [
+        { id: 'library', title: 'Library', groups: [
+            { key: null, fields: [
+                { key: 'mediaRoots', type: 'roots', label: 'Media roots',
+                  help: 'The folders the television shows, exactly as they are on disk.' },
+                { key: 'hiddenFolderNames', type: 'list', label: 'Hidden folders', item: 'folder name',
+                  help: 'Folder names never shown. Names starting with _ are always hidden.' }
+            ] }
         ] },
-        { title: 'Server', key: 'server', fields: [
-            { key: 'bindAddress', type: 'text', label: 'Listen on', help: '0.0.0.0 is every network.' },
-            { key: 'port', type: 'number', label: 'Port', step: 1 },
-            { key: 'listingTimeoutSeconds', type: 'number', label: 'Folder wait (seconds)',
-              help: 'How long a request waits for a slow folder before the page shows "loading".' },
-            { key: 'listingMaxAgeSeconds', type: 'number', label: 'Folder freshness (seconds)',
-              help: 'How long a folder listing is served from memory before it is read again.' }
+        { id: 'converting', title: 'Converting', groups: [
+            { key: 'conversion', fields: [
+                { key: 'enabled', type: 'bool', label: 'Convert videos the television cannot play',
+                  help: 'The converted MP4 replaces the original, which is deleted once the result has passed every check.' },
+                { key: 'streamOnlyFolders', type: 'list', label: 'Stream-only folders', item: 'folder',
+                  help: 'Converted only to watch; the originals are never touched. Relative to a media root, e.g. camera.' },
+                { key: 'excludedFolders', type: 'list', label: 'Never-convert folders', item: 'folder',
+                  help: 'Relative to a media root.' },
+                { key: 'minimumFreeSpaceGb', type: 'number', label: 'Keep free on the library (GB)' },
+                { key: 'subtitleCharset', type: 'text', label: 'Subtitle encoding',
+                  help: 'Assumed for subtitle files that are not UTF-8, e.g. windows-1250.' },
+                { key: 'verifyDecode', type: 'bool', label: 'Decode the result end to end before the original goes', more: true },
+                { key: 'timeoutMinutes', type: 'number', label: 'Longest conversion (minutes)', more: true },
+                { key: 'workDirectory', type: 'text', label: 'Work folder', more: true,
+                  help: 'Local disk for the live stream and the result.' },
+                { key: 'ffmpegPath', type: 'text', label: 'ffmpeg', more: true,
+                  help: 'Leave empty to use the ingest tool\'s, one found on this machine, or one downloaded.' },
+                { key: 'ffprobePath', type: 'text', label: 'ffprobe', more: true, help: 'Leave empty for the one beside ffmpeg.' },
+                { key: 'downloadFfmpeg', type: 'bool', label: 'Download ffmpeg when it is not on this machine', more: true },
+                { key: 'ffmpegDownloadUrl', type: 'text', label: 'ffmpeg download from', more: true,
+                  help: 'A release folder holding the archives and their checksums.sha256.' }
+            ] }
         ] },
-        { title: 'Converting on demand', key: 'conversion', fields: [
-            { key: 'enabled', type: 'bool', label: 'Convert videos the television cannot play',
-              help: 'The converted MP4 replaces the original, which is deleted once the result has passed every check.' },
-            { key: 'streamOnlyFolders', type: 'list', label: 'Stream-only folders', item: 'folder',
-              help: 'Converted only to watch; the originals are never touched. Relative to a media root, e.g. camera.' },
-            { key: 'excludedFolders', type: 'list', label: 'Never-convert folders', item: 'folder',
-              help: 'Relative to a media root.' },
-            { key: 'workDirectory', type: 'text', label: 'Work folder', help: 'Local disk for the live stream and the result.' },
-            { key: 'ffmpegPath', type: 'text', label: 'ffmpeg',
-              help: 'Leave empty to use the ingest tool\'s, one found on this machine, or one downloaded.' },
-            { key: 'ffprobePath', type: 'text', label: 'ffprobe', help: 'Leave empty for the one beside ffmpeg.' },
-            { key: 'downloadFfmpeg', type: 'bool', label: 'Download ffmpeg when it is not on this machine' },
-            { key: 'ffmpegDownloadUrl', type: 'text', label: 'ffmpeg download from',
-              help: 'A release folder holding the archives and their checksums.sha256.' },
-            { key: 'minimumFreeSpaceGb', type: 'number', label: 'Keep free on the library (GB)' },
-            { key: 'timeoutMinutes', type: 'number', label: 'Longest conversion (minutes)' },
-            { key: 'verifyDecode', type: 'bool', label: 'Decode the result end to end before the original goes' },
-            { key: 'subtitleCharset', type: 'text', label: 'Subtitle encoding',
-              help: 'Assumed for subtitle files that are not UTF-8, e.g. windows-1250.' }
+        { id: 'ingest', title: 'Ingest tool', groups: [
+            { key: 'ingest', title: 'Filing downloads', fields: [
+                { key: 'watchedFolders', type: 'list', label: 'Download folders', item: 'folder' },
+                { key: 'libraryRoot', type: 'text', label: 'Library' },
+                { key: 'seriesFolder', type: 'text', label: 'Series folder' },
+                { key: 'moviesFolder', type: 'text', label: 'Films folder' },
+                { key: 'excludedFolders', type: 'list', label: 'Never file into', item: 'folder' },
+                { key: 'inboxFolder', type: 'text', label: 'Unsure files go to' },
+                { key: 'originalsFolder', type: 'text', label: 'In-place originals go to' },
+                { key: 'ingestedFolder', type: 'text', label: 'Processed downloads go to', more: true,
+                  help: 'A folder inside each download folder.' },
+                { key: 'stableMinutes', type: 'number', label: 'Finished downloading after (minutes untouched)', more: true },
+                { key: 'pollSeconds', type: 'number', label: 'Watch mode looks every (seconds)', more: true },
+                { key: 'workDirectory', type: 'text', label: 'Work folder', more: true },
+                { key: 'ledgerFile', type: 'text', label: 'Ledger file', more: true },
+                { key: 'ffmpegPath', type: 'text', label: 'ffmpeg', more: true },
+                { key: 'ffprobePath', type: 'text', label: 'ffprobe', more: true },
+                { key: 'ffmpegTimeoutMinutes', type: 'number', label: 'Longest ffmpeg run (minutes)', more: true },
+                { key: 'subtitleCharset', type: 'text', label: 'Subtitle encoding', more: true }
+            ] },
+            { key: 'ingest', title: 'Recognising titles', fields: [
+                { key: 'ollamaEndpoint', type: 'text', label: 'Ollama address' },
+                { key: 'ollamaModel', type: 'text', label: 'Ollama model' },
+                { key: 'ollamaApiKey', type: 'secret', label: 'Ollama API key' },
+                { key: 'tvdbApiKey', type: 'secret', label: 'TheTVDB API key' },
+                { key: 'tmdbApiKey', type: 'secret', label: 'TMDB API key' },
+                { key: 'confidenceThreshold', type: 'number', label: 'Trust the model from (0–1)', step: 0.05, more: true }
+            ] }
         ] },
-        { title: 'Ingest tool', key: 'ingest', fields: [
-            { key: 'watchedFolders', type: 'list', label: 'Download folders', item: 'folder' },
-            { key: 'ingestedFolder', type: 'text', label: 'Processed downloads go to',
-              help: 'A folder inside each download folder.' },
-            { key: 'libraryRoot', type: 'text', label: 'Library' },
-            { key: 'seriesFolder', type: 'text', label: 'Series folder' },
-            { key: 'moviesFolder', type: 'text', label: 'Films folder' },
-            { key: 'excludedFolders', type: 'list', label: 'Never file into', item: 'folder' },
-            { key: 'inboxFolder', type: 'text', label: 'Unsure files go to' },
-            { key: 'originalsFolder', type: 'text', label: 'In-place originals go to' },
-            { key: 'workDirectory', type: 'text', label: 'Work folder' },
-            { key: 'ffmpegPath', type: 'text', label: 'ffmpeg' },
-            { key: 'ffprobePath', type: 'text', label: 'ffprobe' },
-            { key: 'ledgerFile', type: 'text', label: 'Ledger file' },
-            { key: 'stableMinutes', type: 'number', label: 'Finished downloading after (minutes untouched)' },
-            { key: 'pollSeconds', type: 'number', label: 'Watch mode looks every (seconds)' },
-            { key: 'ffmpegTimeoutMinutes', type: 'number', label: 'Longest ffmpeg run (minutes)' },
-            { key: 'confidenceThreshold', type: 'number', label: 'Trust the model from (0–1)', step: 0.05 },
-            { key: 'subtitleCharset', type: 'text', label: 'Subtitle encoding' },
-            { key: 'ollamaEndpoint', type: 'text', label: 'Ollama address' },
-            { key: 'ollamaModel', type: 'text', label: 'Ollama model' },
-            { key: 'ollamaApiKey', type: 'secret', label: 'Ollama API key' },
-            { key: 'tvdbApiKey', type: 'secret', label: 'TheTVDB API key' },
-            { key: 'tmdbApiKey', type: 'secret', label: 'TMDB API key' }
+        { id: 'server', title: 'Server', groups: [
+            { key: 'server', fields: [
+                { key: 'bindAddress', type: 'text', label: 'Listen on', help: '0.0.0.0 is every network.' },
+                { key: 'port', type: 'number', label: 'Port', step: 1 },
+                { key: 'listingTimeoutSeconds', type: 'number', label: 'Folder wait (seconds)', more: true,
+                  help: 'How long a request waits for a slow folder before the page shows "loading".' },
+                { key: 'listingMaxAgeSeconds', type: 'number', label: 'Folder freshness (seconds)', more: true,
+                  help: 'How long a folder listing is served from memory before it is read again.' }
+            ] },
+            { key: null, fields: [
+                { key: 'stateDirectory', type: 'text', label: 'State folder',
+                  help: 'Where watched marks, history, caches and logs are kept.' }
+            ] }
         ] }
     ];
 
@@ -180,27 +196,82 @@
         editing = null;
     }
 
-    function button(text, className, run) {
+    /** A button; unless told otherwise, pressing it changes a setting. */
+    function button(text, className, run, changesNothing) {
         var node = element('button', className, text);
         node.type = 'button';
+        if (!changesNothing) { node.setAttribute('data-changes', ''); }
         node.addEventListener('click', run);
         return node;
     }
+
+    var activeTab = null;
 
     function render(document_, editable) {
         var container = document.getElementById('sections');
         container.innerHTML = '';
         inputs = [];
-        SECTIONS.forEach(function (section) {
-            var values = section.key ? (document_[section.key] || {}) : document_;
-            var fieldset = element('fieldset', 'settings-section');
-            fieldset.appendChild(element('legend', null, section.title));
-            section.fields.forEach(function (field) {
-                fieldset.appendChild(row(section, field, values[field.key]));
+        var bar = element('div', 'settings-tabs nav-line');
+        bar.setAttribute('role', 'tablist');
+        container.appendChild(bar);
+        TABS.forEach(function (tab) {
+            var tabButton = button(tab.title, 'settings-tab', function () { showTab(tab.id); }, true);
+            tabButton.id = 'tab-' + tab.id;
+            tabButton.setAttribute('role', 'tab');
+            bar.appendChild(tabButton);
+
+            var panel = element('fieldset', 'settings-panel');
+            panel.id = 'panel-' + tab.id;
+            panel.disabled = !editable;
+            // Whatever is changed on a tab marks it, so a change is not lost on
+            // a tab out of sight.
+            function changed() { tabButton.classList.add('changed'); }
+            panel.addEventListener('input', changed);
+            panel.addEventListener('change', changed);
+            panel.addEventListener('click', function (event) {
+                if (event.target.closest && event.target.closest('[data-changes]')) { changed(); }
             });
-            fieldset.disabled = !editable;
-            container.appendChild(fieldset);
+
+            var more = element('div', 'settings-more');
+            more.hidden = true;
+            tab.groups.forEach(function (group) {
+                var values = group.key ? (document_[group.key] || {}) : document_;
+                var basics = group.fields.filter(function (field) { return !field.more; });
+                var extras = group.fields.filter(function (field) { return field.more; });
+                var heading = group.title ? element('h2', 'settings-group', group.title) : null;
+                if (heading) { panel.appendChild(heading); }
+                basics.forEach(function (field) { panel.appendChild(row(group, field, values[field.key])); });
+                if (extras.length) {
+                    if (group.title) { more.appendChild(element('h2', 'settings-group', group.title)); }
+                    extras.forEach(function (field) { more.appendChild(row(group, field, values[field.key])); });
+                }
+            });
+            if (more.children.length) {
+                var toggleLine = element('div', 'nav-line settings-toggle');
+                var toggle = button('More settings', 'settings-small', function () {
+                    more.hidden = !more.hidden;
+                    toggle.textContent = more.hidden ? 'More settings' : 'Fewer settings';
+                    if (!more.hidden) { focusFirst(lines()[lines().indexOf(toggleLine) + 1]); }
+                }, true);
+                toggleLine.appendChild(toggle);
+                panel.appendChild(toggleLine);
+                panel.appendChild(more);
+            }
+            container.appendChild(panel);
         });
+    }
+
+    function showTab(id) {
+        if (!TABS.some(function (tab) { return tab.id === id; })) { id = TABS[0].id; }
+        activeTab = id;
+        TABS.forEach(function (tab) {
+            var shown = tab.id === id;
+            document.getElementById('panel-' + tab.id).hidden = !shown;
+            var tabButton = document.getElementById('tab-' + tab.id);
+            tabButton.classList.toggle('active', shown);
+            tabButton.setAttribute('aria-selected', shown ? 'true' : 'false');
+        });
+        try { history.replaceState(null, '', '#' + id); } catch (ignored) { /* a file: page */ }
     }
 
     function row(section, field, value) {
@@ -431,7 +502,7 @@
                 } else if (active && active.type === 'checkbox') {
                     event.preventDefault();
                     active.checked = !active.checked;
-                    dirty = true;
+                    active.dispatchEvent(new Event('change', { bubbles: true }));
                 }
                 // Buttons answer OK themselves.
                 return;
@@ -457,10 +528,11 @@
                     ? 'Saved to ' + body.file
                     : 'This server was not started from a file it can change; the settings can only be looked at.';
                 render(loaded, body.editable);
+                showTab(activeTab || location.hash.replace(/^#/, ''));
                 document.getElementById('save').disabled = !body.editable;
                 dirty = false;
                 message(note || '');
-                focusFirst(lines()[0]);
+                show(document.getElementById('tab-' + activeTab));
             })
             .catch(function () { message('The server is not answering', true); });
     }

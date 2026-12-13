@@ -151,11 +151,21 @@ body.settings-page { display: block; max-width: 56em; margin: 0 auto; padding: 1
 .settings-page header { padding: 0 0 1em; background: none; border: none; }
 .settings-page h1 { font-size: 1.8em; }
 #file { color: var(--mc-text-dim); font-size: 0.9em; margin-top: 0.3em; overflow-wrap: anywhere; }
-.settings-section {
-    border: 1px solid var(--mc-border); border-radius: 0.5em; background: var(--mc-surface);
-    margin: 0 0 1.25em; padding: 0.75em 1em 1em;
+.settings-tabs { display: flex; gap: 0.4em; margin-bottom: 1em; border-bottom: 0.12em solid var(--mc-border); }
+.settings-page button.settings-tab {
+  position: relative; padding: 0.55em 1.1em; border: none; border-bottom: 0.18em solid transparent;
+  border-radius: 0.4em 0.4em 0 0; background: none; color: var(--mc-text-dim); font: inherit; font-weight: 600; cursor: pointer;
 }
-.settings-section legend { padding: 0 0.4em; font-weight: 600; font-size: 1.1em; color: var(--mc-accent); }
+.settings-page button.settings-tab.active { color: var(--mc-text); border-bottom-color: var(--mc-accent); }
+.settings-page button.settings-tab.changed::after {
+  content: ''; position: absolute; top: 0.45em; right: 0.35em; width: 0.45em; height: 0.45em; border-radius: 50%; background: var(--mc-accent);
+}
+.settings-panel { border: none; margin: 0; padding: 0; min-width: 0; }
+.settings-panel[hidden], .settings-more[hidden] { display: none; }
+.settings-group { margin: 1.2em 0 0.5em; font-size: 1.05em; font-weight: 600; color: var(--mc-accent); }
+.settings-group:first-child { margin-top: 0.2em; }
+.settings-toggle { margin: 1em 0 0.4em; }
+.settings-more { padding-top: 0.4em; border-top: 0.08em dashed var(--mc-border); }
 .settings-row { margin-top: 0.9em; }
 .settings-row > label { display: block; margin-bottom: 0.3em; }
 .settings-bool { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5em; }
