@@ -23,7 +23,7 @@
     var SEEK_FORWARD_SECONDS = 30;
 
     var el = {};
-    ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'status', 'dialog',
+    ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
         'bar-fill', 'overlay-time', 'toast'].forEach(function (id) {
         el[id] = document.getElementById(id);
@@ -288,7 +288,9 @@
 
         var name = document.createElement('div');
         name.className = 'name';
-        name.textContent = entry.type === 'dir' ? entry.name : entry.title;
+        // A folder scraping identified shows the title it is known by, and its year.
+        name.textContent = (entry.type === 'dir' ? entry.title || entry.name : entry.title)
+            + (entry.year ? ' (' + entry.year + ')' : '');
         node.appendChild(name);
 
         var meta = document.createElement('div');
@@ -359,6 +361,7 @@
         if (!rows.length) {
             el['detail-name'].textContent = '';
             el['detail-meta'].textContent = '';
+            el['detail-overview'].textContent = '';
             el['poster-image'].style.display = 'none';
             return;
         }
@@ -372,6 +375,7 @@
         state.remembered[state.folder.path] = entry.name;
         el['detail-name'].textContent = entry.name;
         el['detail-meta'].textContent = describe(entry);
+        el['detail-overview'].textContent = entry.overview || '';
         // The poster follows the focus a moment later, so holding an arrow
         // down does not ask for every poster on the way.
         clearTimeout(posterTimer);

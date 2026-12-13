@@ -52,7 +52,9 @@ import mediacenter.json.JsonValue.JsonString;
 import mediacenter.media.ArtworkResolver;
 import mediacenter.media.DisplayNames;
 import mediacenter.media.MediaRoot;
+import mediacenter.media.MediaRootType;
 import mediacenter.media.VideoFiles;
+import mediacenter.scrape.ScrapedMetadata;
 import mediacenter.server.ByteRange.Request;
 import mediacenter.server.Library.Location;
 import mediacenter.server.Listings.Entry;
@@ -142,6 +144,7 @@ public final class TvServer implements AutoCloseable {
     private final HttpServer server;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Library library;
+    private final TitleScraping scraping;
     private final Listings listings;
     private final MediaFacts facts;
     private final ViewingState viewing;
@@ -182,6 +185,7 @@ public final class TvServer implements AutoCloseable {
             Function<BiConsumer<Path, Path>, Conversions> conversions) throws IOException {
         this.settings = settings;
         this.library = new Library(settings);
+        this.scraping = new TitleScraping(settings);
         this.listings = listings;
         this.facts = facts;
         this.viewing = new ViewingState(settings.stateDirectory());
@@ -222,6 +226,7 @@ public final class TvServer implements AutoCloseable {
         tools.ifPresent(ConversionTools::close);
         listings.close();
         facts.close();
+        scraping.close();
     }
 
     // -- the page ------------------------------------------------------------------
@@ -305,11 +310,18 @@ public final class TvServer implements AutoCloseable {
         List<JsonValue> entries = new ArrayList<>();
         if (listing.isPresent()) {
             listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
+            MediaRootType rootType = library.rootOf(location.relative()).map(MediaRoot::type)
+                    .orElse(MediaRootType.GENERAL);
             for (Entry entry : listing.get().entries()) {
                 String childPath = Library.child(location.relative(), entry.name());
-                entries.add(entry.directory()
-                        ? folderEntry(entry.name(), childPath)
-                        : videoEntry(entry, childPath, location, listing.get()));
+                if (entry.directory()) {
+                    Path child = location.path().resolve(entry.name());
+                    scraping.offer(rootType, child);
+                    entries.add(withScraped(folderEntry(entry.name(), childPath), scraping.folder(rootType, child)));
+                } else {
+                    entries.add(withScraped(videoEntry(entry, childPath, location, listing.get()),
+                            scraping.video(rootType, location.path().resolve(entry.name()))));
+                }
             }
         }
         // A run of episodes: one finished leads to the next, whatever the root.
@@ -317,6 +329,18 @@ public final class TvServer implements AutoCloseable {
                 .filter(entry -> !entry.directory()).map(Entry::name).toList())));
         body.put("entries", new JsonArray(entries));
         return new JsonObject(body);
+    }
+
+    /** A row with what scraping learned about it: the title as the database knows it, and the year. */
+    private static JsonObject withScraped(JsonObject row, Optional<ScrapedMetadata> scraped) {
+        if (scraped.isEmpty()) {
+            return row;
+        }
+        Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
+        members.put("title", new JsonString(scraped.get().title()));
+        scraped.get().year().ifPresent(year -> members.put("year", new JsonNumber(year)));
+        scraped.get().overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
+        return new JsonObject(members);
     }
 
     private static JsonObject folderEntry(String name, String childPath) {
@@ -853,12 +877,17 @@ public final class TvServer implements AutoCloseable {
             if (own.isEmpty()) {
                 return Optional.empty();
             }
-            return Optional.of(ArtworkResolver.selectCover(own.get().fileNames()).map(location.path()::resolve));
+            // A cover in the folder wins; the poster scraping fetched comes next.
+            return Optional.of(ArtworkResolver.selectCover(own.get().fileNames()).map(location.path()::resolve)
+                    .or(() -> scraping.poster(location.path())));
         }
         Set<String> names = siblings.get().fileNames();
+        Path folder = location.path().getParent();
         return Optional.of(ArtworkResolver.selectSidecar(VideoFiles.withoutExtension(location.name()), names)
-                .or(() -> ArtworkResolver.selectCover(names))
-                .map(location.path()::resolveSibling));
+                .map(location.path()::resolveSibling)
+                .or(() -> scraping.poster(location.path()))
+                .or(() -> ArtworkResolver.selectCover(names).map(location.path()::resolveSibling))
+                .or(() -> folder == null ? Optional.empty() : scraping.poster(folder)));
     }
 
     // -- plumbing ------------------------------------------------------------------

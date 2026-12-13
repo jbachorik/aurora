@@ -863,6 +863,41 @@ use a held OK, because that browser reports OK only once it is let go.
 Marking a video watched forgets where it stopped, as finishing it would. The
 marks are the JavaFX application's own, in the shared `watched.json`.
 
+#### Titles and posters
+
+In roots of the kind `tv` or `movies`, the server identifies folders the way
+the JavaFX application does (above): the folder name, read by Ollama when it
+has a key, is looked up on TMDB or TheTVDB, and the candidates are checked
+against what is on disk. A folder that is identified shows the title and year
+it is known by, with its story beside the poster, and gets a poster where it
+has no cover of its own. Folders are offered as they are listed, one at a
+time in the background; the next visit shows what was learned.
+
+Unlike the application, the server keeps everything it learns in its state
+folder, under `scraped/`, one small folder per title (a `subject.txt` in each
+says which). The media is only ever read, and no file is moved.
+
+The keys live in the `scraper` section of `tv.json`, or on the settings page's
+Scraping tab. A TMDB or TheTVDB key is the one that is needed; keys a file
+still keeps under `ingest`, where they used to be, are read from there and
+move on the next save.
+
+```json
+"scraper": {
+  "enabled": true,
+  "tmdbApiKey": "…",
+  "ollamaApiKey": "…",
+  "jevApiKey": "…"
+}
+```
+
+With a `jevApiKey`, a folder the matcher would not settle gets a second
+opinion: TypeSafe's Jev decision model, through DefAPI's
+`/api/v1/decisions`, is asked which of the candidates it is, with "none of
+these" as an answer, and a pick counts only at 80 % probability or more. It
+is asked only after the matcher declined, so it adds matches and never
+overturns one.
+
 The television's browser passes the remote's keys, Back included, to the page
 only in full screen, so on a television the page goes full screen at the first
 key press. That browser spends a Back on leaving full screen without telling

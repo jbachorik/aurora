@@ -1,0 +1,121 @@
+package mediacenter.server;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import mediacenter.config.TvSettings;
+import mediacenter.json.Json;
+import mediacenter.json.JsonValue.JsonObject;
+import mediacenter.scrape.ScrapeLocations;
+import mediacenter.scrape.ScrapedMetadata;
+import mediacenter.scrape.ScrapedMetadataStore;
+
+/** What scraping learned, kept in the state folder, as the library shows it. */
+class ScrapedTitlesTest {
+
+    @TempDir
+    Path temp;
+
+    private Path series;
+    private TvServer server;
+    private final HttpClient client = HttpClient.newHttpClient();
+    private final byte[] poster = {9, 8, 7};
+
+    @BeforeEach
+    void start() throws Exception {
+        Path library = temp.resolve("series");
+        Path state = temp.resolve("state");
+        series = Files.createDirectories(library.resolve("interny.2010.dvdrip"));
+        Files.write(series.resolve("Interny.(01.serija).avi"), new byte[16]);
+        Files.createDirectories(library.resolve("Unknown"));
+
+        // As the scraper leaves it: in the state folder, not beside the media.
+        ScrapeLocations.InFolder locations = ScrapeLocations.inFolder(state.resolve(TitleScraping.FOLDER_NAME));
+        ScrapedMetadataStore.series(locations).save(series, new ScrapedMetadata("TMDB", 42, "Interny",
+                Optional.of(2010), Optional.of("Young doctors and their mentor."), Optional.empty(),
+                "interny.2010.dvdrip", Instant.parse("2026-12-13T10:00:00Z"), Optional.of(1)));
+        Files.write(locations.posterTarget(series, "jpg").orElseThrow(), poster);
+
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Series", "path": %s, "type": "tv"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0}
+                }
+                """.formatted(quoted(library), quoted(state));
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+    }
+
+    @AfterEach
+    void stop() {
+        server.close();
+    }
+
+    @Test
+    @DisplayName("an identified folder shows its title, year and story, and its poster from the state folder")
+    void showsWhatWasLearned() throws Exception {
+        JsonObject root = Json.parseObject(get("/api/ls?path=Series").body());
+        List<JsonObject> rows = root.objectArray("entries");
+        JsonObject known = rows.stream().filter(row -> row.string("name").orElseThrow().equals("interny.2010.dvdrip"))
+                .findFirst().orElseThrow();
+        JsonObject unknown = rows.stream().filter(row -> row.string("name").orElseThrow().equals("Unknown"))
+                .findFirst().orElseThrow();
+
+        assertEquals("Interny", known.string("title").orElseThrow());
+        assertEquals(Optional.of(2010L), known.longValue("year"));
+        assertEquals("Young doctors and their mentor.", known.string("overview").orElseThrow());
+        assertTrue(unknown.string("title").isEmpty());
+
+        HttpResponse<byte[]> art = getBytes(known.string("art").orElseThrow());
+        assertEquals(200, art.statusCode());
+        assertArrayEquals(poster, art.body());
+
+        // The media folder holds what it held: nothing was written there.
+        try (Stream<Path> files = Files.list(series)) {
+            assertEquals(List.of("Interny.(01.serija).avi"), files.map(path -> path.getFileName().toString()).toList());
+        }
+    }
+
+    private HttpResponse<String> get(String pathAndQuery) throws Exception {
+        return client.send(HttpRequest.newBuilder(uri(pathAndQuery)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<byte[]> getBytes(String pathAndQuery) throws Exception {
+        for (int attempt = 0; attempt < 50; attempt++) {
+            HttpResponse<byte[]> response = client.send(HttpRequest.newBuilder(uri(pathAndQuery)).build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() != 503) {
+                return response;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Still loading: " + pathAndQuery);
+    }
+
+    private URI uri(String pathAndQuery) {
+        return URI.create("http://127.0.0.1:" + server.port() + pathAndQuery);
+    }
+
+    private static String quoted(Path path) {
+        return "\"" + path.toString().replace("\\", "\\\\") + "\"";
+    }
+}

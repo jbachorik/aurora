@@ -1,0 +1,90 @@
+package mediacenter.server;
+
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import mediacenter.config.TvSettings;
+import mediacenter.config.TvSettings.Scraping;
+import mediacenter.media.MediaRootType;
+import mediacenter.scrape.JevMatchReferee;
+import mediacenter.scrape.MatchReferee;
+import mediacenter.scrape.MediaDurationProbe;
+import mediacenter.scrape.ScrapeLocations;
+import mediacenter.scrape.ScrapeService;
+import mediacenter.scrape.ScrapedMetadata;
+
+/**
+ * Titles and posters for the folders of TV and movie roots, found the way the
+ * media center finds them, but kept in the state folder: the media is only
+ * ever read, and no file is moved.
+ *
+ * <p>Folders are offered as they are listed, as the media center offers the
+ * folders on screen; one already identified costs a small local read.
+ */
+final class TitleScraping implements AutoCloseable {
+
+    /** Under the state folder: one small folder per title. */
+    static final String FOLDER_NAME = "scraped";
+
+    private final Scraping settings;
+    private final ScrapeLocations.InFolder locations;
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ScrapeService service;
+
+    TitleScraping(TvSettings settings) {
+        this.settings = settings.scraping();
+        this.locations = ScrapeLocations.inFolder(settings.stateDirectory().resolve(FOLDER_NAME));
+        this.service = new ScrapeService(
+                () -> this.settings.services().withEnabled(this.settings.enabled()),
+                executor,
+                Runnable::run,
+                MediaDurationProbe.none(),
+                // Never called: the server does not tidy loose films into folders.
+                (from, to) -> { },
+                locations,
+                this::referee);
+    }
+
+    /** Offers a folder of a root to be identified, if the root says what its folders hold. */
+    void offer(MediaRootType rootType, Path folder) {
+        if (!settings.ready()) {
+            return;
+        }
+        switch (rootType) {
+            case TV -> service.scrapeSeriesIfNeeded(folder);
+            case MOVIES -> service.scrapeMovieIfNeeded(folder);
+            case GENERAL -> { }
+        }
+    }
+
+    /** What was learned about a folder, if anything. */
+    Optional<ScrapedMetadata> folder(MediaRootType rootType, Path folder) {
+        return switch (rootType) {
+            case TV -> service.seriesStore().load(folder);
+            case MOVIES -> service.movieStore().load(folder);
+            case GENERAL -> Optional.empty();
+        };
+    }
+
+    /** What was learned about one film sharing its folder with others, if anything. */
+    Optional<ScrapedMetadata> video(MediaRootType rootType, Path videoFile) {
+        return rootType == MediaRootType.MOVIES ? service.movieStore().loadForVideo(videoFile) : Optional.empty();
+    }
+
+    /** The poster fetched for a folder or a video, if one was. */
+    Optional<Path> poster(Path subject) {
+        return locations.poster(subject);
+    }
+
+    private Optional<MatchReferee> referee() {
+        return settings.jevApiKey().map(key ->
+                new JevMatchReferee(settings.jevEndpoint(), key, settings.jevModel(), JevMatchReferee.DEFAULT_THRESHOLD));
+    }
+
+    @Override
+    public void close() {
+        executor.shutdownNow();
+    }
+}
