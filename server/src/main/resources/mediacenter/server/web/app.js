@@ -14,7 +14,7 @@
         LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, SPACE: 32,
         BACKSPACE: 8, ESCAPE: 27, PAGE_UP: 33, PAGE_DOWN: 34,
         TIZEN_BACK: 10009, PLAY: 415, PAUSE: 19, PLAY_PAUSE: 10252, STOP: 413,
-        REWIND: 412, FAST_FORWARD: 417
+        REWIND: 412, FAST_FORWARD: 417, CHANNEL_UP: 427, CHANNEL_DOWN: 428
     };
 
     var RESUME_WORTH_ASKING_SECONDS = 30;
@@ -1627,13 +1627,25 @@
         audio.src = '/mix/' + list.mix + '/index.m3u8';
         audio.volume = 0;
         tvLog('slideshow mix of ' + list.parts.length + ' tracks' + (viewing.playing ? '' : ' (slideshow paused)'));
-        if (viewing.playing) {
+        if (viewing.playing && !viewing.musicHeld) {
             var playing = audio.play();
             if (playing && playing.catch) { playing.catch(function (e) { tvLog('slideshow mix would not play: ' + (e && e.name)); }); }
             clockRuns(timing, true);
         }
         refreshAwake();
         fadeMusic(viewing, MUSIC_VOLUME);
+    }
+
+    /** Back to the track before; in a mix, the part before the one playing. */
+    function previousTrack(viewing) {
+        var music = viewing.music;
+        if (!music || music.index < 1) { return; }
+        if (music.mix) {
+            music.audio.currentTime = music.timing.parts[music.index - 1].start;
+            return;
+        }
+        music.index -= 2;
+        nextTrack(viewing);
     }
 
     function nextTrack(viewing) {
@@ -1652,7 +1664,7 @@
         music.timing = trackClock('track=' + encodeURIComponent(track));
         music.audio.volume = 0;
         tvLog('slideshow track ' + (music.index + 1) + ' of ' + music.tracks.length + (viewing.playing ? '' : ' (slideshow paused)'));
-        if (viewing.playing) {
+        if (viewing.playing && !viewing.musicHeld) {
             var playing = music.audio.play();
             if (playing && playing.catch) { playing.catch(function (e) { tvLog('slideshow track would not play: ' + (e && e.name) + ' ' + (e && e.message)); }); }
             clockRuns(music.timing, true);
@@ -1686,20 +1698,29 @@
         }, 50);
     }
 
-    /** The music follows the slideshow: paused with it, playing on with it. */
+    /** The music follows the slideshow: paused with it, playing on with it, unless it was held with Down. */
     function musicFollows(viewing) {
         var music = viewing.music;
         if (!music) { return; }
-        if (viewing.playing && music.audio.paused && music.audio.src) {
+        if (viewing.playing && !viewing.musicHeld && music.audio.paused && music.audio.src) {
             var playing = music.audio.play();
             if (playing && playing.catch) { playing.catch(function () { }); }
             clockRuns(music.timing, true);
             refreshAwake();
             fadeMusic(viewing, MUSIC_VOLUME);
-        } else if (!viewing.playing && !music.audio.paused) {
+        } else if ((!viewing.playing || viewing.musicHeld) && !music.audio.paused) {
             clockRuns(music.timing, false);
             fadeMusic(viewing, 0, function () { music.audio.pause(); refreshAwake(); });
         }
+    }
+
+    /** Down: the music stops for a while, to talk over the photographs, and plays on again; they go on moving. */
+    function holdMusic(viewing) {
+        if (!viewing.music) { return; }
+        viewing.musicHeld = !viewing.musicHeld;
+        musicFollows(viewing);
+        caption(viewing.musicHeld ? '♪  Music paused · Down to play it again'
+            : viewing.playing ? '♪  Music playing' : '♪  The music plays when the slideshow does', false);
     }
 
     /** @param fadeMs how long the music takes to fade out; the usual when not given */
@@ -2019,8 +2040,14 @@
                 musicFollows(viewing);
                 break;
             case KEY.DOWN:
-                if (viewing.music) { nextTrack(viewing); break; }
+                if (viewing.music) { holdMusic(viewing); break; }
                 if (viewing.photos.length) { caption(photoCaption(viewing), false); }
+                break;
+            case KEY.CHANNEL_UP:
+                if (viewing.music) { nextTrack(viewing); }
+                break;
+            case KEY.CHANNEL_DOWN:
+                if (viewing.music) { previousTrack(viewing); }
                 break;
             case KEY.UP:
                 if (viewing.photos.length) {
@@ -2517,8 +2544,8 @@
     // has no such object and simply never sees them.
     try {
         if (window.tizen && tizen.tvinputdevice) {
-            ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaRewind', 'MediaFastForward']
-                .forEach(function (name) { tizen.tvinputdevice.registerKey(name); });
+            ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaRewind', 'MediaFastForward',
+                'ChannelUp', 'ChannelDown'].forEach(function (name) { tizen.tvinputdevice.registerKey(name); });
         }
     } catch (ignored) { /* not a Tizen application */ }
 
