@@ -58,4 +58,13 @@ class EpisodeTagsTest {
         assertTrue(EpisodeTags.parseOrderingPrefix("2001 - A Space Odyssey.mkv").isEmpty());
         assertTrue(EpisodeTags.parseOrderingPrefix("Pilot.mkv").isEmpty());
     }
+
+    @Test
+    @DisplayName("a double episode is read by its first, and its second is told apart")
+    void doubleEpisodes() {
+        assertEquals(Optional.of(new SeasonEpisode(9, 23)), EpisodeTags.parse("friends.s09e23e24.720p.mkv"));
+        assertEquals(Optional.of(24), EpisodeTags.secondEpisode("friends.s09e23e24.720p.mkv"));
+        assertEquals(Optional.of(24), EpisodeTags.secondEpisode("The.Big.Bang.Theory.S12E23-E24.mkv"));
+        assertTrue(EpisodeTags.secondEpisode("friends.s09e23.720p.mkv").isEmpty());
+    }
 }

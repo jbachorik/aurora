@@ -135,4 +135,12 @@ class SeriesEvidenceCollectorTest {
         assertEquals(Optional.empty(), SeriesEvidenceCollector.seasonWithin("Specials"));
         assertEquals(Optional.empty(), SeriesEvidenceCollector.seasonWithin("Breaking Bad"));
     }
+
+    @Test
+    @DisplayName("a season folder named \"s7\" is the seventh; an episode tag is no season folder")
+    void shortSeasonNames() {
+        assertEquals(Optional.of(7), SeriesEvidenceCollector.seasonWithin("Interny.s7.2012.SATRip"));
+        assertEquals(Optional.of(14), SeriesEvidenceCollector.seasonWithin("14 Interny.s14.SATRip"));
+        assertTrue(SeriesEvidenceCollector.seasonWithin("Interny.s01e02").isEmpty());
+    }
 }

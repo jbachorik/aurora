@@ -19,7 +19,10 @@ import java.util.Locale;
  * claims the front of {@code The.Shawshank.Redemption.1994.1080p.mkv} —
  * separators and bracketing differ, the words do not. Whole words only:
  * {@code The Matrix} never bites into {@code The Matrixx}. Whatever separators
- * the echo leaves behind at the front are trimmed with it.
+ * the echo leaves behind at the front are trimmed with it. "And" is not a
+ * word here, so that {@code Tom & Jerry} claims {@code Tom And Jerry - 001},
+ * and an apostrophe holds a word together, so that {@code It's Always Sunny}
+ * claims {@code Its Always Sunny}.
  *
  * <p>Deliberately all-or-nothing per folder name, and never destructive: a
  * name the rule would reduce to nothing — or to nothing but its extension — is
@@ -86,6 +89,10 @@ public final class ParentPrefixes {
         return text.substring(start).strip();
     }
 
+    private static boolean isApostrophe(char c) {
+        return c == '\'' || c == '\u2019';
+    }
+
     private static boolean isSeparator(char c) {
         return Character.isWhitespace(c) || c == '.' || c == '-' || c == '_';
     }
@@ -99,11 +106,19 @@ public final class ParentPrefixes {
         int i = 0;
         while (i < text.length()) {
             if (Character.isLetterOrDigit(text.charAt(i))) {
-                int start = i;
-                while (i < text.length() && Character.isLetterOrDigit(text.charAt(i))) {
+                StringBuilder word = new StringBuilder();
+                while (i < text.length() && (Character.isLetterOrDigit(text.charAt(i))
+                        || isApostrophe(text.charAt(i)) && i + 1 < text.length()
+                                && Character.isLetter(text.charAt(i + 1)))) {
+                    if (!isApostrophe(text.charAt(i))) {
+                        word.append(text.charAt(i));
+                    }
                     i++;
                 }
-                tokens.add(new Token(text.substring(start, i).toLowerCase(Locale.ROOT), i));
+                String lower = word.toString().toLowerCase(Locale.ROOT);
+                if (!lower.equals("and")) {
+                    tokens.add(new Token(lower, i));
+                }
             } else {
                 i++;
             }

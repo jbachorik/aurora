@@ -25,7 +25,8 @@ public final class EpisodeTags {
      * captured: {@code S01E01}, {@code S01.E01}, {@code S01Ep01}, {@code 1x01}.
      */
     private static final Pattern EPISODE_TAG = Pattern.compile(
-            "(?i)(?<![\\p{L}\\p{N}])(?:s(\\d{1,2})[\\s._-]{0,3}ep?(\\d{1,3})|(\\d{1,2})x(\\d{1,3}))(?![\\p{L}\\p{N}])");
+            "(?i)(?<![\\p{L}\\p{N}])(?:s(\\d{1,2})[\\s._-]{0,3}ep?(\\d{1,3})(?:-?e(\\d{1,3}))?"
+                    + "|(\\d{1,2})x(\\d{1,3}))(?![\\p{L}\\p{N}])");
 
     /** A leading "01 - " ordering prefix: an episode number with no season named. */
     private static final Pattern ORDERING_PREFIX = Pattern.compile("^(\\d{1,2})\\s*[-.)\\]]\\s*");
@@ -44,9 +45,20 @@ public final class EpisodeTags {
         }
         // Group 1/2 is the SxxEyy form, group 3/4 the 1x01 form; exactly one
         // of the two alternatives has matched.
-        String season = matcher.group(1) != null ? matcher.group(1) : matcher.group(3);
-        String episode = matcher.group(2) != null ? matcher.group(2) : matcher.group(4);
+        String season = matcher.group(1) != null ? matcher.group(1) : matcher.group(4);
+        String episode = matcher.group(2) != null ? matcher.group(2) : matcher.group(5);
         return Optional.of(new SeasonEpisode(Integer.parseInt(season), Integer.parseInt(episode)));
+    }
+
+    /** The last episode of a double episode, "S09E23E24", when the name is one. */
+    public static Optional<Integer> secondEpisode(String fileName) {
+        if (fileName == null) {
+            return Optional.empty();
+        }
+        Matcher matcher = EPISODE_TAG.matcher(fileName);
+        return matcher.find() && matcher.group(3) != null
+                ? Optional.of(Integer.parseInt(matcher.group(3)))
+                : Optional.empty();
     }
 
     /**

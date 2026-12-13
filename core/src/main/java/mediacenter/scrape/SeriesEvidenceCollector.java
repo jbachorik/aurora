@@ -54,7 +54,9 @@ public final class SeriesEvidenceCollector {
             "(?iu)(?<![\\p{L}\\p{N}])(?:season|series|staffel|saison|sezon|sezona|sezóna|řada|rada|série|serie"
                     + "|séria|seria|temporada|stagione|seizoen)\\.?[\\s._-]*(\\d{1,2})(?!\\p{N})"
                     + "|(?<![\\p{L}\\p{N}])(\\d{1,2})[\\s._-]*(?:season|sezon|sezona|sezóna|saison|staffel|řada|rada"
-                    + "|série|séria|seria)(?![\\p{L}])");
+                    + "|série|séria|seria)(?![\\p{L}])"
+                    // "Interny.s7.2012.SATRip": a season, where "s07e01" is an episode.
+                    + "|(?<![\\p{L}\\p{N}])s(\\d{1,2})(?![\\p{L}\\p{N}])");
 
     /** A folder of extras beside the seasons, whatever season it names. */
     private static final Pattern EXTRAS = Pattern.compile(
@@ -154,7 +156,9 @@ public final class SeriesEvidenceCollector {
         }
         Matcher inName = SEASON_IN_NAME.matcher(name);
         if (inName.find()) {
-            return Optional.of(Integer.parseInt(inName.group(1) != null ? inName.group(1) : inName.group(2)));
+            String number = inName.group(1) != null ? inName.group(1)
+                    : inName.group(2) != null ? inName.group(2) : inName.group(3);
+            return Optional.of(Integer.parseInt(number));
         }
         return Optional.empty();
     }
