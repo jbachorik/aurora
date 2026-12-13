@@ -96,9 +96,10 @@ main { flex: 1; display: flex; min-height: 0; padding: 1.4vw 3vw; gap: 2.5vw; }
 .row .more:hover { background: var(--mc-accent); color: var(--mc-on-accent); border-color: var(--mc-accent); }
 .row, .option { cursor: pointer; }
 
-aside { width: 24vw; flex: none; display: flex; flex-direction: column; }
+/* The poster keeps its size; what runs on below it is cut at the bottom. */
+aside { width: 24vw; flex: none; display: flex; flex-direction: column; overflow: hidden; }
 #poster {
-    width: 24vw; height: 34vw; max-height: 62vh; border-radius: 1vw; overflow: hidden;
+    flex: none; width: 24vw; height: 34vw; max-height: 62vh; border-radius: 1vw; overflow: hidden;
     background: var(--mc-surface); border: 1px solid var(--mc-border);
     display: flex; align-items: center; justify-content: center;
 }

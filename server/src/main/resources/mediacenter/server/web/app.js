@@ -423,7 +423,7 @@
     // A story longer than its box drifts slowly down, rests, and back up,
     // so that the whole of it can be read without a key being pressed.
     var DRIFT_PAUSE_MS = 3000;
-    var DRIFT_HEIGHTS_PER_SECOND = 1 / 12;
+    var DRIFT_SECONDS_PER_LINE = 1.5;
     var drifting = null;
     function drift(box) {
         if (drifting) { cancelAnimationFrame(drifting.frame); drifting = null; }
@@ -440,8 +440,8 @@
                 if (!mine.restUntil) { mine.restUntil = now + DRIFT_PAUSE_MS; }
                 if (now >= mine.restUntil) {
                     var elapsed = mine.last ? Math.min(now - mine.last, 100) : 0;
-                    var position = mine.position + mine.direction * box.clientHeight * DRIFT_HEIGHTS_PER_SECOND
-                        * elapsed / 1000;
+                    var line = parseFloat(getComputedStyle(box).lineHeight) || 20;
+                    var position = mine.position + mine.direction * line / DRIFT_SECONDS_PER_LINE * elapsed / 1000;
                     if (position >= room || position <= 0) {
                         position = Math.max(0, Math.min(room, position));
                         mine.direction = -mine.direction;
