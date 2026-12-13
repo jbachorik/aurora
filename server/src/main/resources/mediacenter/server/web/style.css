@@ -123,6 +123,21 @@ footer {
 }
 footer b { color: var(--mc-text); font-weight: 600; margin-right: 0.4vw; }
 
+/* The music playing while the library is browsed. */
+#now-playing {
+    display: flex; align-items: center; gap: 1.2vw; padding: 0.6vw 1.5vw;
+    background: var(--mc-surface); border-top: 1px solid var(--mc-accent);
+}
+#now-playing[hidden] { display: none; }
+#now-art { width: 3.2vw; height: 3.2vw; object-fit: cover; border-radius: 0.3vw; background: var(--mc-footer); }
+#now-text { flex: 1; min-width: 0; }
+#now-title { font-size: 1.3vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#now-where { font-size: 1vw; color: var(--mc-text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#now-time { font-size: 1.1vw; color: var(--mc-text-dim); font-variant-numeric: tabular-nums; }
+#now-keys { font-size: 1vw; color: var(--mc-text-dim); }
+#now-keys b { color: var(--mc-text); margin: 0 0.3vw 0 0.8vw; }
+#now-playing.paused #now-title::before { content: '❚❚  '; color: var(--mc-accent); }
+
 #status {
     position: fixed; left: 0; right: 24vw; top: 45%; text-align: center;
     color: var(--mc-text-dim); font-size: 1.8vw; pointer-events: none;

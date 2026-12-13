@@ -26,7 +26,8 @@
     ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
         'bar-fill', 'overlay-time', 'toast', 'photos', 'photo-a', 'photo-b', 'photo-caption',
-        'photo-about', 'photo-what', 'photo-where', 'photo-when'].forEach(function (id) {
+        'photo-about', 'photo-what', 'photo-where', 'photo-when',
+        'now-playing', 'now-art', 'now-title', 'now-where', 'now-time'].forEach(function (id) {
         el[id] = document.getElementById(id);
     });
 
@@ -342,7 +343,7 @@
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' ? '⚙'
-            : entry.type === 'photo' ? '▣' : '▶';
+            : entry.type === 'photo' ? '▣' : entry.type === 'track' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
             // outside the page, or not laid out, is never fetched at all.
@@ -486,6 +487,7 @@
         if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
         if (entry.type === 'slideshow') { return 'Every photograph here and in the folders inside, one after another'; }
         if (entry.type === 'photo') { return ['Photograph', day(entry.modified), onDisk].filter(Boolean).join('  ·  '); }
+        if (entry.type === 'track') { return ['Track', megabytes(entry.size), onDisk].filter(Boolean).join('  ·  '); }
         var parts = [megabytes(entry.size)];
         if (entry.episode) { parts.unshift('Season ' + entry.season + ', episode ' + entry.episode); }
         if (entry.duration) { parts.push(clock(entry.duration)); }
@@ -564,6 +566,7 @@
         if (entry.type === 'settings') { location.href = '/settings'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
+        if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
         // In a TV root, or a folder of episodes anywhere, the next one follows.
         state.queue = state.folder.rootType === 'tv' || state.folder.episodes
             ? videosAfter(state.folder, state.focus) : [];
@@ -601,6 +604,12 @@
         if (entry.type === 'dir') {
             if (state.folder.rootType === 'photos') {
                 options.push({ label: 'Slideshow', run: function () { slideshow(entry.path); } });
+            }
+            if (state.folder.rootType === 'music') {
+                options.push({ label: 'Play', run: function () { playTracksBelow(entry, false); } });
+                options.push({ label: 'Shuffle', run: function () { playTracksBelow(entry, true); } });
+                ask(shownName(entry), options);
+                return;
             }
             options.push({ label: 'Play all, in order', run: function () { playAll(entry, false); } });
             options.push({ label: 'Play all, from the first not watched', run: function () { playAll(entry, true); } });
@@ -696,7 +705,148 @@
     function slideshow(path) {
         openPhotos([], 0, true, { path: path, next: 0, complete: false, fetching: false });
         morePhotos();
-        if (state.folder && state.folder.soundtrack) { startMusic(state.viewing); }
+        // Music already playing from the library plays on; otherwise the soundtrack.
+        if (state.folder && state.folder.soundtrack && !musicPlaying()) { startMusic(state.viewing); }
+    }
+
+    // -- music from a music root, playing on while the library is browsed ------------
+
+    var music = null;
+
+    function musicPlaying() {
+        return !!(music && !music.audio.paused);
+    }
+
+    /** The folder's tracks, from the one chosen on. */
+    function playFolderTracks(folder, entry) {
+        var tracks = folder.entries.filter(function (row) { return row.type === 'track'; }).map(function (row) {
+            return { path: row.path, title: row.title, folder: folder.path, art: row.art };
+        });
+        var index = tracks.findIndex(function (track) { return track.path === entry.path; });
+        playTracks(tracks, Math.max(0, index));
+    }
+
+    /** Every track in a folder and the folders inside, in order or shuffled. */
+    function playTracksBelow(entry, shuffled) {
+        toast('Gathering the music in "' + shownName(entry) + '"…');
+        fetch('/api/tracks?path=' + encodeURIComponent(entry.path))
+            .then(function (response) { return response.json(); })
+            .then(function (list) {
+                var tracks = list.tracks || [];
+                if (!tracks.length) { toast('There is no music here'); return; }
+                if (shuffled) {
+                    for (var i = tracks.length - 1; i > 0; i--) {
+                        var j = Math.floor(Math.random() * (i + 1));
+                        var swap = tracks[i]; tracks[i] = tracks[j]; tracks[j] = swap;
+                    }
+                }
+                playTracks(tracks, 0);
+            })
+            .catch(function () { toast('The music could not be gathered'); });
+    }
+
+    function playTracks(tracks, index) {
+        if (!music) {
+            var audio = new Audio();
+            audio.preload = 'auto';
+            music = { audio: audio, tracks: [], index: 0, failures: 0 };
+            audio.addEventListener('ended', function () { musicStep(1, true); });
+            audio.addEventListener('error', function () {
+                // One that will not play is skipped; a run of them stops.
+                if (music && music.audio === audio && ++music.failures < 5) { musicStep(1, true); }
+                else { stopLibraryMusic(); toast('This music cannot be played'); }
+            });
+            audio.addEventListener('playing', function () { if (music) { music.failures = 0; } nowPlaying(); });
+            audio.addEventListener('pause', nowPlaying);
+            audio.addEventListener('timeupdate', nowTime);
+        }
+        music.tracks = tracks;
+        music.index = index;
+        playTrack();
+    }
+
+    function playTrack() {
+        var track = music.tracks[music.index];
+        music.audio.src = '/media?path=' + encodeURIComponent(track.path);
+        var playing = music.audio.play();
+        if (playing && playing.catch) { playing.catch(function () { }); }
+        nowPlaying();
+    }
+
+    /** The next or previous track; at the end of the list, the music stops. */
+    function musicStep(delta, byItself) {
+        if (!music) { return; }
+        // Back to the start of this one first, as players do, unless it has only just begun.
+        if (delta < 0 && music.audio.currentTime > 3) { music.audio.currentTime = 0; return; }
+        var next = music.index + delta;
+        if (next >= music.tracks.length) {
+            if (byItself) { stopLibraryMusic(); return; }
+            next = 0;
+        }
+        music.index = Math.max(0, next);
+        playTrack();
+    }
+
+    function musicToggle() {
+        if (!music) { return; }
+        if (music.audio.paused) {
+            var playing = music.audio.play();
+            if (playing && playing.catch) { playing.catch(function () { }); }
+        } else {
+            music.audio.pause();
+        }
+    }
+
+    function stopLibraryMusic() {
+        if (!music) { return; }
+        var audio = music.audio;
+        music = null;
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+        el['now-playing'].hidden = true;
+        setTimeout(updateScrollers, 0);
+    }
+
+    function nowPlaying() {
+        if (!music) { return; }
+        var track = music.tracks[music.index];
+        var wasHidden = el['now-playing'].hidden;
+        el['now-playing'].hidden = false;
+        el['now-playing'].classList.toggle('paused', music.audio.paused);
+        el['now-title'].textContent = track.title;
+        el['now-where'].textContent = track.folder.split('/').slice(1).join('  ›  ')
+            + (music.tracks.length > 1 ? '   ·   ' + (music.index + 1) + ' of ' + music.tracks.length : '');
+        if (el['now-art'].getAttribute('src') !== track.art) {
+            el['now-art'].style.visibility = 'hidden';
+            el['now-art'].onload = function () { el['now-art'].style.visibility = ''; };
+            el['now-art'].src = track.art;
+        }
+        nowTime();
+        if (wasHidden) { setTimeout(updateScrollers, 0); }
+    }
+
+    function nowTime() {
+        if (!music) { return; }
+        var audio = music.audio;
+        el['now-time'].textContent = clock(audio.currentTime || 0)
+            + (isFinite(audio.duration) ? ' / ' + clock(audio.duration) : '');
+    }
+
+    /** The media keys work on the music while the library is shown. */
+    function musicKey(code, entry) {
+        if (!music) { return false; }
+        switch (code) {
+            case KEY.PAUSE: case KEY.PLAY_PAUSE: musicToggle(); return true;
+            case KEY.PLAY:
+                if (entry && entry.type === 'track') { return false; }
+                if (music.audio.paused) { musicToggle(); }
+                return true;
+            case KEY.FAST_FORWARD: musicStep(1, false); return true;
+            case KEY.REWIND: musicStep(-1, false); return true;
+            case KEY.STOP: stopLibraryMusic(); return true;
+            default: return false;
+        }
     }
 
     // -- the slideshow's music -------------------------------------------------------
@@ -1281,6 +1431,8 @@
     var overlayTimer = null;
 
     function play(entry, from) {
+        // A film is not watched to music.
+        if (musicPlaying()) { music.audio.pause(); }
         openLayer();
         state.playing = entry;
         state.lastReported = from;
@@ -1482,6 +1634,7 @@
     }
 
     function listKey(code) {
+        if (musicKey(code, state.folder && state.folder.entries[state.focus])) { return; }
         var page = Math.max(1, Math.floor(el.list.clientHeight / (el.list.firstChild ? el.list.firstChild.offsetHeight : 1)) - 1);
         switch (code) {
             case KEY.UP: focus(state.focus - 1, false); break;

@@ -140,7 +140,7 @@
         ] }
     ];
 
-    var ROOT_TYPES = ['general', 'movies', 'tv', 'photos'];
+    var ROOT_TYPES = ['general', 'movies', 'tv', 'photos', 'music'];
 
     var loaded = null;   // the document as the server sent it
     var inputs = [];     // { section, field, read: function () -> value }

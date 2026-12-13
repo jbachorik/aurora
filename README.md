@@ -1005,6 +1005,18 @@ default): past it, the copies looked at longest ago go. `photos.slideshowSeconds
 (8 by default) sets the slideshow's pace. The photographs themselves are only
 read.
 
+#### Music
+
+A root of the kind `music` lists its folders' tracks (MP3, AAC, FLAC, Ogg,
+Opus, WAV) after their folders, named without their numbers and without an
+artist or album the folders above already name. A folder's picture is its
+cover: `cover.jpg` and the like, else any picture in it. OK on a track plays
+the folder from it on; a folder's menu plays, or shuffles, everything in it
+and its folders. The music plays on while the library is browsed, shown at
+the bottom: Play/Pause pauses it, Rewind and Fast-forward go a track back and
+on, Stop stops it. A video pauses it; a slideshow started while it plays has
+it rather than its own soundtrack.
+
 #### Settings page
 
 Every setting in `tv.json` can also be changed at
