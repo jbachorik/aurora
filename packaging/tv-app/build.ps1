@@ -34,7 +34,7 @@ if ($Server -notmatch '^https?://') { throw "The server address must start with 
 # A clean copy of the app's files, with the server's address written in.
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force $work | Out-Null
-Copy-Item (Join-Path $source 'config.xml'), (Join-Path $source 'index.html'), (Join-Path $source 'icon.png') $work
+Copy-Item (Join-Path $source 'config.xml'), (Join-Path $source 'index.html'), (Join-Path $source 'start.js'), (Join-Path $source 'start.css'), (Join-Path $source 'icon.png') $work
 $address = ($Server.TrimEnd('/')) -replace '\\', '\\' -replace "'", "\'"
 Set-Content -Path (Join-Path $work 'server.js') -Encoding utf8 -Value "window.AURORA_SERVER = '$address';"
 
