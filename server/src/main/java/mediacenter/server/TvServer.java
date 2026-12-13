@@ -342,8 +342,9 @@ public final class TvServer implements AutoCloseable {
                 if (entry.directory()) {
                     Path child = location.path().resolve(entry.name());
                     scraping.offer(rootType, child);
-                    JsonObject row = folderEntry(entry.name(), childPath,
-                            presentable(DisplayNames.forDirectory(child), parents));
+                    // A folder keeps its whole name: "Shrek 2 (2004)" inside "Shrek"
+                    // is a film of its own, not "2 (2004)".
+                    JsonObject row = folderEntry(entry.name(), childPath, DisplayNames.forDirectory(child));
                     entries.add(withScraped(row, scraping.folder(rootType, child)));
                 } else {
                     entries.add(withScraped(videoEntry(entry, childPath, location, listing.get(), parents),

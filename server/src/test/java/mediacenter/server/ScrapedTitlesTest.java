@@ -46,6 +46,7 @@ class ScrapedTitlesTest {
         series = Files.createDirectories(library.resolve("interny.2010.dvdrip"));
         Files.write(series.resolve("Interny.(01.serija).avi"), new byte[16]);
         Files.createDirectories(library.resolve("Unknown"));
+        Files.createDirectories(series.resolve("interny 2"));
 
         // As the scraper leaves it: in the state folder, not beside the media.
         ScrapeLocations.InFolder locations = ScrapeLocations.inFolder(state.resolve(TitleScraping.FOLDER_NAME));
@@ -92,7 +93,12 @@ class ScrapedTitlesTest {
 
         // An episode shows its tidied name; the name on disk stays alongside.
         JsonObject folder = Json.parseObject(get("/api/ls?path=Series/interny.2010.dvdrip").body());
-        JsonObject episode = folder.objectArray("entries").getFirst();
+        JsonObject episode = folder.objectArray("entries").stream()
+                .filter(row -> row.string("type").orElseThrow().equals("video")).findFirst().orElseThrow();
+        JsonObject subfolder = folder.objectArray("entries").stream()
+                .filter(row -> row.string("type").orElseThrow().equals("dir")).findFirst().orElseThrow();
+        // A folder inside keeps its whole name, the parent's echo and all.
+        assertEquals("interny 2", subfolder.string("title").orElseThrow());
         // The series' story comes with its folder, for the page to show beside each episode.
         assertEquals("Young doctors and their mentor.", folder.string("overview").orElseThrow());
         assertEquals("Interny.(01.serija).avi", episode.string("name").orElseThrow());
@@ -100,7 +106,8 @@ class ScrapedTitlesTest {
 
         // The media folder holds what it held: nothing was written there.
         try (Stream<Path> files = Files.list(series)) {
-            assertEquals(List.of("Interny.(01.serija).avi"), files.map(path -> path.getFileName().toString()).toList());
+            assertEquals(List.of("Interny.(01.serija).avi", "interny 2"),
+                    files.map(path -> path.getFileName().toString()).sorted().toList());
         }
     }
 
