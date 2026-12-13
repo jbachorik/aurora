@@ -8,15 +8,19 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.concurrent.Semaphore;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -83,8 +87,68 @@ final class Photos {
     /** When the photographs were taken, beside their small copies. */
     static final String DATES_FILE = "dates.json";
 
-    /** The lines written about them. */
-    static final String DESCRIPTIONS_FILE = "descriptions.json";
+    /**
+     * The lines written about them: told what is known about each, and none
+     * where there is nothing particular to say. Those written before, in
+     * "descriptions.json", were neither, and are written again.
+     */
+    static final String DESCRIPTIONS_FILE = "descriptions-2.json";
+
+    /**
+     * What is known about a photograph from outside it, told to the model.
+     *
+     * @param folders its photographs' root's folder and the folders below it that it is in, the nearest last
+     * @param given   the labels given it or its folders by hand
+     */
+    record Known(List<String> folders, List<String> given) {
+    }
+
+    private volatile Function<Path, Known> outside = photo -> new Known(List.of(), List.of());
+
+    /** Where the folders a photograph is in, and the labels given it, are found. */
+    void knownBy(Function<Path, Known> outside) {
+        this.outside = outside;
+    }
+
+    /** What cameras and phones put in a file's name, before its number: they tell nothing. */
+    private static final Set<String> CAMERA_WORDS = Set.of("dsc", "dscn", "dscf", "img", "pxl", "mvimg", "gopr",
+            "dji", "pano", "burst", "vid", "wp", "sam", "photo", "image", "picture", "snapshot", "edited", "copy",
+            "kopie", "screenshot", "dcim", "jpeg", "jpg");
+
+    /**
+     * A file's name without its extension where someone wrote words in it
+     * ("Abergavenny castle1"), not where it is only a camera's numbering
+     * ("DSC_0193", "IMG_20190812_101500").
+     */
+    static Optional<String> telling(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        for (String word : stem.split("[^\\p{L}]+")) {
+            if (word.length() >= 3 && !CAMERA_WORDS.contains(word.toLowerCase(Locale.ROOT))) {
+                return Optional.of(stem.strip());
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** What the model is told about a photograph before it looks at it. */
+    String known(Path photo, Optional<String> place, long taken) {
+        Known known = outside.apply(photo);
+        List<String> lines = new ArrayList<>();
+        if (!known.folders().isEmpty()) {
+            lines.add("Its folders: " + String.join(" / ", known.folders()));
+        }
+        telling(String.valueOf(photo.getFileName())).ifPresent(name -> lines.add("Its file name: " + name));
+        place.ifPresent(name -> lines.add("Taken at or near: " + name));
+        if (taken > 0) {
+            lines.add("Taken in: " + DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
+                    .format(Instant.ofEpochMilli(taken).atZone(ZoneId.systemDefault())));
+        }
+        if (!known.given().isEmpty()) {
+            lines.add("The family's own labels for it: " + String.join(", ", known.given()));
+        }
+        return String.join("\n", lines);
+    }
 
     /** The copy a model looks at: the list's own picture, a few hundred tokens. */
     static final int DESCRIBED_SIZE = 640;
@@ -121,9 +185,13 @@ final class Photos {
         long modified = attributes.lastModifiedTime().toMillis();
         String key = photo + "|" + attributes.size() + "|" + modified;
         long taken = dates.taken(photo, attributes.size(), modified);
-        PhotoNotes.Description description = describe ? notes.description(photo, key)
+        Optional<String> place = notes.place(photo, key);
+        PhotoNotes.Description description = describe
+                ? notes.description(photo, key, () -> known(photo, place, taken))
                 : new PhotoNotes.Description(notes.written(key), false);
-        return Optional.of(new About(taken, notes.place(photo, key), description.text(), description.describing()));
+        // A line left empty said nothing particular: nothing is shown.
+        return Optional.of(new About(taken, place, description.text().filter(line -> !line.isBlank()),
+                description.describing()));
     }
 
     // -- labels, for finding photographs -----------------------------------------------
@@ -165,13 +233,14 @@ final class Photos {
         if (key.isEmpty()) {
             return true;
         }
+        Optional<About> about = known(photo);
+        String known = about.map(found -> known(photo, found.place(), found.taken())).orElse("");
         // Made afresh, not kept: tens of thousands of copies would push the slideshows' out of the cache.
         Optional<PhotoLabeller.Label> label = resizer.resize(photo, DESCRIBED_SIZE, DESCRIBED_SIZE)
-                .flatMap(labeller::label);
+                .flatMap(jpeg -> labeller.label(jpeg, known));
         if (label.isEmpty()) {
             return false;
         }
-        Optional<About> about = known(photo);
         notes.remember(key.get(), new PhotoNotes.Labelled(label.get().description(), label.get().tags(),
                 label.get().people(), about.flatMap(About::place), about.map(About::taken).orElse(0L)));
         return true;

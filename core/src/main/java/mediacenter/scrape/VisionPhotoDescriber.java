@@ -38,14 +38,23 @@ public final class VisionPhotoDescriber {
 
     private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(60);
 
-    private static final String QUESTION = "Describe this photograph in one short line of at most twelve words, "
-            + "as a caption in a family album: what is in it, plainly, without starting with \"A photo of\" "
-            + "and without guessing names. Reply only with JSON {\"description\": \"...\"}.";
+    /** How the caption is to be written, the same whether it is asked for alone or with tags. */
+    private static final String CAPTION = "a caption of at most fourteen words that the family would find telling: "
+            + "where it is, from the place or from the folder names where they name a place, a trip or an occasion "
+            + "(they may also be dates or mean nothing), together with what is particular in the picture, named "
+            + "as specifically as you can see it: which landmark or what kind of building, the view, the "
+            + "occasion, what the people are doing (\"a hilltop cross above the sea\", not \"a landmark\"). "
+            + "Do not give the date or the year: it is shown beside the caption. Write it in English, do not start "
+            + "with \"A photo of\", and do not guess people's names. If all you could say would fit countless "
+            + "photographs (\"people smiling\", \"a room with furniture\", \"a person standing outside\"), make "
+            + "the description empty instead";
 
-    private static final String LABEL_QUESTION = "Look at this photograph from a family album and reply only with "
-            + "JSON {\"description\": \"...\", \"tags\": [...], \"people\": 0}: the description one short line of at "
-            + "most twelve words saying plainly what is in it, without starting with \"A photo of\" and without "
-            + "guessing names; the tags up to twelve lower-case English words or short phrases for what can be seen "
+    private static final String QUESTION = "This photograph is from a family album. Write " + CAPTION + ". "
+            + "Reply only with JSON {\"description\": \"...\"}.";
+
+    private static final String LABEL_QUESTION = "This photograph is from a family album. Reply only with "
+            + "JSON {\"description\": \"...\", \"tags\": [...], \"people\": 0}: the description " + CAPTION
+            + "; the tags up to twelve lower-case English words or short phrases for what can be seen "
             + "(things, animals, plants, scenery, weather, activities, the kind of place, the season, day or night); "
             + "people how many people can be seen, 0 if none.";
 
@@ -79,14 +88,24 @@ public final class VisionPhotoDescriber {
         this.usage = usage;
     }
 
-    /** A line about the photograph, given as a JPEG; empty when the model cannot be asked or says nothing. */
-    public Optional<String> describe(byte[] jpeg) {
-        return ask(QUESTION, jpeg).flatMap(VisionPhotoDescriber::parse);
+    /**
+     * A line about the photograph, given as a JPEG: an empty line when the
+     * model found nothing particular to say; empty when it cannot be asked.
+     *
+     * @param known what is known about it already, in a few lines: its
+     *              folders, where and when it was taken; may be blank
+     */
+    public Optional<String> describe(byte[] jpeg, String known) {
+        return ask(question(QUESTION, known), jpeg).flatMap(VisionPhotoDescriber::parse);
     }
 
     /** A line, tags and how many people, for the photograph given as a JPEG; empty when there is no answer. */
-    public Optional<Label> label(byte[] jpeg) {
-        return ask(LABEL_QUESTION, jpeg).flatMap(VisionPhotoDescriber::parseLabel);
+    public Optional<Label> label(byte[] jpeg, String known) {
+        return ask(question(LABEL_QUESTION, known), jpeg).flatMap(VisionPhotoDescriber::parseLabel);
+    }
+
+    static String question(String question, String known) {
+        return known.isBlank() ? question : "What is known about it:\n" + known.strip() + "\n\n" + question;
     }
 
     /** The model's reply's body, counted; empty with the reason logged. */
@@ -133,9 +152,8 @@ public final class VisionPhotoDescriber {
             if (content.isEmpty()) {
                 return Optional.empty();
             }
-            return Json.parseObject(OllamaTitleService.withoutCodeFence(content.get())).nonBlankString("description")
-                    .map(VisionPhotoDescriber::tidy)
-                    .filter(line -> !line.isEmpty());
+            return Json.parseObject(OllamaTitleService.withoutCodeFence(content.get())).string("description")
+                    .map(VisionPhotoDescriber::tidy);
         } catch (JsonException | RuntimeException e) {
             return Optional.empty();
         }
@@ -151,8 +169,8 @@ public final class VisionPhotoDescriber {
                 return Optional.empty();
             }
             JsonObject answer = Json.parseObject(OllamaTitleService.withoutCodeFence(content.get()));
-            Optional<String> line = answer.nonBlankString("description").map(VisionPhotoDescriber::tidy)
-                    .filter(text -> !text.isEmpty());
+            // An empty line is an answer too: nothing particular to say about it.
+            Optional<String> line = answer.string("description").map(VisionPhotoDescriber::tidy);
             if (line.isEmpty()) {
                 return Optional.empty();
             }

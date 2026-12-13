@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -46,11 +47,21 @@ final class PhotoNotes {
     /** Positions remembered, so stepping back and forth reads no header twice. */
     static final int POSITIONS_KEPT = 4096;
 
-    /** Writes a line about a photograph given as a small JPEG. */
+    /**
+     * Writes a line about a photograph given as a small JPEG, told what is
+     * known about it; an empty line when there is nothing particular to say.
+     */
     @FunctionalInterface
     interface Describer {
-        Optional<String> describe(byte[] jpeg);
+        Optional<String> describe(byte[] jpeg, String known);
     }
+
+    /**
+     * Labels are written told what is known about the photograph, and say
+     * nothing rather than something that would fit any; those labelled
+     * before that are labelled again, kept meanwhile for finding.
+     */
+    static final int LABELS_VERSION = 2;
 
     /**
      * What is kept about a photograph labelled for finding it: the model's
@@ -78,6 +89,8 @@ final class PhotoNotes {
     private final Map<String, String> lines = new ConcurrentHashMap<>();
     private final Path labelsFile;
     private final Map<String, Labelled> labels = new ConcurrentHashMap<>();
+    /** The photographs labelled as they are labelled now, by key. */
+    private final Set<String> current = ConcurrentHashMap.newKeySet();
     private int unsavedLabels;
     private final Set<String> failed = ConcurrentHashMap.newKeySet();
     private final Set<String> pending = ConcurrentHashMap.newKeySet();
@@ -124,13 +137,16 @@ final class PhotoNotes {
 
     /** The photograph's line if it was written already; nothing is set to be written. */
     Optional<String> written(String key) {
-        return Optional.ofNullable(lines.get(key)).or(() -> Optional.ofNullable(labels.get(key)).map(Labelled::description));
+        return Optional.ofNullable(lines.get(key))
+                .or(() -> current.contains(key) ? Optional.ofNullable(labels.get(key)).map(Labelled::description)
+                        : Optional.empty());
     }
 
     // -- labels, for finding photographs ---------------------------------------------
 
+    /** Whether the photograph is labelled as photographs are labelled now. */
     boolean labelled(String key) {
-        return labels.containsKey(key);
+        return current.contains(key);
     }
 
     int labelledCount() {
@@ -145,6 +161,7 @@ final class PhotoNotes {
     /** Keeps a photograph's label, on disk with the next few. */
     void remember(String key, Labelled label) {
         labels.put(key, label);
+        current.add(key);
         boolean due;
         synchronized (this) {
             due = ++unsavedLabels >= LABELS_SAVED_EVERY;
@@ -167,6 +184,9 @@ final class PhotoNotes {
             entry.put("p", new JsonNumber(label.people()));
             label.place().ifPresent(place -> entry.put("w", new JsonString(place)));
             entry.put("at", new JsonNumber(label.taken()));
+            if (current.contains(key)) {
+                entry.put("v", new JsonNumber(LABELS_VERSION));
+            }
             members.put(key, new JsonObject(entry));
         });
         try {
@@ -186,7 +206,8 @@ final class PhotoNotes {
         try {
             Json.parseObject(Files.readString(labelsFile, StandardCharsets.UTF_8)).members().forEach((key, value) -> {
                 if (value instanceof JsonObject entry) {
-                    entry.nonBlankString("d").ifPresent(description -> {
+                    // A line left empty, as now it may be, is a label all the same.
+                    entry.string("d").ifPresent(description -> {
                         List<String> tags = new ArrayList<>();
                         entry.get("t").ifPresent(list -> {
                             if (list instanceof JsonArray array) {
@@ -200,6 +221,10 @@ final class PhotoNotes {
                         int people = entry.get("p").map(n -> n instanceof JsonNumber(double d) ? (int) d : 0).orElse(0);
                         long taken = entry.get("at").map(n -> n instanceof JsonNumber(double d) ? (long) d : 0L).orElse(0L);
                         labels.put(key, new Labelled(description, tags, people, entry.nonBlankString("w"), taken));
+                        if (entry.get("v").map(v -> v instanceof JsonNumber(double version)
+                                && version >= LABELS_VERSION).orElse(false)) {
+                            current.add(key);
+                        }
                     });
                 }
             });
@@ -208,14 +233,19 @@ final class PhotoNotes {
         }
     }
 
-    /** The photograph's line, if written; else it is set to be written, unless it could not be before. */
-    Description description(Path photo, String key) {
+    /**
+     * The photograph's line, if written; else it is set to be written, unless
+     * it could not be before.
+     *
+     * @param known what is known about it, told to the model
+     */
+    Description description(Path photo, String key, Supplier<String> known) {
         // Still being written, or not yet kept on disk.
         if (pending.contains(key)) {
             return new Description(Optional.empty(), true);
         }
         String line = lines.get(key);
-        if (line == null && labels.containsKey(key)) {
+        if (line == null && current.contains(key)) {
             line = labels.get(key).description();
         }
         if (line != null) {
@@ -229,17 +259,17 @@ final class PhotoNotes {
             return new Description(Optional.empty(), true);
         }
         if (pending.add(key)) {
-            Thread.ofVirtual().name("describing").start(() -> describe(photo, key));
+            Thread.ofVirtual().name("describing").start(() -> describe(photo, key, known));
         }
         return new Description(Optional.empty(), true);
     }
 
-    private void describe(Path photo, String key) {
+    private void describe(Path photo, String key, Supplier<String> known) {
         describing.acquireUninterruptibly();
         try {
             Optional<String> line = smallCopy.apply(photo).flatMap(copy -> {
                 try {
-                    return describer.get().describe(Files.readAllBytes(copy));
+                    return describer.get().describe(Files.readAllBytes(copy), known.get());
                 } catch (IOException e) {
                     return Optional.empty();
                 }

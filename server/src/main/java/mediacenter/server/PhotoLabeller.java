@@ -37,10 +37,10 @@ final class PhotoLabeller {
     /** Folders deeper than this are not gone into. */
     static final int DEPTH = 12;
 
-    /** Labels a photograph given as a small JPEG. */
+    /** Labels a photograph given as a small JPEG, told what is known about it. */
     @FunctionalInterface
     interface Labeller {
-        Optional<Label> label(byte[] jpeg);
+        Optional<Label> label(byte[] jpeg, String known);
     }
 
     /** The model's answer: a line, tags, how many people. */

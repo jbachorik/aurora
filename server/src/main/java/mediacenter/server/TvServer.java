@@ -242,6 +242,7 @@ public final class TvServer implements AutoCloseable {
                 () -> tools.flatMap(ConversionTools::ffmpeg));
         this.labeller = labeller(settings);
         this.manualLabels = new ManualLabels(settings.stateDirectory());
+        photos.knownBy(this::knownOutside);
         this.photoSearch = new PhotoSearch(textModel(settings).map(model -> (prompt, subject) ->
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), this::photoLabels, ZoneId.systemDefault());
         this.playlists = new MusicPlaylist(textModel(settings).map(model -> (prompt, subject) ->
@@ -343,7 +344,7 @@ public final class TvServer implements AutoCloseable {
         VisionPhotoDescriber vision = new VisionPhotoDescriber(settings.scraping().services().ollamaEndpoint(),
                 settings.scraping().services().ollamaApiKey(), settings.scraping().ollamaVisionModel(), scraping.usage());
         return Optional.of(new PhotoLabeller(photos,
-                jpeg -> vision.label(jpeg).map(found -> new PhotoLabeller.Label(found.description(), found.tags(),
+                (jpeg, known) -> vision.label(jpeg, known).map(found -> new PhotoLabeller.Label(found.description(), found.tags(),
                         found.people())),
                 () -> library.roots().stream().filter(root -> root.type() == MediaRootType.PHOTOS)
                         .map(MediaRoot::path).toList(),
@@ -1451,6 +1452,28 @@ public final class TvServer implements AutoCloseable {
 
     private static JsonArray strings(List<String> words) {
         return new JsonArray(words.stream().<JsonValue>map(JsonString::new).toList());
+    }
+
+    /** The folders a photograph is in, from its root's on, and the labels given it by hand: told to the model. */
+    private Photos.Known knownOutside(Path photo) {
+        Optional<String> path = clientPath(photo);
+        if (path.isEmpty()) {
+            return new Photos.Known(List.of(), List.of());
+        }
+        // The root's own folder on disk, rather than the name it is shown by, with the folders below it:
+        // any may name the place ("malta"), or nothing ("foto1").
+        List<String> folders = new ArrayList<>();
+        for (MediaRoot root : library.roots()) {
+            if (root.type() == MediaRootType.PHOTOS && photo.startsWith(root.path())) {
+                Optional.ofNullable(root.path().getFileName()).ifPresent(name -> folders.add(name.toString()));
+                Path parent = root.path().relativize(photo).getParent();
+                if (parent != null) {
+                    parent.forEach(name -> folders.add(name.toString()));
+                }
+                break;
+            }
+        }
+        return new Photos.Known(folders, manualLabels.all(path.get()));
     }
 
     /**

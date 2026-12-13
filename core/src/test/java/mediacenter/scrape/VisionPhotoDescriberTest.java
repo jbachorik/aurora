@@ -35,9 +35,18 @@ class VisionPhotoDescriberTest {
                 VisionPhotoDescriber.parse(reply("\"{\\\"description\\\": \\\"two children building a sandcastle on a beach.\\\"}\"")));
         assertEquals(Optional.of("A red tram in the snow"),
                 VisionPhotoDescriber.parse(reply("\"```json\\n{\\\"description\\\": \\\"A red tram in the snow\\\"}\\n```\"")));
-        assertEquals(Optional.empty(), VisionPhotoDescriber.parse(reply("\"{\\\"description\\\": \\\"  \\\"}\"")));
+        // Left empty: nothing particular to say, which is an answer too.
+        assertEquals(Optional.of(""), VisionPhotoDescriber.parse(reply("\"{\\\"description\\\": \\\"  \\\"}\"")));
         assertEquals(Optional.empty(), VisionPhotoDescriber.parse(reply("\"I cannot see\"")));
         assertEquals(Optional.empty(), VisionPhotoDescriber.parse("not json"));
+    }
+
+    @Test
+    @DisplayName("what is known about a photograph comes before the question, when anything is")
+    void question() {
+        assertEquals("Q", VisionPhotoDescriber.question("Q", " "));
+        assertEquals("What is known about it:\nIts folders: Malta 2019\n\nQ",
+                VisionPhotoDescriber.question("Q", "Its folders: Malta 2019\n"));
     }
 
     @Test
