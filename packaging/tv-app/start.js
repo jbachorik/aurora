@@ -1,6 +1,9 @@
 // The app's start page: asks for the media keys, checks the Aurora server is
-// there and opens its page. Kept out of index.html because the television
-// refuses inline scripts in an app.
+// there and shows its page in a frame that fills the screen. The page stays
+// here, under the frame, because only it has the television's functions: the
+// server's page asks it to close the app when Back is pressed at the top.
+// Kept out of index.html because the television refuses inline scripts in an
+// app.
 (function () {
     'use strict';
 
@@ -8,6 +11,9 @@
     var TIZEN_BACK = 10009;
 
     var server = String(window.AURORA_SERVER || '').replace(/\/+$/, '');
+    var serverOrigin = '';
+    try { serverOrigin = new URL(server).origin; } catch (ignored) { /* no address: connect says so */ }
+    var frame = null;
     var message = document.getElementById('message');
     var retry = document.getElementById('retry');
     document.getElementById('address').textContent = server;
@@ -42,7 +48,7 @@
             if (done) { return; }
             clearTimeout(timer);
             if (request.status === 200) {
-                location.replace(server + '/');
+                show();
             } else {
                 failed('it answered ' + request.status);
             }
@@ -56,8 +62,30 @@
         request.send();
     }
 
+    function show() {
+        frame = document.createElement('iframe');
+        frame.id = 'aurora';
+        frame.setAttribute('allow', 'autoplay; fullscreen');
+        frame.src = server + '/';
+        frame.addEventListener('load', function () { frame.focus(); });
+        document.body.appendChild(frame);
+        document.body.classList.add('showing');
+        frame.focus();
+    }
+
+    // Only the server's own page may close the app.
+    window.addEventListener('message', function (event) {
+        if (event.origin === serverOrigin && event.data && event.data.aurora === 'exit') { exit(); }
+    });
+
     retry.addEventListener('click', connect);
     document.addEventListener('keydown', function (event) {
+        if (frame) {
+            // A key that reached this page while the server's is shown: give
+            // the server's page the keys back.
+            frame.focus();
+            return;
+        }
         if (event.keyCode === TIZEN_BACK) { exit(); }
     });
     connect();

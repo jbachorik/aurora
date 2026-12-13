@@ -86,8 +86,12 @@
     // A computer's browser is left as it is.
     var ON_TELEVISION = /SMART-TV|Tizen|Web0S|webOS|HbbTV|BRAVIA|NetCast/i.test(navigator.userAgent);
 
+    // Shown inside the Aurora television app: it is full screen already and
+    // has the keys, and only the app itself can close (see leaveApp).
+    var IN_APP = window.parent !== window;
+
     function fullScreen() {
-        if (!ON_TELEVISION || isFullScreen()) { return; }
+        if (!ON_TELEVISION || IN_APP || isFullScreen()) { return; }
         var root = document.documentElement;
         var request = root.requestFullscreen || root.webkitRequestFullscreen || root.webkitRequestFullScreen;
         if (!request) { return; }
@@ -107,7 +111,7 @@
     // Where the browser lets a full-screen page keep its keys (the Keyboard
     // Lock API), it is asked to, and Back then never leaves full screen.
     function fullScreenChanged() {
-        if (!ON_TELEVISION) { return; }
+        if (!ON_TELEVISION || IN_APP) { return; }
         if (isFullScreen()) {
             try {
                 if (navigator.keyboard && navigator.keyboard.lock) {
@@ -498,6 +502,17 @@
         go(state.folder.parent);
     }
 
+    /** Back: up a folder, or at the top, out of the television app if this page is shown in it. */
+    function back() {
+        if (state.folder && state.folder.parent !== null && state.folder.parent !== undefined) {
+            up();
+        } else if (IN_APP) {
+            // The app's own page has the television's functions; this one,
+            // from the server, does not, so it asks that page to close.
+            window.parent.postMessage({ aurora: 'exit' }, '*');
+        }
+    }
+
     // -- converting ------------------------------------------------------------------
 
     /**
@@ -848,7 +863,7 @@
             case KEY.ENTER: case KEY.PLAY: case KEY.PLAY_PAUSE: activate(); break;
             case KEY.RIGHT: menuOrOpen(); break;
             case KEY.LEFT: up(); break;
-            default: if (isBack(code)) { up(); }
+            default: if (isBack(code)) { back(); }
         }
     }
 

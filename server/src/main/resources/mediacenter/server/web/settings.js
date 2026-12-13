@@ -113,13 +113,15 @@
     if (ON_TELEVISION) {
         document.body.classList.add('tv');
     }
+    // Shown inside the Aurora television app, which is full screen already.
+    var IN_APP = window.parent !== window;
 
 
     // A television's browser hands the remote's keys to the page only while
     // it is full screen, which a page may ask for only in answer to a key or
     // a click: the first one does it, as on the library page.
     function fullScreen() {
-        if (!ON_TELEVISION || document.fullscreenElement || document.webkitFullscreenElement) { return; }
+        if (!ON_TELEVISION || IN_APP || document.fullscreenElement || document.webkitFullscreenElement) { return; }
         var root = document.documentElement;
         var request = root.requestFullscreen || root.webkitRequestFullscreen || root.webkitRequestFullScreen;
         if (!request) { return; }
@@ -134,7 +136,7 @@
     // unseen by the page: leaving full screen is taken for Back. Where the
     // browser lets a full-screen page keep its keys, it is asked to.
     function fullScreenChanged() {
-        if (!ON_TELEVISION) { return; }
+        if (!ON_TELEVISION || IN_APP) { return; }
         if (document.fullscreenElement || document.webkitFullscreenElement) {
             try {
                 if (navigator.keyboard && navigator.keyboard.lock) {
