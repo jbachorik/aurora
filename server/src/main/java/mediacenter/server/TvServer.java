@@ -190,7 +190,8 @@ public final class TvServer implements AutoCloseable {
             Function<BiConsumer<Path, Path>, Conversions> conversions) throws IOException {
         this.settings = settings;
         this.library = new Library(settings);
-        this.scraping = new TitleScraping(settings, this::durationOf);
+        this.scraping = new TitleScraping(settings, this::durationOf,
+                new FrameGrabber(() -> tools.flatMap(ConversionTools::ffmpeg), this::durationOf));
         this.listings = listings;
         this.facts = facts;
         this.viewing = new ViewingState(settings.stateDirectory());

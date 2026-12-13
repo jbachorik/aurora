@@ -91,6 +91,8 @@
             { key: 'scraper', title: 'Reading messy names (Ollama)', fields: [
                 { key: 'ollamaApiKey', type: 'secret', label: 'Ollama API key' },
                 { key: 'ollamaModel', type: 'text', label: 'Ollama model', more: true },
+                { key: 'ollamaVisionModel', type: 'text', label: 'Ollama model that looks at frames', more: true,
+                  help: 'Tells a cartoon from a live-action film of the same name.' },
                 { key: 'ollamaEndpoint', type: 'text', label: 'Ollama address', more: true }
             ] },
             { key: 'scraper', title: 'Second opinion on unsure matches (Jev)', fields: [

@@ -5,10 +5,12 @@ import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import mediacenter.config.ScraperSettings;
 import mediacenter.config.TvSettings;
 import mediacenter.config.TvSettings.Scraping;
 import mediacenter.media.EpisodeOrder;
 import mediacenter.media.MediaRootType;
+import mediacenter.scrape.AnimationCheck;
 import mediacenter.scrape.EpisodeDetails;
 import mediacenter.scrape.EpisodeTags;
 import mediacenter.scrape.JevMatchReferee;
@@ -19,6 +21,7 @@ import mediacenter.scrape.ScrapeService;
 import mediacenter.scrape.ScrapedMetadata;
 import mediacenter.scrape.SeriesEvidenceCollector;
 import mediacenter.scrape.TmdbClient;
+import mediacenter.scrape.VisionAnimationCheck;
 
 /**
  * Titles and posters for the folders of TV and movie roots, found the way the
@@ -48,8 +51,10 @@ final class TitleScraping implements AutoCloseable {
     /**
      * @param durations how long a film runs, which tells a film from its
      *                  remake, a short or a special of the same name
+     * @param frames    stills from a video, for telling a cartoon from a
+     *                  live-action film of the same name
      */
-    TitleScraping(TvSettings settings, MediaDurationProbe durations) {
+    TitleScraping(TvSettings settings, MediaDurationProbe durations, VisionAnimationCheck.FrameSource frames) {
         this.settings = settings.scraping();
         this.locations = ScrapeLocations.inFolder(settings.stateDirectory().resolve(FOLDER_NAME));
         this.service = new ScrapeService(
@@ -60,7 +65,8 @@ final class TitleScraping implements AutoCloseable {
                 // Never called: the server does not tidy loose films into folders.
                 (from, to) -> { },
                 locations,
-                this::referee);
+                this::referee,
+                () -> animationCheck(frames));
         Optional<TmdbClient> tmdb = this.settings.services().tmdbApiKey().map(TmdbClient::new);
         this.episodes = new EpisodeGuide(settings.stateDirectory().resolve(FOLDER_NAME).resolve(EPISODES_FOLDER),
                 (series, season) -> tmdb.flatMap(client -> client.seasonEpisodes(series, season)), executor);
@@ -124,6 +130,16 @@ final class TitleScraping implements AutoCloseable {
     /** The poster fetched for a folder or a video, if one was. */
     Optional<Path> poster(Path subject) {
         return locations.poster(subject);
+    }
+
+    /** The look at a video's frames, where Ollama is set up to be asked. */
+    private Optional<AnimationCheck> animationCheck(VisionAnimationCheck.FrameSource frames) {
+        ScraperSettings services = settings.services();
+        if (!services.ollamaConfigured()) {
+            return Optional.empty();
+        }
+        return Optional.of(new VisionAnimationCheck(services.ollamaEndpoint(), services.ollamaApiKey(),
+                settings.ollamaVisionModel(), frames));
     }
 
     private Optional<MatchReferee> referee() {

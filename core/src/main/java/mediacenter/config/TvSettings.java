@@ -68,13 +68,19 @@ public record TvSettings(
      *                    opinion for titles the matcher would not settle
      * @param jevEndpoint where the decision model answers
      * @param jevModel    which decision model
+     * @param ollamaVisionModel the Ollama model that looks at a video's frames
+     *                    to tell a cartoon from a live-action film of the
+     *                    same name; used where Ollama is set up
      */
     public record Scraping(
             boolean enabled,
             ScraperSettings services,
             Optional<String> jevApiKey,
             String jevEndpoint,
-            String jevModel) {
+            String jevModel,
+            String ollamaVisionModel) {
+
+        public static final String DEFAULT_OLLAMA_VISION_MODEL = "gemma4:31b";
 
         public static final String DEFAULT_JEV_ENDPOINT = "https://api.defapi.org";
         public static final String DEFAULT_JEV_MODEL = "typesafe/jev-1.14.0";
@@ -316,7 +322,8 @@ public record TvSettings(
                 services,
                 scraperSection.nonBlankString("jevApiKey"),
                 scraperSection.nonBlankString("jevEndpoint").orElse(Scraping.DEFAULT_JEV_ENDPOINT),
-                scraperSection.nonBlankString("jevModel").orElse(Scraping.DEFAULT_JEV_MODEL));
+                scraperSection.nonBlankString("jevModel").orElse(Scraping.DEFAULT_JEV_MODEL),
+                scraperSection.nonBlankString("ollamaVisionModel").orElse(Scraping.DEFAULT_OLLAMA_VISION_MODEL));
         return new TvSettings(
                 roots,
                 new LinkedHashSet<>(strings(document, "hiddenFolderNames")),
@@ -380,6 +387,7 @@ public record TvSettings(
         scraperMembers.put("ollamaEndpoint", new JsonString(services.ollamaEndpoint()));
         scraperMembers.put("ollamaModel", new JsonString(services.ollamaModel()));
         scraperMembers.put("ollamaApiKey", new JsonString(services.ollamaApiKey().orElse("")));
+        scraperMembers.put("ollamaVisionModel", new JsonString(scraping.ollamaVisionModel()));
         scraperMembers.put("jevApiKey", new JsonString(scraping.jevApiKey().orElse("")));
         scraperMembers.put("jevEndpoint", new JsonString(scraping.jevEndpoint()));
         scraperMembers.put("jevModel", new JsonString(scraping.jevModel()));
