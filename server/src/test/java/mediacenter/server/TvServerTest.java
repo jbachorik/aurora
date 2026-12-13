@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -99,6 +100,17 @@ class TvServerTest {
         assertEquals(List.of("Movies", "Series"), names(folder));
         assertFalse(folder.booleanValue("loading", true));
         assertEquals(JsonNull.INSTANCE, folder.get("parent").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("subtitles are found under the video's name, with or without a language")
+    void findsSubtitlesWithALanguageInTheName() {
+        assertEquals(Optional.of("Film.vtt"),
+                TvServer.subtitles("Film.mp4", Set.of("Film.vtt", "Film.en.vtt", "Film.mp4")));
+        assertEquals(Optional.of("Film.cs.vtt"),
+                TvServer.subtitles("Film.mp4", Set.of("Film.en.vtt", "Film.cs.vtt", "Film.mp4")));
+        assertEquals(Optional.of("film.pt-BR.vtt"), TvServer.subtitles("Film.mp4", Set.of("film.pt-BR.vtt")));
+        assertEquals(Optional.empty(), TvServer.subtitles("Film.mp4", Set.of("Film.Part2.vtt", "Film.en.srt")));
     }
 
     @Test

@@ -272,10 +272,33 @@ public final class TvServer implements AutoCloseable {
         return new JsonObject(members);
     }
 
-    /** The WebVTT file sitting next to a video under the same name, if there is one. */
-    private static Optional<String> subtitles(String videoName, Set<String> fileNames) {
-        String wanted = VideoFiles.withoutExtension(videoName).toLowerCase(Locale.ROOT) + ".vtt";
-        return fileNames.stream().filter(name -> name.toLowerCase(Locale.ROOT).equals(wanted)).findFirst();
+    /**
+     * The WebVTT file sitting next to a video: {@code Film.vtt} for
+     * {@code Film.mp4}, or failing that one with a language before the
+     * extension, {@code Film.en.vtt} — the name ingest gives subtitles that
+     * arrived as {@code Film.en.srt}. Of several, the first by name.
+     */
+    static Optional<String> subtitles(String videoName, Set<String> fileNames) {
+        String base = VideoFiles.withoutExtension(videoName).toLowerCase(Locale.ROOT);
+        Optional<String> exact = fileNames.stream()
+                .filter(name -> name.toLowerCase(Locale.ROOT).equals(base + ".vtt"))
+                .findFirst();
+        if (exact.isPresent()) {
+            return exact;
+        }
+        return fileNames.stream()
+                .filter(name -> {
+                    String lower = name.toLowerCase(Locale.ROOT);
+                    if (!lower.startsWith(base + ".") || !lower.endsWith(".vtt")) {
+                        return false;
+                    }
+                    String middle = lower.substring(base.length() + 1, lower.length() - ".vtt".length());
+                    // A language tag, not the name of another video that
+                    // merely starts the same ("Film.Part2.vtt" is not one).
+                    return middle.matches("[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?");
+                })
+                .sorted()
+                .findFirst();
     }
 
     // -- progress ------------------------------------------------------------------
