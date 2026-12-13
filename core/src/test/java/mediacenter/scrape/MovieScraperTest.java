@@ -71,7 +71,8 @@ class MovieScraperTest {
     @DisplayName("a collection's loose film is judged by its own name, and kept for the file, not the folder")
     void aCollectionIsNotItsLooseFilm(@TempDir Path temp) throws IOException {
         Path shrek = Files.createDirectories(temp.resolve("Shrek"));
-        Files.createDirectories(shrek.resolve("Shrek 2 (2004)"));
+        Path second = Files.createDirectories(shrek.resolve("Shrek 2 (2004)"));
+        Files.write(second.resolve("Shrek.2.2004.720p.BluRay.x264.YIFY.mp4"), new byte[1]);
         Files.write(shrek.resolve("Shrek the Halls.mp4"), new byte[1]);
         ScrapedMetadataStore store = ScrapedMetadataStore.movies(ScrapeLocations.inFolder(temp.resolve("state")));
         MovieScraper scraper = new MovieScraper(new MovieEvidenceCollector(MediaDurationProbe.none()),
@@ -82,5 +83,21 @@ class MovieScraperTest {
         assertEquals(Optional.of("Shrek the Halls"),
                 store.loadForVideo(shrek.resolve("Shrek the Halls.mp4")).map(ScrapedMetadata::title));
         assertEquals(Optional.empty(), store.load(shrek), "the collection is not that film");
+    }
+
+    @Test
+    @DisplayName("a film's folder with extras beside the film is still the film's folder")
+    void companionsDoNotMakeACollection(@TempDir Path temp) throws IOException {
+        Path film = Files.createDirectories(temp.resolve("Shrek 2 (2004)"));
+        Files.createDirectories(film.resolve("Other"));
+        Files.write(film.resolve("Other").resolve("WWW.YIFY-TORRENTS.COM.jpg"), new byte[1]);
+        Files.write(film.resolve("Shrek.2.2004.720p.BluRay.x264.YIFY.mp4"), new byte[1]);
+        ScrapedMetadataStore store = ScrapedMetadataStore.movies(ScrapeLocations.inFolder(temp.resolve("state")));
+        MovieScraper scraper = new MovieScraper(new MovieEvidenceCollector(MediaDurationProbe.none()),
+                Optional.empty(), TMDB, store, new PosterDownloader(ScrapeLocations.inFolder(temp.resolve("state"))));
+
+        scraper.scrape(film);
+
+        assertEquals(Optional.of("Shrek 2"), store.load(film).map(ScrapedMetadata::title));
     }
 }

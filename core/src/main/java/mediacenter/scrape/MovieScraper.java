@@ -7,7 +7,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -116,13 +118,41 @@ public final class MovieScraper {
         return List.copyOf(identified);
     }
 
-    /** Whether a folder holds folders of its own, junk and hidden ones aside. */
+    /**
+     * What a film's own folder keeps beside the film: subtitles, extras, a
+     * sample, artwork. None of them makes the folder a collection.
+     */
+    private static final Set<String> COMPANION_FOLDERS = Set.of(
+            "other", "others", "subs", "subtitles", "extras", "extra", "featurettes", "bonus", "sample",
+            "samples", "covers", "cover", "artwork", "art", "proof", "screens", "screenshots",
+            "behind the scenes", "deleted scenes", "trailers", "trailer");
+
+    /**
+     * Whether a folder holds titles of its own: a subfolder with videos in it
+     * that is not one of a film's companions.
+     */
     private static boolean holdsFolders(Path folder) {
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder, Files::isDirectory)) {
             for (Path entry : entries) {
                 String name = entry.getFileName().toString();
-                if (!VideoFiles.isJunk(name) && !name.startsWith(".") && !name.startsWith("@")
-                        && !name.startsWith("#")) {
+                if (VideoFiles.isJunk(name) || name.startsWith(".") || name.startsWith("@") || name.startsWith("#")
+                        || COMPANION_FOLDERS.contains(name.trim().toLowerCase(Locale.ROOT))) {
+                    continue;
+                }
+                if (holdsVideos(entry)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static boolean holdsVideos(Path folder) {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder)) {
+            for (Path entry : entries) {
+                if (VideoFiles.isVideoFileName(entry.getFileName().toString()) || Files.isDirectory(entry)) {
                     return true;
                 }
             }
