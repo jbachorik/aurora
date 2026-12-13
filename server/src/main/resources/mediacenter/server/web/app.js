@@ -25,7 +25,7 @@
     var el = {};
     ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
-        'bar-fill', 'overlay-time', 'toast', 'search', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption',
+        'bar-fill', 'overlay-time', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption',
         'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
         'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics'].forEach(function (id) {
@@ -277,6 +277,11 @@
             folder.entries = [{ type: 'photosearch', name: '\u0000photosearch', title: 'Find photographs…' }]
                 .concat(folder.entries);
         }
+        // A music root's top starts with making a playlist of what is asked for.
+        if (folder.rootType === 'music' && folder.path.indexOf('/') < 0) {
+            folder.entries = [{ type: 'playlist', name: '\u0000playlist', title: 'Make a playlist…' }]
+                .concat(folder.entries);
+        }
         // While music plays, every folder starts with the way to it.
         if (music) {
             folder.entries = [{ type: 'nowplaying', name: '\u0000nowplaying', title: 'Now playing' }].concat(folder.entries);
@@ -522,6 +527,7 @@
         if (entry.type === 'dir') { return onDisk ? 'Folder  ·  ' + onDisk : 'Folder'; }
         if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
         if (entry.type === 'slideshow') { return 'Every photograph here and in the folders inside, one after another'; }
+        if (entry.type === 'playlist') { return 'Music chosen for what you ask, in any language: a mood, a time, artists alike'; }
         if (entry.type === 'photosearch') {
             return 'A slideshow of what you ask for, in any language · ' + state.folder.labelled + ' photographs labelled so far';
         }
@@ -606,7 +612,8 @@
         if (entry.type === 'settings') { location.href = '/settings'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
-        if (entry.type === 'photosearch') { openSearch(); return; }
+        if (entry.type === 'photosearch') { openSearch('photos'); return; }
+        if (entry.type === 'playlist') { openSearch('music'); return; }
         if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
         if (entry.type === 'nowplaying') { openMusicView(); return; }
         // In a TV root, or a folder of episodes anywhere, the next one follows.
@@ -745,10 +752,20 @@
 
     // -- finding photographs by what they show -------------------------------------------
 
-    function openSearch() {
-        state.searching = true;
+    var SEARCHES = {
+        photos: { title: 'Find photographs', hint: 'OK to start the slideshow · Back to close',
+            example: 'What to see, in any language: sea, Dominicana, no people' },
+        music: { title: 'Make a playlist', hint: 'OK to play · Back to close',
+            example: 'What to hear, in any language: calm music for a rainy evening' }
+    };
+
+    function openSearch(kind) {
+        state.searching = kind;
         el.search.hidden = false;
-        el['search-input'].value = state.lastSearch || '';
+        el['search-title'].textContent = SEARCHES[kind].title;
+        el['search-hint'].textContent = SEARCHES[kind].hint;
+        el['search-input'].placeholder = SEARCHES[kind].example;
+        el['search-input'].value = (state.lastSearch && state.lastSearch[kind]) || '';
         // Focused, the television's own keyboard opens, with its microphone where it has one.
         el['search-input'].focus();
         el['search-input'].select();
@@ -760,12 +777,40 @@
         el['search-input'].blur();
     }
 
-    /** A slideshow of the photographs the words ask for. */
-    function searchSlideshow(words) {
+    function searched(words) {
+        var kind = state.searching;
         words = words.trim();
         closeSearch();
         if (!words) { return; }
-        state.lastSearch = words;
+        state.lastSearch = state.lastSearch || {};
+        state.lastSearch[kind] = words;
+        if (kind === 'music') { playlist(words); } else { searchSlideshow(words); }
+    }
+
+    /** Music chosen by the text model for what the words ask, shuffled. */
+    function playlist(words, again) {
+        var root = state.folder.path;
+        if (!again) { toast('Choosing music for "' + words + '"…'); }
+        fetch('/api/playlist?q=' + encodeURIComponent(words) + '&path=' + encodeURIComponent(root))
+            .then(function (response) {
+                if (response.status === 503) {
+                    // The music is still being looked through.
+                    setTimeout(function () { playlist(words, true); }, 3000);
+                    return null;
+                }
+                return response.json();
+            })
+            .then(function (made) {
+                if (!made) { return; }
+                if (!made.tracks || !made.tracks.length) { toast('No music suits "' + words + '"'); return; }
+                playTracks(made.tracks, 0);
+                toast((made.title || words) + ' · ' + made.tracks.length + ' tracks');
+            })
+            .catch(function () { toast('The playlist could not be made'); });
+    }
+
+    /** A slideshow of the photographs the words ask for. */
+    function searchSlideshow(words) {
         openPhotos([], 0, true, { search: words, next: 0, complete: false, fetching: false });
         caption('Looking for: ' + words, true);
         morePhotos();
@@ -777,7 +822,7 @@
         var code = event.keyCode;
         if (code === 13 || code === 65376) {
             event.preventDefault();
-            searchSlideshow(el['search-input'].value);
+            searched(el['search-input'].value);
         } else if (isBack(code) || code === 65385 || code === 27) {
             event.preventDefault();
             closeSearch();

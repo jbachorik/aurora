@@ -142,6 +142,11 @@ final class SmartSoundtrack {
         return albums;
     }
 
+    /** What an album in the folder was labelled with, if it was. */
+    synchronized Optional<Mood> labelOf(Path folder, String album) {
+        return Optional.ofNullable(labels.get(key(folder, album)));
+    }
+
     /** Sets the albums not labelled yet to be, in the background, unless that was done lately. */
     void label(Path folder, List<String> tracks) {
         synchronized (this) {

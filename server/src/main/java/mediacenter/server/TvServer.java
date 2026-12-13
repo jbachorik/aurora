@@ -27,7 +27,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -177,6 +179,8 @@ public final class TvServer implements AutoCloseable {
     private final MusicVideos musicVideos;
     private final Optional<PhotoLabeller> labeller;
     private final PhotoSearch photoSearch;
+    private final MusicPlaylist playlists;
+    private final Map<Path, Soundtrack> musicTracks = new ConcurrentHashMap<>();
     private final Optional<MusicCovers> covers;
     private final Optional<MusicLyrics> lyrics;
     /** Kept to be closed with the server; tests hand in their own and have none. */
@@ -230,6 +234,8 @@ public final class TvServer implements AutoCloseable {
         this.labeller = labeller(settings);
         this.photoSearch = new PhotoSearch(textModel(settings).map(model -> (prompt, subject) ->
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), photos::labels, ZoneId.systemDefault());
+        this.playlists = new MusicPlaylist(textModel(settings).map(model -> (prompt, subject) ->
+                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), new Random());
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
                         URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
@@ -260,6 +266,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/track-length", guarded(this::handleTrackLength));
         server.createContext("/music-video", guarded(this::handleMusicVideo));
         server.createContext("/api/photo-search", guarded(this::handlePhotoSearch));
+        server.createContext("/api/playlist", guarded(this::handlePlaylist));
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
@@ -486,17 +493,65 @@ public final class TvServer implements AutoCloseable {
         String base = location.get().relative();
         List<JsonValue> items = new ArrayList<>();
         for (String track : MusicFiles.below(location.get().path(), TRACKS_DEPTH, MOST_TRACKS, settings::isHidden)) {
-            String path = base.isEmpty() ? track : base + "/" + track;
-            int slash = path.lastIndexOf('/');
-            String folder = slash > 0 ? path.substring(0, slash) : "";
-            Map<String, JsonValue> item = new LinkedHashMap<>();
-            item.put("path", new JsonString(path));
-            item.put("title", new JsonString(MusicFiles.title(path.substring(slash + 1), folderNames(folder))));
-            item.put("folder", new JsonString(folder));
-            item.put("art", new JsonString("/art?path=" + encode(folder)));
-            items.add(new JsonObject(item));
+            items.add(trackItem(base.isEmpty() ? track : base + "/" + track));
         }
         respondJson(exchange, 200, new JsonObject(Map.of("tracks", new JsonArray(items))));
+    }
+
+    /** A track for the page to play: its path, its title, its folder and that folder's picture. */
+    private JsonObject trackItem(String path) {
+        int slash = path.lastIndexOf('/');
+        String folder = slash > 0 ? path.substring(0, slash) : "";
+        Map<String, JsonValue> item = new LinkedHashMap<>();
+        item.put("path", new JsonString(path));
+        item.put("title", new JsonString(MusicFiles.title(path.substring(slash + 1), folderNames(folder))));
+        item.put("folder", new JsonString(folder));
+        item.put("art", new JsonString("/art?path=" + encode(folder)));
+        return new JsonObject(item);
+    }
+
+    /**
+     * A playlist made from words in any language, from a music root:
+     * {@code q} the words, {@code path} the root. While the root's tracks are
+     * first looked through, 503, to be asked again.
+     */
+    private void handlePlaylist(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        String words = query.getOrDefault("q", "").strip();
+        Optional<Location> root = library.resolve(query.getOrDefault("path", ""));
+        if (words.isEmpty() || root.isEmpty() || library.rootOf(root.get().relative()).map(MediaRoot::type)
+                .filter(MediaRootType.MUSIC::equals).isEmpty()) {
+            respondJson(exchange, 400, error("Say what to play, from a music root"));
+            return;
+        }
+        Path folder = root.get().path().toAbsolutePath().normalize();
+        // The slideshows' music, where it is this root, is already looked through and labelled.
+        boolean labelledHere = soundtrackFolder.filter(folder::equals).isPresent();
+        Soundtrack.Tracks tracks = labelledHere ? soundtrack.tracks()
+                : musicTracks.computeIfAbsent(folder, path -> new Soundtrack(Optional.of(path), Clock.systemUTC()))
+                        .tracks();
+        if (!tracks.complete()) {
+            respondJson(exchange, 503, error("Still looking through the music; ask again shortly"));
+            return;
+        }
+        if (labelledHere) {
+            smartSoundtrack.ifPresent(smart -> smart.label(folder, tracks.tracks()));
+        }
+        MusicPlaylist.Playlist playlist = playlists.make(words, tracks.tracks(),
+                album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)));
+        String base = root.get().relative();
+        List<JsonValue> items = new ArrayList<>();
+        for (String track : playlist.tracks()) {
+            items.add(trackItem(base.isEmpty() ? track : base + "/" + track));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("title", new JsonString(playlist.title()));
+        body.put("tracks", new JsonArray(items));
+        respondJson(exchange, 200, new JsonObject(body));
     }
 
     /** The slideshows' music: every track in the soundtrack folder, for the page to shuffle. */
