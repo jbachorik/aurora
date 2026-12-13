@@ -132,4 +132,28 @@ class TmdbClientTest {
         assertEquals(List.of(Optional.of(true), Optional.of(false), Optional.empty()),
                 candidates.stream().map(TitleCandidate::animated).toList());
     }
+
+    @Test
+    @DisplayName("TMDB's stand-ins for missing names are told from names")
+    void placeholders() {
+        assertTrue(TmdbClient.isPlaceholder("Episode 40"));
+        assertTrue(TmdbClient.isPlaceholder("Серия 7"));
+        assertTrue(!TmdbClient.isPlaceholder("The Episode"));
+        assertTrue(!TmdbClient.isPlaceholder("Пилот"));
+    }
+
+    @Test
+    @DisplayName("a stand-in name and a missing story come from the series' own language")
+    void originalNames() {
+        List<EpisodeDetails> english = List.of(
+                new EpisodeDetails(2, 1, "Episode 1", Optional.empty()),
+                new EpisodeDetails(2, 2, "The Exam", Optional.of("English story")));
+        List<EpisodeDetails> russian = List.of(
+                new EpisodeDetails(2, 1, "Новенькая", Optional.of("История")),
+                new EpisodeDetails(2, 2, "Экзамен", Optional.of("Другая")));
+        assertEquals(List.of(
+                        new EpisodeDetails(2, 1, "Новенькая", Optional.of("История")),
+                        new EpisodeDetails(2, 2, "The Exam", Optional.of("English story"))),
+                TmdbClient.withOriginalNames(english, russian));
+    }
 }

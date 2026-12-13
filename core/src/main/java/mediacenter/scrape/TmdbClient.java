@@ -10,6 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -60,6 +63,7 @@ public final class TmdbClient implements MetadataProvider {
     private final String baseUrl;
     private final String apiKey;
     private final HttpClient client;
+    private final Map<Long, Optional<String>> originalLanguages = new ConcurrentHashMap<>();
 
     public TmdbClient(String apiKey) {
         this(apiKey, DEFAULT_BASE_URL);
@@ -111,6 +115,57 @@ public final class TmdbClient implements MetadataProvider {
     /** One season's episodes, with their names and stories; empty when the season cannot be read. */
     public Optional<List<EpisodeDetails>> seasonEpisodes(long seriesId, int season) {
         return get("/tv/" + seriesId + "/season/" + season).map(document -> parseSeasonEpisodes(document, season));
+    }
+
+    /** One season's episodes in a language, as "ru". */
+    public Optional<List<EpisodeDetails>> seasonEpisodes(long seriesId, int season, String language) {
+        return get("/tv/" + seriesId + "/season/" + season + "?language="
+                + URLEncoder.encode(language, StandardCharsets.UTF_8))
+                .map(document -> parseSeasonEpisodes(document, season));
+    }
+
+    /**
+     * One season's episodes, where TMDB has no English name for an episode
+     * ("Episode 40") named as they are in the series' own language.
+     */
+    public Optional<List<EpisodeDetails>> namedSeasonEpisodes(long seriesId, int season) {
+        Optional<List<EpisodeDetails>> english = seasonEpisodes(seriesId, season);
+        if (english.isEmpty() || english.get().stream().noneMatch(details -> isPlaceholder(details.name()))) {
+            return english;
+        }
+        Optional<String> language = originalLanguages.computeIfAbsent(seriesId,
+                id -> get("/tv/" + id).flatMap(document -> document.nonBlankString("original_language")));
+        if (language.isEmpty() || language.get().equals("en")) {
+            return english;
+        }
+        return Optional.of(withOriginalNames(english.get(),
+                seasonEpisodes(seriesId, season, language.get()).orElse(List.of())));
+    }
+
+    private static final Pattern PLACEHOLDER = Pattern.compile(
+            "(?iu)(?:episode|épisode|episodio|folge|epizoda|epizóda|díl|серия|эпизод)\\s*\\d+");
+
+    /** Whether a name is TMDB's stand-in for a missing one, as "Episode 40". */
+    public static boolean isPlaceholder(String name) {
+        return PLACEHOLDER.matcher(name.strip()).matches();
+    }
+
+    /** The English episodes, with each placeholder name and missing story taken from the original. */
+    static List<EpisodeDetails> withOriginalNames(List<EpisodeDetails> english, List<EpisodeDetails> original) {
+        Map<Integer, EpisodeDetails> byNumber = new HashMap<>();
+        original.forEach(details -> byNumber.put(details.episode(), details));
+        List<EpisodeDetails> named = new ArrayList<>();
+        for (EpisodeDetails details : english) {
+            EpisodeDetails own = byNumber.get(details.episode());
+            if (own == null) {
+                named.add(details);
+                continue;
+            }
+            String name = isPlaceholder(details.name()) && !isPlaceholder(own.name()) ? own.name() : details.name();
+            named.add(new EpisodeDetails(details.season(), details.episode(), name,
+                    details.overview().or(own::overview)));
+        }
+        return List.copyOf(named);
     }
 
     // -- response shapes -----------------------------------------------------

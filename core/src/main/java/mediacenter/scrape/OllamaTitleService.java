@@ -87,10 +87,38 @@ public final class OllamaTitleService {
     }
 
     private Optional<TitleGuess> ask(String prompt, String folderName) {
+        return send(prompt, folderName, RESPONSE_TIMEOUT, "searching for the name as it is")
+                .flatMap(OllamaTitleService::parseResponse);
+    }
+
+    /**
+     * Asks the model a question whose answer is a JSON object, and reads that
+     * object out of the reply.
+     *
+     * @param subject what the question is about, for the log
+     * @param timeout how long the answer may take: a long one takes longer
+     */
+    public Optional<JsonObject> answer(String prompt, String subject, Duration timeout) {
+        return send(prompt, subject, timeout, "going without").flatMap(body -> {
+            try {
+                Optional<String> content = Json.parseObject(body).get("message")
+                        .flatMap(value -> value instanceof JsonObject reply ? reply.nonBlankString("content")
+                                : Optional.empty());
+                return content.isEmpty() ? Optional.empty()
+                        : Optional.of(Json.parseObject(withoutCodeFence(content.get())));
+            } catch (JsonException | RuntimeException e) {
+                LOG.log(Level.INFO, () -> "Ollama's answer about \"" + subject + "\" was not the JSON asked for");
+                return Optional.empty();
+            }
+        });
+    }
+
+    /** The reply's body, counted, or empty with the reason logged. */
+    private Optional<String> send(String prompt, String subject, Duration timeout, String otherwise) {
         try {
             HttpRequest.Builder request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint + "/api/chat"))
-                    .timeout(RESPONSE_TIMEOUT)
+                    .timeout(timeout)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(
                             Json.write(requestBody(prompt)), StandardCharsets.UTF_8));
@@ -111,20 +139,20 @@ public final class OllamaTitleService {
             }
             if (status != 200) {
                 LOG.log(Level.INFO, () -> "Ollama answered HTTP " + status
-                        + " for \"" + folderName + "\": " + briefBody(response.body()));
+                        + " for \"" + subject + "\": " + briefBody(response.body()));
                 return Optional.empty();
             }
             count(usage, model, response.body());
-            return parseResponse(response.body());
+            return Optional.of(response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Optional.empty();
         } catch (HttpTimeoutException e) {
-            LOG.log(Level.INFO, () -> "Ollama did not answer within " + RESPONSE_TIMEOUT.toSeconds()
-                    + " s for \"" + folderName + "\"; searching for the name as it is");
+            LOG.log(Level.INFO, () -> "Ollama did not answer within " + timeout.toSeconds()
+                    + " s for \"" + subject + "\"; " + otherwise);
             return Optional.empty();
         } catch (Exception e) {
-            LOG.log(Level.INFO, e, () -> "Ollama title guess failed for \"" + folderName + "\"");
+            LOG.log(Level.INFO, e, () -> "Asking Ollama about \"" + subject + "\" failed");
             return Optional.empty();
         }
     }
