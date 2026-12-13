@@ -35,7 +35,7 @@ class MusicPlaylistTest {
         }), new Random(1));
         MusicPlaylist.Playlist playlist = playlists.make("klidný večer", TRACKS, album -> album.startsWith("Koop")
                 ? Optional.of(new SmartSoundtrack.Mood(List.of("calm", "dreamy"), 2)) : Optional.empty());
-        assertTrue(asked[0].contains("1: Koop / Waltz [calm, dreamy; 2]"));
+        assertTrue(asked[0].contains("1: Koop / Waltz [calm, dreamy; energy 2]"));
         assertTrue(asked[0].contains("2: Metallica / Black\n"));
         assertEquals("Klidný večer", playlist.title());
         assertEquals(Set.of("Koop/Waltz/01.mp3", "Koop/Waltz/02.mp3", "Pink Martini/Sympathique/01.mp3"),

@@ -81,10 +81,56 @@ final class SmartSoundtrack {
     static final int LINES_TOLD = 25;
     static final int PLACES_TOLD = 8;
 
-    /** Moods, and how lively from 1 (very quiet) to 5 (loud and fast). */
-    record Mood(List<String> moods, int energy) {
+    /** What music suits, for playlists asked for. */
+    static final List<String> OCCASIONS = List.of("party", "dancing", "dinner", "relaxing", "workout", "driving",
+            "focus", "sleep", "romance", "celebration", "children", "christmas");
+
+    /**
+     * What an album is like: moods, and how lively from 1 (very quiet) to 5
+     * (loud and fast); and, labelled since, its genres, decade, the language
+     * it is sung in ("instrumental" if none) and what it suits.
+     */
+    record Mood(List<String> moods, int energy, List<String> genres, String decade, String language,
+            List<String> occasions) {
+
+        Mood {
+            moods = List.copyOf(moods);
+            genres = List.copyOf(genres);
+            decade = decade == null ? "" : decade;
+            language = language == null ? "" : language;
+            occasions = List.copyOf(occasions);
+        }
+
+        Mood(List<String> moods, int energy) {
+            this(moods, energy, List.of(), "", "", List.of());
+        }
+
         String text() {
             return String.join(", ", moods);
+        }
+
+        /** Whether it has more than moods and energy, as albums labelled now have. */
+        boolean rich() {
+            return !genres.isEmpty();
+        }
+
+        /** All of it in a few words, for the model choosing a playlist. */
+        String described() {
+            List<String> parts = new ArrayList<>();
+            if (!genres.isEmpty()) {
+                parts.add(String.join("/", genres));
+            }
+            if (!decade.isEmpty()) {
+                parts.add(decade);
+            }
+            if (!language.isEmpty()) {
+                parts.add(language);
+            }
+            parts.add(String.join(", ", moods) + "; energy " + energy);
+            if (!occasions.isEmpty()) {
+                parts.add("for " + String.join(", ", occasions));
+            }
+            return String.join(" | ", parts);
         }
     }
 
@@ -174,7 +220,9 @@ final class SmartSoundtrack {
         for (Map.Entry<String, List<String>> album : albums(tracks).entrySet()) {
             String key = key(folder, album.getKey());
             synchronized (this) {
-                if (labels.containsKey(key)) {
+                // Labelled before with moods only: labelled again, the old label kept until then.
+                Mood known = labels.get(key);
+                if (known != null && known.rich()) {
                     continue;
                 }
             }
@@ -218,7 +266,11 @@ final class SmartSoundtrack {
                 + genre.map(value -> "Genre: " + value + "\n").orElse("")
                 + "Tracks: " + String.join("; ", titles) + "\n"
                 + "Answer with JSON only: {\"moods\": [one to three of " + String.join(", ", MOODS) + "], "
-                + "\"energy\": a number from 1 (very quiet) to 5 (loud and fast)}. "
+                + "\"energy\": a number from 1 (very quiet) to 5 (loud and fast), "
+                + "\"genres\": [one to three lower-case genres, the most fitting first, e.g. \"jazz\", \"folk rock\"], "
+                + "\"decade\": the decade it was made, e.g. \"1980s\", "
+                + "\"language\": the language it is sung in, in English, or \"instrumental\", "
+                + "\"occasions\": [up to three of " + String.join(", ", OCCASIONS) + "]}. "
                 + "If you do not know this music, judge by its names and genre.";
     }
 
@@ -243,7 +295,32 @@ final class SmartSoundtrack {
         int energy = answer.get("energy")
                 .map(value -> value instanceof JsonNumber number ? (int) Math.round(number.value()) : 3)
                 .orElse(3);
-        return Optional.of(new Mood(List.copyOf(moods), Math.max(1, Math.min(5, energy))));
+        List<String> genres = words(answer, "genres", null, 3);
+        List<String> occasions = words(answer, "occasions", OCCASIONS, 3);
+        String decade = answer.nonBlankString("decade").map(String::strip)
+                .filter(text -> text.matches("\\d{4}s")).orElse("");
+        String language = answer.nonBlankString("language").map(text -> text.strip().toLowerCase(Locale.ROOT))
+                .orElse("");
+        return Optional.of(new Mood(List.copyOf(moods), Math.max(1, Math.min(5, energy)), genres, decade, language,
+                occasions));
+    }
+
+    /** Lower-case words in a list in the answer, only those allowed if a list of them is given. */
+    private static List<String> words(JsonObject answer, String name, List<String> allowed, int most) {
+        Set<String> words = new LinkedHashSet<>();
+        answer.get(name).ifPresent(value -> {
+            if (value instanceof JsonArray list) {
+                for (JsonValue item : list.elements()) {
+                    if (item instanceof JsonString text && words.size() < most) {
+                        String word = text.value().strip().toLowerCase(Locale.ROOT);
+                        if (!word.isEmpty() && (allowed == null || allowed.contains(word))) {
+                            words.add(word);
+                        }
+                    }
+                }
+            }
+        });
+        return List.copyOf(words);
     }
 
     synchronized int labelled() {
@@ -414,6 +491,13 @@ final class SmartSoundtrack {
                 Map<String, JsonValue> label = new LinkedHashMap<>();
                 label.put("moods", new JsonArray(mood.moods().stream().<JsonValue>map(JsonString::new).toList()));
                 label.put("energy", new JsonNumber(mood.energy()));
+                if (mood.rich()) {
+                    label.put("genres", new JsonArray(mood.genres().stream().<JsonValue>map(JsonString::new).toList()));
+                    label.put("decade", new JsonString(mood.decade()));
+                    label.put("language", new JsonString(mood.language()));
+                    label.put("occasions",
+                            new JsonArray(mood.occasions().stream().<JsonValue>map(JsonString::new).toList()));
+                }
                 document.put(key, new JsonObject(label));
             });
         }

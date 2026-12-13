@@ -99,17 +99,19 @@ final class MusicPlaylist {
     static String prompt(String words, List<String> albums, Function<String, Optional<SmartSoundtrack.Mood>> moods) {
         StringBuilder prompt = new StringBuilder("Someone wants a playlist from their music collection and asked, "
                 + "perhaps not in English: \"" + words + "\".\n"
-                + "Below is every album, numbered, by its folders (usually artist, then album), with the moods it was "
-                + "labelled with and its energy from 1 (quiet) to 5 (loud) where known. Use what you know of the "
+                + "Below is every album, numbered, by its folders (usually artist, then album), with what it was "
+                + "labelled with where known: genres, decade, language sung in, moods, energy from 1 (quiet) to 5 "
+                + "(loud) and occasions it suits. Use what you know of the "
                 + "artists too: their genre, era, country and language.\n"
-                + "Choose up to " + MOST_ALBUMS + " albums that suit the request best, the best first, and name the "
+                + "Choose up to " + MOST_ALBUMS + " albums that clearly suit the request, the best first: fewer is "
+                + "better than one that does not fit, for a request about a time of year, a language or a genre "
+                + "above all. Name the "
                 + "playlist in two to five words in the language of the request. Reply only with JSON "
                 + "{\"albums\": [numbers], \"title\": \"...\"}; choose none if nothing suits.\n\n");
         for (int i = 0; i < albums.size(); i++) {
             String album = albums.get(i);
             prompt.append(i + 1).append(": ").append(album.isEmpty() ? "(loose tracks)" : album.replace("/", " / "));
-            moods.apply(album).ifPresent(mood -> prompt.append(" [").append(String.join(", ", mood.moods()))
-                    .append("; ").append(mood.energy()).append(']'));
+            moods.apply(album).ifPresent(mood -> prompt.append(" [").append(mood.described()).append(']'));
             prompt.append('\n');
         }
         return prompt.toString();

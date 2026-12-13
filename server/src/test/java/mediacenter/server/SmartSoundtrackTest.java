@@ -44,6 +44,21 @@ class SmartSoundtrackTest {
     }
 
     @Test
+    @DisplayName("an answer also gives genres, the decade, the language and occasions from the list")
+    void richLabels() throws JsonException {
+        SmartSoundtrack.Mood mood = SmartSoundtrack.mood(Json.parseObject("{\"moods\": [\"calm\"], \"energy\": 2, "
+                + "\"genres\": [\"Bossa Nova\", \"jazz\"], \"decade\": \"1960s\", \"language\": \"Portuguese\", "
+                + "\"occasions\": [\"dinner\", \"brunch\", \"relaxing\"]}")).orElseThrow();
+        assertEquals(List.of("bossa nova", "jazz"), mood.genres());
+        assertEquals("1960s", mood.decade());
+        assertEquals("portuguese", mood.language());
+        assertEquals(List.of("dinner", "relaxing"), mood.occasions());
+        assertEquals("bossa nova/jazz | 1960s | portuguese | calm; energy 2 | for dinner, relaxing", mood.described());
+        assertFalse(SmartSoundtrack.mood(Json.parseObject("{\"moods\": [\"calm\"], \"energy\": 2}"))
+                .orElseThrow().rich());
+    }
+
+    @Test
     @DisplayName("the albums played share moods with the photographs, none clashing, near in liveliness")
     void choosing() {
         Map<String, List<String>> albums = SmartSoundtrack.albums(List.of(
