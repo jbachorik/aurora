@@ -24,6 +24,26 @@ public final class Mp4Samples {
         return faststart ? join(type, index, media) : join(type, media, index);
     }
 
+    /**
+     * A faststart H.264 file whose MPEG-4 audio says, in its elementary-stream
+     * descriptor, which MPEG-4 audio it is: 0x40 is AAC, 0x6B is MP3.
+     */
+    public static byte[] movieWithMpeg4Audio(int objectType, int seconds) {
+        byte[] type = box("ftyp", "isom".getBytes(StandardCharsets.US_ASCII), new byte[4]);
+        byte[] index = box("moov", movieHeader(seconds), track("vide", "avc1"),
+                track("soun", "mp4a", join(new byte[28], elementaryStreamDescriptor(objectType))));
+        return join(type, index, box("mdat", new byte[64]));
+    }
+
+    private static byte[] elementaryStreamDescriptor(int objectType) {
+        byte[] decoderConfig = {0x04, 13, (byte) objectType, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        ByteBuffer descriptor = ByteBuffer.allocate(5 + decoderConfig.length);
+        descriptor.put((byte) 0x03).put((byte) (3 + decoderConfig.length));
+        descriptor.putShort((short) 1).put((byte) 0); // ES_ID, no flags
+        descriptor.put(decoderConfig);
+        return box("esds", new byte[4], descriptor.array());
+    }
+
     public static byte[] box(String type, byte[]... payloads) {
         byte[] payload = join(payloads);
         ByteBuffer buffer = ByteBuffer.allocate(8 + payload.length);
@@ -44,16 +64,21 @@ public final class Mp4Samples {
     }
 
     private static byte[] track(String handler, String codec) {
+        return track(handler, codec, new byte[0]);
+    }
+
+    private static byte[] track(String handler, String codec, byte[] entryBody) {
         ByteBuffer handlerPayload = ByteBuffer.allocate(12);
         handlerPayload.putInt(0); // version and flags
         handlerPayload.putInt(0); // reserved
         handlerPayload.put(handler.getBytes(StandardCharsets.US_ASCII));
 
-        ByteBuffer description = ByteBuffer.allocate(16);
-        description.putInt(0);  // version and flags
-        description.putInt(1);  // one sample entry
-        description.putInt(8);  // that entry's size
+        ByteBuffer description = ByteBuffer.allocate(16 + entryBody.length);
+        description.putInt(0);                     // version and flags
+        description.putInt(1);                     // one sample entry
+        description.putInt(8 + entryBody.length);  // that entry's size
         description.put(codec.getBytes(StandardCharsets.US_ASCII));
+        description.put(entryBody);
 
         return box("trak",
                 box("mdia",

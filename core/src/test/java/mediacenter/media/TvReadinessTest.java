@@ -53,6 +53,18 @@ class TvReadinessTest {
     }
 
     @Test
+    @DisplayName("MPEG-4 audio is told apart by its descriptor: AAC is ready, MP3 is not")
+    void mpeg4AudioIsReadFromItsDescriptor() throws IOException {
+        assertTrue(TvReadiness.inspect(write("aac.mp4", Mp4Samples.movieWithMpeg4Audio(0x40, 60))).ready());
+        assertTrue(TvReadiness.inspect(write("aac2.mp4", Mp4Samples.movieWithMpeg4Audio(0x67, 60))).ready());
+
+        Verdict mp3 = TvReadiness.inspect(write("mp3.mp4", Mp4Samples.movieWithMpeg4Audio(0x6B, 60)));
+        assertFalse(mp3.ready());
+        assertEquals("audio is mp3", mp3.reason());
+        assertEquals(Optional.of(Duration.ofSeconds(60)), mp3.duration());
+    }
+
+    @Test
     void codecsATelevisionMayNotKnowAreNotReady() throws IOException {
         Verdict video = TvReadiness.inspect(write("old.mp4", Mp4Samples.movie("mp4v", "mp4a", 60, true)));
         assertFalse(video.ready());
