@@ -36,6 +36,7 @@
         remembered: {},        // folder path -> the name that had the focus there
         retry: null,           // timer for a listing that is still loading
         playing: null,         // the entry in the player
+        queue: [],             // what plays after it: the rest of a series' folder, or "Play all"
         lastReported: 0,
         dialog: null,          // { options: [...], focus: n }
         waiting: null          // { path, timer }: a conversion being waited for
@@ -419,6 +420,8 @@
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
         if (entry.type === 'settings') { location.href = '/settings'; return; }
+        // In a TV root the next episode follows; elsewhere one video is one video.
+        state.queue = state.folder.rootType === 'tv' ? videosAfter(state.folder, state.focus) : [];
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
             if (entry.convertible) { convert(entry); } else { toast('Not converted for the television (' + entry.reason + ')'); }
@@ -451,6 +454,8 @@
         if (!entry || (entry.type !== 'video' && entry.type !== 'dir')) { return; }
         var options = [];
         if (entry.type === 'dir') {
+            options.push({ label: 'Play all, in order', run: function () { playAll(entry, false); } });
+            options.push({ label: 'Play all, from the first not watched', run: function () { playAll(entry, true); } });
             options.push({ label: 'Mark everything inside as watched', run: function () {
                 mark(entry, { watched: true }, function (changed) {
                     return changed ? 'Marked ' + changed + (changed === 1 ? ' video' : ' videos') + ' watched'
@@ -511,6 +516,101 @@
             // from the server, does not, so it asks that page to close.
             window.parent.postMessage({ aurora: 'exit' }, '*');
         }
+    }
+
+    // -- one video after another ------------------------------------------------------
+
+    var UP_NEXT_SECONDS = 10;
+
+    /** The videos below a row of a listing, in the listing's order. */
+    function videosAfter(folder, index) {
+        return folder.entries.slice(index + 1).filter(function (entry) { return entry.type === 'video'; });
+    }
+
+    /**
+     * Every video in a folder and the folders in it, in the order the library
+     * shows them (a season's folder after the one before it), then plays them.
+     */
+    function playAll(folder, fromUnwatched) {
+        toast('Gathering the videos in "' + folder.name + '"…');
+        collectVideos(folder.path, 0).then(function (videos) {
+            if (fromUnwatched) {
+                var first = videos.findIndex(function (video) { return !video.watched; });
+                videos = first < 0 ? [] : videos.slice(first);
+            }
+            if (!videos.length) {
+                toast(fromUnwatched ? 'Everything in "' + folder.name + '" was watched' : 'No videos in "' + folder.name + '"');
+                return;
+            }
+            state.queue = videos;
+            playNext();
+        }).catch(function () { toast('The server is not answering'); });
+    }
+
+    var MAX_FOLDER_DEPTH = 6;
+    var LISTING_RETRY_MILLIS = 700;
+
+    function collectVideos(path, depth) {
+        return listing(path, 20).then(function (folder) {
+            var parts = folder.entries.map(function (entry) {
+                if (entry.type === 'video') { return Promise.resolve([entry]); }
+                if (entry.type === 'dir' && depth < MAX_FOLDER_DEPTH) { return collectVideos(entry.path, depth + 1); }
+                return Promise.resolve([]);
+            });
+            return Promise.all(parts).then(function (lists) { return [].concat.apply([], lists); });
+        });
+    }
+
+    /** A folder's listing, asked for again while a slow share is still being read. */
+    function listing(path, attempts) {
+        return fetch('/api/ls?path=' + encodeURIComponent(path))
+            .then(function (response) { return response.json(); })
+            .then(function (folder) {
+                if (folder.loading && attempts > 1) {
+                    return new Promise(function (resolve) { setTimeout(resolve, LISTING_RETRY_MILLIS); })
+                        .then(function () { return listing(path, attempts - 1); });
+                }
+                return { entries: folder.entries || [] };
+            });
+    }
+
+    /** Starts the first video of the queue that the television can play, or convert. */
+    function playNext() {
+        while (state.queue.length) {
+            var entry = state.queue.shift();
+            if (entry.tvReady === false && !entry.convertible) { continue; }
+            if (entry.tvReady === false) { convert(entry); return; }
+            var from = entry.resume && !entry.watched ? entry.resume.position : 0;
+            play(entry, from);
+            return;
+        }
+    }
+
+    /** At the end of a video: the next one starts after a countdown that OK skips and Back stops. */
+    function offerNext() {
+        var next = state.queue[0];
+        if (!next) { return; }
+        var left = UP_NEXT_SECONDS;
+        var options = [
+            { label: '', run: function () { clearInterval(timer); playNext(); } },
+            { label: 'Stop here', run: function () { clearInterval(timer); state.queue = []; } }
+        ];
+        function label() { return 'Play now (starts in ' + left + ' s)'; }
+        options[0].label = label();
+        ask('Up next: ' + next.title, options, function () { clearInterval(timer); state.queue = []; });
+        var dialog = state.dialog;
+        var timer = setInterval(function () {
+            if (state.dialog !== dialog) { clearInterval(timer); return; }
+            left -= 1;
+            if (left <= 0) {
+                clearInterval(timer);
+                closeDialog();
+                playNext();
+                return;
+            }
+            var first = el['dialog-options'].firstChild;
+            if (first) { first.textContent = label(); }
+        }, 1000);
     }
 
     // -- converting ------------------------------------------------------------------
@@ -702,6 +802,7 @@
 
     function stop(finished) {
         if (!state.playing) { return; }
+        if (!finished) { state.queue = []; }
         report(finished ? lengthOf(state.playing) : video.currentTime);
         state.playing = null;
         video.pause();
@@ -815,7 +916,10 @@
         }
     });
     video.addEventListener('pause', function () { if (state.playing) { report(video.currentTime); flash(); } });
-    video.addEventListener('ended', function () { stop(true); });
+    video.addEventListener('ended', function () {
+        stop(true);
+        offerNext();
+    });
     video.addEventListener('error', function () {
         if (!state.playing) { return; }
         if (state.playing.live) {

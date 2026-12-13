@@ -52,6 +52,12 @@ final class Library {
         return settings.mediaRoots();
     }
 
+    /** The media root a client path is in: the one its first name is. */
+    Optional<MediaRoot> rootOf(String clientPath) {
+        String first = clientPath.contains("/") ? clientPath.substring(0, clientPath.indexOf('/')) : clientPath;
+        return settings.mediaRoots().stream().filter(root -> root.displayName().equals(first)).findFirst();
+    }
+
     /** Whether the top level is a list of roots rather than a folder of its own: always, now. */
     boolean topIsVirtual() {
         return true;

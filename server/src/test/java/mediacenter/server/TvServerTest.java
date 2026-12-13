@@ -245,6 +245,10 @@ class TvServerTest {
         JsonObject root = list("Video");
         assertEquals(List.of("Movies", "Series"), names(root));
         assertEquals("", root.string("parent").orElseThrow());
+        // The kind of root goes with every folder in it.
+        assertEquals("general", root.string("rootType").orElseThrow());
+        assertEquals("general", list("Video/Series").string("rootType").orElseThrow());
+        assertTrue(top.string("rootType").isEmpty());
     }
 
     @Test

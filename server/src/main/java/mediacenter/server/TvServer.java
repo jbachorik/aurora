@@ -297,6 +297,9 @@ public final class TvServer implements AutoCloseable {
         body.put("path", new JsonString(location.relative()));
         body.put("name", new JsonString(location.name()));
         body.put("parent", location.parent().<JsonValue>map(JsonString::new).orElse(JsonNull.INSTANCE));
+        // The kind of root decides, for one, whether the next episode plays by itself.
+        library.rootOf(location.relative()).ifPresent(root ->
+                body.put("rootType", new JsonString(root.type().name().toLowerCase(Locale.ROOT))));
         // Not an error: the share is slow, the read carries on, ask again.
         body.put("loading", new JsonBoolean(listing.isEmpty()));
         List<JsonValue> entries = new ArrayList<>();
