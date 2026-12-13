@@ -66,4 +66,21 @@ class MovieScraperTest {
                 store.loadForVideo(shrek.resolve("Shrek the Halls.mp4")).map(ScrapedMetadata::title));
         assertEquals(Optional.of("Shrek 2"), store.loadForVideo(shrek.resolve("Shrek 2.mp4")).map(ScrapedMetadata::title));
     }
+
+    @Test
+    @DisplayName("a collection's loose film is judged by its own name, and kept for the file, not the folder")
+    void aCollectionIsNotItsLooseFilm(@TempDir Path temp) throws IOException {
+        Path shrek = Files.createDirectories(temp.resolve("Shrek"));
+        Files.createDirectories(shrek.resolve("Shrek 2 (2004)"));
+        Files.write(shrek.resolve("Shrek the Halls.mp4"), new byte[1]);
+        ScrapedMetadataStore store = ScrapedMetadataStore.movies(ScrapeLocations.inFolder(temp.resolve("state")));
+        MovieScraper scraper = new MovieScraper(new MovieEvidenceCollector(MediaDurationProbe.none()),
+                Optional.empty(), TMDB, store, new PosterDownloader(ScrapeLocations.inFolder(temp.resolve("state"))));
+
+        scraper.scrape(shrek);
+
+        assertEquals(Optional.of("Shrek the Halls"),
+                store.loadForVideo(shrek.resolve("Shrek the Halls.mp4")).map(ScrapedMetadata::title));
+        assertEquals(Optional.empty(), store.load(shrek), "the collection is not that film");
+    }
 }

@@ -1,5 +1,8 @@
 package mediacenter.scrape;
 
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -9,6 +12,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import mediacenter.media.DisplayNames;
+import mediacenter.media.VideoFiles;
 
 /**
  * One movie folder, start to finish — {@link SeriesScraper}'s shorter sibling.
@@ -96,7 +100,9 @@ public final class MovieScraper {
         // A single film keys everything by the folder, exactly as it always
         // has; only a folder sharing itself between several films asks each
         // one to carry its own metadata and poster instead.
-        boolean sharedFolder = found.size() > 1;
+        // So does a collection: "Shrek" holding a folder per film and one loose
+        // film beside them is named for the films, not for that one.
+        boolean sharedFolder = found.size() > 1 || holdsFolders(movieFolder);
 
         List<Identified> identified = new ArrayList<>();
         for (MovieEvidence evidence : found) {
@@ -108,6 +114,22 @@ public final class MovieScraper {
             identifyOne(evidence, movieFolder, videoFile, sharedFolder).ifPresent(identified::add);
         }
         return List.copyOf(identified);
+    }
+
+    /** Whether a folder holds folders of its own, junk and hidden ones aside. */
+    private static boolean holdsFolders(Path folder) {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder, Files::isDirectory)) {
+            for (Path entry : entries) {
+                String name = entry.getFileName().toString();
+                if (!VideoFiles.isJunk(name) && !name.startsWith(".") && !name.startsWith("@")
+                        && !name.startsWith("#")) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     private Optional<Identified> identifyOne(
