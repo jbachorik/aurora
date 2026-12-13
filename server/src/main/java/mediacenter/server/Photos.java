@@ -295,12 +295,12 @@ final class Photos {
 
     /**
      * Some of the photographs below a folder, as paths relative to it, from a
-     * place on: each folder's in the order they were taken, the folders in
-     * the order they are listed. A folder's are there once all of them are
-     * dated, so a slideshow starts with the first folder, while the rest are
-     * still being found.
+     * place on: all of them in the order they were taken, whichever folder
+     * they are in; those taken at the same moment in the order the folders
+     * list them. They are there once every one is dated, which is quick
+     * after the first time, the dates being kept.
      *
-     * @param found    how many have been found so far
+     * @param found    how many have been found and dated so far
      * @param complete whether the slideshow is ready and there are no more
      */
     record Page(List<String> photos, int next, boolean complete, int found) {
@@ -329,8 +329,12 @@ final class Photos {
     record Found(String relative, Path path, long size, long lastModified) {
     }
 
-    /** The photographs in the order they were taken; the order they were found among equals. */
-    private List<String> dated(List<Found> photos) {
+    /** A photograph found, with when it was taken. */
+    record Dated(String relative, long taken) {
+    }
+
+    /** The photographs with when each was taken, in the order they were found. */
+    private List<Dated> dated(List<Found> photos) {
         long[] taken = new long[photos.size()];
         Semaphore reading = new Semaphore(DATES_AT_ONCE);
         List<Thread> readers = new ArrayList<>();
@@ -354,17 +358,11 @@ final class Photos {
                 break;
             }
         }
-        return ordered(photos, taken);
-    }
-
-    /** Sorted by when taken; a stable sort, so photographs of the same moment keep their folders' order. */
-    static List<String> ordered(List<Found> photos, long[] taken) {
-        List<Integer> order = new ArrayList<>();
+        List<Dated> dated = new ArrayList<>();
         for (int i = 0; i < photos.size(); i++) {
-            order.add(i);
+            dated.add(new Dated(photos.get(i).relative(), taken[i]));
         }
-        order.sort(Comparator.comparingLong(i -> taken[i]));
-        return order.stream().map(i -> photos.get(i).relative()).toList();
+        return dated;
     }
 
     /** A folder's own photographs, then its folders', in the order the listing shows them. */
@@ -392,10 +390,11 @@ final class Photos {
         return base.relativize(photo).toString().replace('\\', '/');
     }
 
-    /** One folder's photographs being gathered, then put in order. */
+    /** A slideshow's photographs being gathered, then put in the order they were taken. */
     private static final class Walk {
 
-        private final List<String> ordered = new ArrayList<>();
+        private final List<Dated> gathered = new ArrayList<>();
+        private List<String> ordered = List.of();
         private final Instant started;
         private Instant finished;
 
@@ -405,20 +404,24 @@ final class Photos {
 
         /** As many of one folder's photographs as there is still room for. */
         synchronized List<Found> room(List<Found> photos) {
-            return photos.subList(0, Math.max(0, Math.min(photos.size(), MOST - ordered.size())));
+            return photos.subList(0, Math.max(0, Math.min(photos.size(), MOST - gathered.size())));
         }
 
-        /** Adds one folder's photographs, in order; false once the slideshow is full. */
-        synchronized boolean add(List<String> photos) {
-            ordered.addAll(photos);
-            return ordered.size() < MOST;
+        /** Adds one folder's photographs; false once the slideshow is full. */
+        synchronized boolean add(List<Dated> photos) {
+            gathered.addAll(photos);
+            return gathered.size() < MOST;
         }
 
         synchronized boolean full() {
-            return ordered.size() >= MOST;
+            return gathered.size() >= MOST;
         }
 
+        /** All are found: they are put in the order taken, those of the same moment as they were found. */
         synchronized void finish(Instant at) {
+            List<Dated> sorted = new ArrayList<>(gathered);
+            sorted.sort(Comparator.comparingLong(Dated::taken));
+            ordered = sorted.stream().map(Dated::relative).toList();
             finished = at;
         }
 
@@ -427,6 +430,9 @@ final class Photos {
         }
 
         synchronized Page page(int from, int count) {
+            if (finished == null) {
+                return new Page(List.of(), from, false, gathered.size());
+            }
             int to = Math.min(ordered.size(), from + count);
             List<String> photos = from >= to ? List.of() : List.copyOf(ordered.subList(from, to));
             return new Page(photos, Math.max(from, to), finished != null && to >= ordered.size(), ordered.size());
