@@ -26,6 +26,8 @@ public final class ServerMain {
     }
 
     public static void main(String[] args) throws InterruptedException {
+        // Before anything touches the network: the selector reads one of these.
+        LauncherOptions.applyWhenNative();
         Path configFile = TvSettings.defaultFile();
         for (int i = 0; i < args.length; i++) {
             if (args[i].equals("--config") && i + 1 < args.length) {

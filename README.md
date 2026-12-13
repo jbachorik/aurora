@@ -857,6 +857,27 @@ application uses; resume positions are stored in `history.json`, which the
 application reads and preserves. There is no authentication: it is meant for
 a home network.
 
+#### As a single executable
+
+The server can also be built with GraalVM's `native-image` into one file that
+needs no JDK, starts in milliseconds and runs in about 30 MB:
+
+```bash
+GRAALVM_HOME=/path/to/graalvm-jdk-25 ./gradlew :server:nativeCompile
+server/build/native/nativeCompile/aurora-tv-server --config tv.json
+```
+
+Only this task needs GraalVM (for JDK 25, Community edition is enough); the
+rest of the build keeps its own JDK. On Windows `native-image` also needs the
+Visual Studio C++ build tools. The executable runs only on the OS and CPU it
+was built on.
+
+A native executable has no `java` launcher, so it applies the `-D` settings
+from `JDK_JAVA_OPTIONS` itself — on a machine where Unix-domain sockets cannot
+be created in the temporary folder, `-Djdk.net.unixdomain.tmpdir=<short folder>`
+there is what lets the server start. `-D` options can also be given on its
+command line.
+
 ### The ingest tool
 
 ```bash
