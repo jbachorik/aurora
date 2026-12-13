@@ -67,16 +67,30 @@ public record TvSettings(
      * @param cacheMegabytes   how much room they may take; past it the copies
      *                         looked at longest ago go
      * @param slideshowSeconds how long a slideshow shows each photograph
+     * @param describe         whether Ollama's vision model writes a line about
+     *                         each photograph shown, where Ollama is set up
+     * @param places           whether a photograph's GPS position is named,
+     *                         from a list of towns kept on the server's disk
+     * @param placesUrl        where that list is downloaded from, once
      */
-    public record Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds) {
+    public record Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds,
+            boolean describe, boolean places, String placesUrl) {
 
         public static final long DEFAULT_CACHE_MEGABYTES = 2048;
         public static final int DEFAULT_SLIDESHOW_SECONDS = 8;
+        /** GeoNames' places of a thousand people or more, free under CC BY 4.0. */
+        public static final String DEFAULT_PLACES_URL = "https://download.geonames.org/export/dump/cities1000.zip";
         static final String DEFAULT_CACHE_FOLDER = "photo-cache";
 
         public Photos {
             cacheMegabytes = Math.max(16, cacheMegabytes);
             slideshowSeconds = Math.clamp(slideshowSeconds, 2, 120);
+            placesUrl = placesUrl == null || placesUrl.isBlank() ? DEFAULT_PLACES_URL : placesUrl;
+        }
+
+        /** Descriptions and places on, from GeoNames. */
+        public Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds) {
+            this(cacheDirectory, cacheMegabytes, slideshowSeconds, true, true, DEFAULT_PLACES_URL);
         }
     }
 
@@ -383,7 +397,10 @@ public record TvSettings(
                 Math.round(number(document, "cacheMegabytes").filter(value -> value > 0)
                         .orElse((double) Photos.DEFAULT_CACHE_MEGABYTES)),
                 (int) Math.round(number(document, "slideshowSeconds").filter(value -> value > 0)
-                        .orElse((double) Photos.DEFAULT_SLIDESHOW_SECONDS)));
+                        .orElse((double) Photos.DEFAULT_SLIDESHOW_SECONDS)),
+                flag(document, "describe").orElse(true),
+                flag(document, "places").orElse(true),
+                document.nonBlankString("placesUrl").orElse(Photos.DEFAULT_PLACES_URL));
     }
 
     /**
@@ -473,6 +490,9 @@ public record TvSettings(
         photoMembers.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
         photoMembers.put("cacheMegabytes", new JsonNumber(photos.cacheMegabytes()));
         photoMembers.put("cacheDirectory", new JsonString(photos.cacheDirectory().toString()));
+        photoMembers.put("describe", new JsonBoolean(photos.describe()));
+        photoMembers.put("places", new JsonBoolean(photos.places()));
+        photoMembers.put("placesUrl", new JsonString(photos.placesUrl()));
         document.put("photos", new JsonObject(photoMembers));
         return new JsonObject(document);
     }
@@ -588,6 +608,12 @@ public record TvSettings(
             }
         }
         return values;
+    }
+
+    private static Optional<Boolean> flag(JsonObject document, String key) {
+        return document.get(key).flatMap(value -> value instanceof JsonBoolean(boolean on)
+                ? Optional.of(on)
+                : Optional.<Boolean>empty());
     }
 
     private static Optional<Double> number(JsonObject document, String key) {

@@ -17,7 +17,7 @@ import mediacenter.json.JsonException;
 import mediacenter.json.JsonValue;
 import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
-import mediacenter.media.ExifDate;
+import mediacenter.media.ExifFacts;
 
 /**
  * When photographs were taken, read once and kept on the server's disk: a
@@ -46,7 +46,7 @@ final class PhotoDates {
         if (kept != null) {
             return kept;
         }
-        long taken = ExifDate.taken(photo)
+        long taken = ExifFacts.taken(photo)
                 .map(date -> date.atZone(zone).toInstant().toEpochMilli())
                 .orElse(lastModified);
         known.put(key, taken);
