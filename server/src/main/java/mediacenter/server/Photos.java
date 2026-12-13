@@ -186,6 +186,10 @@ final class Photos {
         String key = photo + "|" + attributes.size() + "|" + modified;
         long taken = dates.taken(photo, attributes.size(), modified);
         Optional<String> place = notes.place(photo, key);
+        if (place.isPresent()) {
+            // Where it was taken is known exactly: that is said, and no line is written by the model.
+            return Optional.of(new About(taken, place, Optional.empty(), false));
+        }
         PhotoNotes.Description description = describe
                 ? notes.description(photo, key, () -> known(photo, place, taken))
                 : new PhotoNotes.Description(notes.written(key), false);
