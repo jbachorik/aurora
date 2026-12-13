@@ -248,6 +248,61 @@
         var index = 0;
         folder.entries.forEach(function (entry, i) { if (entry.name === focusedName) { index = i; } });
         focus(index, true);
+        prefetchArt(folder, index);
+    }
+
+    // A folder's pictures are fetched as soon as it is shown, nearest the
+    // focus first and a few at a time, so that moving onto a line shows its
+    // picture at once: the browser keeps them, as the server allows, for an
+    // hour. A picture fetched once is not asked for again.
+    var ART_AT_ONCE = 4;
+    var ART_RETRY_MS = 2000;
+    var fetchedArt = {};
+    var fetchingArt = {};
+    var artQueue = { path: null, waiting: [], running: 0 };
+    function prefetchArt(folder, from) {
+        var wanted = [];
+        folder.entries.forEach(function (entry, i) {
+            // A file whose story is shown has no picture on show.
+            if (entry.art && !description(entry) && !fetchedArt[entry.art] && !fetchingArt[entry.art]) {
+                wanted.push({ url: entry.art, distance: Math.abs(i - from), tries: 0 });
+            }
+        });
+        wanted.sort(function (a, b) { return a.distance - b.distance; });
+        artQueue.path = folder.path;
+        artQueue.waiting = wanted;
+        nextArt();
+    }
+
+    function nextArt() {
+        while (artQueue.running < ART_AT_ONCE && artQueue.waiting.length) {
+            fetchArt(artQueue.waiting.shift(), artQueue.path);
+        }
+    }
+
+    function fetchArt(item, path) {
+        if (fetchedArt[item.url] || fetchingArt[item.url]) { return; }
+        artQueue.running++;
+        fetchingArt[item.url] = true;
+        function done(retry) {
+            artQueue.running--;
+            delete fetchingArt[item.url];
+            if (!retry) {
+                fetchedArt[item.url] = true;
+            } else if (item.tries < 1 && artQueue.path === path) {
+                // A folder still being read answers "later"; one more try.
+                item.tries++;
+                setTimeout(function () {
+                    if (artQueue.path === path) { artQueue.waiting.push(item); nextArt(); }
+                }, ART_RETRY_MS);
+            }
+            nextArt();
+        }
+        // Fetched rather than loaded as a picture, to tell "none" from
+        // "later"; the browser keeps it the same way for the picture to use.
+        fetch(item.url)
+            .then(function (response) { return response.blob().then(function () { done(response.status === 503); }); })
+            .catch(function () { done(true); });
     }
 
     // Rows moving under a still pointer (the list scrolling to the focus) is
