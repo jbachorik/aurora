@@ -911,7 +911,18 @@ ffmpeg's output: nothing is written.
 Episodes of a series TMDB identified show their names alone, as "Pilot", with
 "Season 1, episode 1" and their own stories beside the list. A season is
 fetched once, when one of its episodes is first listed, and kept under
-`scraped/episodes/`.
+`scraped/episodes/`. Where TMDB has no English name for an episode, only
+"Episode 40", the name in the series' own language is used.
+
+Where a file's name does not find its episode, the whole series is lined up
+with TMDB's episode list, once, in the background, and kept under
+`scraped/alignments/`. Seasons the disk numbers differently but holds alike
+(as many, with as many episodes each, in order) take TMDB's numbers. Otherwise
+the files whose names found their episodes anchor the rest: between two
+anchors, files and episodes pair off in order where there are as many of each,
+and where there are not, the Ollama model is asked to pair them by their
+titles. It is asked only where TMDB names the episodes, and again only when
+the files or TMDB's list change.
 
 The settings page's Scraping tab counts what the language models were asked:
 requests and tokens per service and model, kept in `model-usage.json` in the

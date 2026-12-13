@@ -26,6 +26,7 @@ import mediacenter.json.Json;
 import mediacenter.json.JsonException;
 import mediacenter.json.JsonValue;
 import mediacenter.json.JsonValue.JsonArray;
+import mediacenter.json.JsonValue.JsonBoolean;
 import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
@@ -82,13 +83,56 @@ final class EpisodeGuide {
                 known = kept.get();
                 seasons.put(key, known);
             }
-            if (kept.isEmpty() || isOld(file)) {
+            if (kept.isEmpty() || isOld(file) || !isNamed(file)) {
                 fetchLater(key, file, seriesId, season);
                 // A fetch that is already done is as good as a kept season.
                 known = seasons.getOrDefault(key, known);
             }
         }
         return known == null ? Optional.empty() : Optional.ofNullable(known.get(episode));
+    }
+
+    /**
+     * A season, fetched now if it is not at hand: for work in the background,
+     * which may wait.
+     */
+    Optional<List<EpisodeDetails>> seasonNow(long seriesId, int season) {
+        String key = seriesId + "-s" + season;
+        Path file = folder.resolve(key + ".json");
+        Map<Integer, EpisodeDetails> known = seasons.get(key);
+        if (known == null) {
+            known = read(file, season).orElse(null);
+        }
+        if (known == null || isOld(file) || !isNamed(file)) {
+            Optional<List<EpisodeDetails>> fetched = fetch.apply(seriesId, season);
+            if (fetched.isPresent()) {
+                Map<Integer, EpisodeDetails> byNumber = new LinkedHashMap<>();
+                fetched.get().forEach(details -> byNumber.put(details.episode(), details));
+                write(file, fetched.get());
+                known = byNumber;
+            }
+        }
+        if (known == null) {
+            return Optional.empty();
+        }
+        seasons.put(key, known);
+        return Optional.of(List.copyOf(known.values()));
+    }
+
+    /** How many episodes each season has, fetched now if not at hand. */
+    Optional<Map<Integer, Integer>> seasonSizesNow(long seriesId) {
+        Map<Integer, Integer> known = sizes.get(seriesId);
+        if (known != null) {
+            return Optional.of(known);
+        }
+        Path file = folder.resolve(seriesId + "-seasons.json");
+        Optional<Map<Integer, Integer>> found = readSizes(file).filter(kept -> !isOld(file))
+                .or(() -> fetchSizes.apply(seriesId).map(fetched -> {
+                    writeSizes(file, fetched);
+                    return fetched;
+                }));
+        found.ifPresent(present -> sizes.put(seriesId, present));
+        return found;
     }
 
     /**
@@ -185,6 +229,18 @@ final class EpisodeGuide {
         }
     }
 
+    /**
+     * Whether a kept season was fetched with names in the series' own language
+     * where English has only placeholders; one kept before is fetched again.
+     */
+    private static boolean isNamed(Path file) {
+        try {
+            return Json.parseObject(Files.readString(file, StandardCharsets.UTF_8)).booleanValue("named", false);
+        } catch (IOException | JsonException | RuntimeException e) {
+            return false;
+        }
+    }
+
     private static boolean isOld(Path file) {
         try {
             return Files.getLastModifiedTime(file).toInstant().isBefore(Instant.now().minus(KEPT_FOR));
@@ -223,10 +279,11 @@ final class EpisodeGuide {
             details.overview().ifPresent(overview -> item.put("overview", new JsonString(overview)));
             items.add(new JsonObject(item));
         }
-        keep(file, new JsonObject(Map.of("episodes", new JsonArray(items))));
+        keep(file, new JsonObject(Map.of("episodes", new JsonArray(items), "named", new JsonBoolean(true))));
     }
 
-    private static void keep(Path file, JsonObject document) {
+    /** One writer at a time: a season fetched in the background and on demand at once is kept once. */
+    private static synchronized void keep(Path file, JsonObject document) {
         try {
             Files.createDirectories(file.getParent());
             Path partial = file.resolveSibling(file.getFileName() + ".part");

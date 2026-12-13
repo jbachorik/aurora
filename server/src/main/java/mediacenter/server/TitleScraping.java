@@ -17,6 +17,7 @@ import mediacenter.scrape.EpisodeDetails;
 import mediacenter.scrape.EpisodeTags;
 import mediacenter.scrape.JevMatchReferee;
 import mediacenter.scrape.MatchReferee;
+import mediacenter.scrape.OllamaTitleService;
 import mediacenter.scrape.MediaDurationProbe;
 import mediacenter.scrape.ScrapeLocations;
 import mediacenter.scrape.ScrapeService;
@@ -42,6 +43,9 @@ final class TitleScraping implements AutoCloseable {
     /** Where seasons' episodes are kept, inside the scraped folder. */
     static final String EPISODES_FOLDER = "episodes";
 
+    /** Where series' videos lined up with TMDB's episodes are kept, inside the scraped folder. */
+    static final String ALIGNMENTS_FOLDER = "alignments";
+
     /** The models' use, beside the scraped folder in the state folder. */
     static final String USAGE_FILE = "model-usage.json";
 
@@ -53,6 +57,7 @@ final class TitleScraping implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ScrapeService service;
     private final EpisodeGuide episodes;
+    private final SeriesAlignment alignments;
     private final UsageLedger usage;
 
     /**
@@ -78,8 +83,11 @@ final class TitleScraping implements AutoCloseable {
                 usage);
         Optional<TmdbClient> tmdb = this.settings.services().tmdbApiKey().map(TmdbClient::new);
         this.episodes = new EpisodeGuide(settings.stateDirectory().resolve(FOLDER_NAME).resolve(EPISODES_FOLDER),
-                (series, season) -> tmdb.flatMap(client -> client.seasonEpisodes(series, season)),
+                (series, season) -> tmdb.flatMap(client -> client.namedSeasonEpisodes(series, season)),
                 series -> tmdb.flatMap(client -> client.episodesPerSeason(series)), executor);
+        this.alignments = new SeriesAlignment(
+                settings.stateDirectory().resolve(FOLDER_NAME).resolve(ALIGNMENTS_FOLDER),
+                episodes, executor, this::judge);
     }
 
     /**
@@ -107,6 +115,7 @@ final class TitleScraping implements AutoCloseable {
         }
         Optional<ScrapedMetadata> series = Optional.empty();
         Optional<Integer> folderSeason = Optional.empty();
+        Path seriesFolder = null;
         Path folder = video.getParent();
         for (int depth = 0; depth < SERIES_DEPTH && folder != null && folder.getFileName() != null; depth++) {
             Optional<Integer> named = SeriesEvidenceCollector.seasonWithin(folder.getFileName().toString());
@@ -116,8 +125,10 @@ final class TitleScraping implements AutoCloseable {
                 // to the series above it, and its season counts.
                 Optional<ScrapedMetadata> above = folder.getParent() == null ? Optional.empty()
                         : folder(rootType, folder.getParent());
+                seriesFolder = folder;
                 if (named.isPresent() && above.isPresent()) {
                     series = above;
+                    seriesFolder = folder.getParent();
                     folderSeason = folderSeason.or(() -> named);
                 }
                 break;
@@ -138,26 +149,60 @@ final class TitleScraping implements AutoCloseable {
             return new EpisodeLookup(best, List.of(), titles);
         }
         long id = series.get().providerId();
-        for (EpisodeOrder.Position position : positions) {
+        // The series lined up as a whole knows better than one name: it may
+        // have found the disk numbering TMDB's seasons differently.
+        Path inSeries = seriesFolder;
+        Optional<EpisodeDetails> aligned = alignments.placed(inSeries, video)
+                .flatMap(place -> episodes.episode(id, place[0], place[1]));
+        if (aligned.isPresent()) {
+            return new EpisodeLookup(
+                    Optional.of(new EpisodeOrder.Position(aligned.get().season(), aligned.get().episode())),
+                    List.of(aligned.get()), titles);
+        }
+        Optional<EpisodeLookup> own = ownReading(id, name, folderSeason, titles);
+        if (own.isPresent()) {
+            return own.get();
+        }
+        alignments.request(inSeries, id, (other, season) ->
+                ownReading(id, other.getFileName().toString(), season, titles)
+                        .flatMap(EpisodeLookup::position)
+                        .map(position -> new int[] {position.season(), position.episode()}));
+        return new EpisodeLookup(best, List.of(), titles);
+    }
+
+    /** The episode a video's own name finds in the guide, if it finds one. */
+    private Optional<EpisodeLookup> ownReading(long id, String name, Optional<Integer> folderSeason,
+            List<String> titles) {
+        for (EpisodeOrder.Position position : EpisodeReading.positions(name, folderSeason)) {
             Optional<EpisodeDetails> first = episodes.episode(id, position.season(), position.episode());
             if (first.isPresent()) {
                 List<EpisodeDetails> found = new ArrayList<>(List.of(first.get()));
                 EpisodeTags.secondEpisode(name)
                         .flatMap(second -> episodes.episode(id, position.season(), second))
                         .ifPresent(found::add);
-                return new EpisodeLookup(Optional.of(position), found, titles);
+                return Optional.of(new EpisodeLookup(Optional.of(position), found, titles));
             }
         }
         // A number no season holds may count from the series' first episode.
         for (int number : EpisodeReading.runningNumbers(name)) {
             Optional<EpisodeDetails> counted = episodes.counted(id, number);
             if (counted.isPresent()) {
-                return new EpisodeLookup(
+                return Optional.of(new EpisodeLookup(
                         Optional.of(new EpisodeOrder.Position(counted.get().season(), counted.get().episode())),
-                        List.of(counted.get()), titles);
+                        List.of(counted.get()), titles));
             }
         }
-        return new EpisodeLookup(best, List.of(), titles);
+        return Optional.empty();
+    }
+
+    /** The judge for stretches of a series that do not pair off: the language model, where one is set up. */
+    private EpisodeAlignment.Judge judge() {
+        ScraperSettings services = settings.services();
+        if (!services.ollamaConfigured()) {
+            return EpisodeAlignment.Judge.NONE;
+        }
+        return SeriesAlignment.askingModel(new OllamaTitleService(
+                services.ollamaEndpoint(), services.ollamaApiKey(), services.ollamaModel(), usage));
     }
 
     /** Offers a folder of a root to be identified, if the root says what its folders hold. */
