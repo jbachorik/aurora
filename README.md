@@ -838,6 +838,12 @@ folders are on disk and lets a television's browser play the files directly.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up.
 
+The television's browser passes the remote's keys, Back included, to the page
+only in full screen, so on a television the page goes full screen at the first
+key press. Back also works if full screen is left: playing a film or opening a
+dialog adds an entry to the browser's history, and the browser's own Back
+closes it.
+
 A file is offered for playing when it is an MP4 with H.264 or HEVC video, AAC
 audio and its index in front; every other video is listed, greyed, as not
 converted — or as "convert & play" when converting on demand is switched on

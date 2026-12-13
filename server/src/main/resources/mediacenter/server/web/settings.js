@@ -92,9 +92,25 @@
     var leaveWarned = false;
 
     // A television's browser gets the television's type size.
-    if (/SMART-TV|Tizen|Web0S|webOS|HbbTV|BRAVIA|NetCast/i.test(navigator.userAgent)) {
+    var ON_TELEVISION = /SMART-TV|Tizen|Web0S|webOS|HbbTV|BRAVIA|NetCast/i.test(navigator.userAgent);
+    if (ON_TELEVISION) {
         document.body.classList.add('tv');
     }
+
+    // A television's browser hands the remote's keys to the page only while
+    // it is full screen, which a page may ask for only in answer to a key or
+    // a click: the first one does it, as on the library page.
+    function fullScreen() {
+        if (!ON_TELEVISION || document.fullscreenElement || document.webkitFullscreenElement) { return; }
+        var root = document.documentElement;
+        var request = root.requestFullscreen || root.webkitRequestFullscreen || root.webkitRequestFullScreen;
+        if (!request) { return; }
+        try {
+            var asked = request.call(root);
+            if (asked && asked.catch) { asked.catch(function () { /* refused */ }); }
+        } catch (ignored) { /* refused */ }
+    }
+    document.addEventListener('click', fullScreen);
 
     function element(tag, className, text) {
         var node = document.createElement(tag);
@@ -369,7 +385,7 @@
         var code = event.keyCode;
         var active = document.activeElement;
         var back = code === KEY.TIZEN_BACK || code === KEY.ESCAPE || code === KEY.BACKSPACE;
-        if (!back) { leaveWarned = false; }
+        if (!back) { leaveWarned = false; fullScreen(); }
 
         if (editing) {
             // Typing: the field keeps its keys, except those that end typing.

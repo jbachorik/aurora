@@ -78,6 +78,63 @@
         el.status.className = isError ? 'error' : '';
     }
 
+    // -- full screen ---------------------------------------------------------------
+
+    // A television's browser hands the remote's keys, Back above all, to the
+    // page only while the page is full screen; and a page may ask for full
+    // screen only in answer to a key or a click. So the first key does it.
+    // A computer's browser is left as it is.
+    var ON_TELEVISION = /SMART-TV|Tizen|Web0S|webOS|HbbTV|BRAVIA|NetCast/i.test(navigator.userAgent);
+
+    function fullScreen() {
+        if (!ON_TELEVISION || document.fullscreenElement || document.webkitFullscreenElement) { return; }
+        var root = document.documentElement;
+        var request = root.requestFullscreen || root.webkitRequestFullscreen || root.webkitRequestFullScreen;
+        if (!request) { return; }
+        try {
+            var asked = request.call(root);
+            if (asked && asked.catch) { asked.catch(function () { /* refused: the keys still move */ }); }
+        } catch (ignored) { /* refused */ }
+    }
+
+    // -- Back through the browser's history ----------------------------------------
+
+    // Where the browser keeps Back for itself, it goes back in its history. A
+    // folder is a history entry of its own; the player and a dialog get one
+    // too while they are open, so that Back closes them rather than leaving.
+    var layer = { open: false, skipPop: false };
+
+    function openLayer() {
+        if (layer.open) { return; }
+        layer.open = true;
+        try { history.pushState({ auroraLayer: true }, '', location.href); } catch (ignored) { layer.open = false; }
+    }
+
+    /** Gives the entry back once neither the player nor a dialog is open; later, as one may follow another. */
+    function releaseLayer() {
+        setTimeout(function () {
+            if (!layer.open || state.playing || state.dialog) { return; }
+            layer.open = false;
+            if (history.state && history.state.auroraLayer) {
+                layer.skipPop = true;
+                history.back();
+            }
+        }, 0);
+    }
+
+    window.addEventListener('popstate', function () {
+        if (layer.skipPop) { layer.skipPop = false; return; }
+        if (!layer.open) { return; }
+        // The browser's Back took the entry away: close what was open.
+        layer.open = false;
+        if (state.dialog) {
+            if (state.waiting) { stopWaiting(); } else { cancelDialog(); }
+        } else if (state.playing) {
+            stop(false);
+        }
+        if (state.playing || state.dialog) { openLayer(); }
+    });
+
     // -- loading a folder ----------------------------------------------------------
 
     function pathFromHash() {
@@ -380,8 +437,9 @@
 
     // -- the resume question ----------------------------------------------------------
 
-    function ask(title, options) {
-        state.dialog = { options: options, focus: 0 };
+    function ask(title, options, onCancel) {
+        openLayer();
+        state.dialog = { options: options, focus: 0, onCancel: onCancel };
         el['dialog-title'].textContent = title;
         el['dialog-options'].innerHTML = '';
         options.forEach(function (option, index) {
@@ -397,6 +455,14 @@
     function closeDialog() {
         state.dialog = null;
         el.dialog.hidden = true;
+        releaseLayer();
+    }
+
+    /** Back on a dialog: closed, and told so when it wants to be. */
+    function cancelDialog() {
+        var onCancel = state.dialog && state.dialog.onCancel;
+        closeDialog();
+        if (onCancel) { onCancel(); }
     }
 
     function dialogKey(code) {
@@ -411,7 +477,7 @@
             closeDialog();
             option.run();
         } else if (isBack(code)) {
-            closeDialog();
+            cancelDialog();
         }
     }
 
@@ -421,6 +487,7 @@
     var overlayTimer = null;
 
     function play(entry, from) {
+        openLayer();
         state.playing = entry;
         state.lastReported = from;
         el['overlay-title'].textContent = entry.title;
@@ -470,6 +537,7 @@
         video.removeAttribute('src');
         video.load();
         el.player.hidden = true;
+        releaseLayer();
         // The listing now has a new resume point or a watched mark to show.
         setTimeout(function () { load(state.path, true); }, 300);
     }
@@ -565,6 +633,7 @@
         var code = event.keyCode;
         var handled = Object.keys(KEY).some(function (name) { return KEY[name] === code; });
         if (!handled) { return; }
+        if (!isBack(code)) { fullScreen(); }
         // Back must never leave the page: at the top of the library it does nothing.
         event.preventDefault();
         if (state.dialog) {
@@ -582,6 +651,8 @@
                 .forEach(function (name) { tizen.tvinputdevice.registerKey(name); });
         }
     } catch (ignored) { /* not a Tizen application */ }
+
+    document.addEventListener('click', fullScreen);
 
     window.addEventListener('hashchange', function () { load(pathFromHash(), false); });
     window.addEventListener('pagehide', function () { if (state.playing) { report(video.currentTime); } });
