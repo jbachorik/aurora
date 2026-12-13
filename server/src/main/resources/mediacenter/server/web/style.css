@@ -103,6 +103,9 @@ aside { width: 24vw; flex: none; display: flex; flex-direction: column; }
     display: flex; align-items: center; justify-content: center;
 }
 #poster img { width: 100%; height: 100%; object-fit: contain; display: none; }
+/* A file's story, where a folder shows its poster. */
+#poster-text { display: none; align-self: stretch; padding: 1.6vw; overflow: hidden;
+  font-size: 1.3vw; line-height: 1.55; color: var(--mc-text); }
 #detail-name { margin-top: 1vw; font-size: 1.5vw; overflow-wrap: anywhere; }
 #detail-meta { margin-top: 0.4vw; color: var(--mc-text-dim); font-size: 1.2vw; }
 /* What scraping learned about the title: a few lines, cut short where it runs on. */

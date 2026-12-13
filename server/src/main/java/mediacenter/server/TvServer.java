@@ -326,6 +326,13 @@ public final class TvServer implements AutoCloseable {
             listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
             MediaRootType rootType = library.rootOf(location.relative()).map(MediaRoot::type)
                     .orElse(MediaRootType.GENERAL);
+            // What the folder is about, for the episodes in it: its own story,
+            // or for a season folder, the series' above it.
+            Path parentFolder = location.path().getParent();
+            scraping.folder(rootType, location.path())
+                    .or(() -> parentFolder == null ? Optional.empty() : scraping.folder(rootType, parentFolder))
+                    .flatMap(ScrapedMetadata::overview)
+                    .ifPresent(overview -> body.put("overview", new JsonString(overview)));
             // The folders above, within the root: their names echoed at the front
             // of a row say nothing the page does not already show.
             List<String> segments = List.of(location.relative().split("/"));

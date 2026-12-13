@@ -23,7 +23,7 @@
     var SEEK_FORWARD_SECONDS = 30;
 
     var el = {};
-    ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'status', 'dialog',
+    ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
         'bar-fill', 'overlay-time', 'toast'].forEach(function (id) {
         el[id] = document.getElementById(id);
@@ -362,6 +362,7 @@
             el['detail-meta'].textContent = '';
             el['detail-overview'].textContent = '';
             el['poster-image'].style.display = 'none';
+            el['poster-text'].style.display = 'none';
             return;
         }
         index = Math.max(0, Math.min(rows.length - 1, index));
@@ -374,7 +375,8 @@
         state.remembered[state.folder.path] = entry.name;
         el['detail-name'].textContent = shownName(entry);
         el['detail-meta'].textContent = describe(entry);
-        el['detail-overview'].textContent = entry.overview || '';
+        // A file's story fills the poster's place; a folder's goes below its poster.
+        el['detail-overview'].textContent = description(entry) ? '' : entry.overview || '';
         // The poster follows the focus a moment later, so holding an arrow
         // down does not ask for every poster on the way.
         clearTimeout(posterTimer);
@@ -416,9 +418,22 @@
         return parts.join('  ·  ');
     }
 
+    /** What a file is about: its own story, or the series' it is an episode of. */
+    function description(entry) {
+        if (entry.type !== 'video') { return ''; }
+        return entry.overview || (state.folder && state.folder.overview) || '';
+    }
+
     function poster(entry) {
         var image = el['poster-image'];
+        var text = description(entry);
+        el['poster-text'].textContent = text;
+        el['poster-text'].style.display = text ? 'block' : 'none';
         image.style.display = 'none';
+        if (text) {
+            image.removeAttribute('src');
+            return;
+        }
         image.onload = function () { image.style.display = 'block'; };
         image.onerror = function () { image.style.display = 'none'; };
         if (entry.art) { image.src = entry.art; } else { image.removeAttribute('src'); }

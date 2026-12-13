@@ -91,8 +91,10 @@ class ScrapedTitlesTest {
         assertArrayEquals(poster, art.body());
 
         // An episode shows its tidied name; the name on disk stays alongside.
-        JsonObject episode = Json.parseObject(get("/api/ls?path=Series/interny.2010.dvdrip").body())
-                .objectArray("entries").getFirst();
+        JsonObject folder = Json.parseObject(get("/api/ls?path=Series/interny.2010.dvdrip").body());
+        JsonObject episode = folder.objectArray("entries").getFirst();
+        // The series' story comes with its folder, for the page to show beside each episode.
+        assertEquals("Young doctors and their mentor.", folder.string("overview").orElseThrow());
         assertEquals("Interny.(01.serija).avi", episode.string("name").orElseThrow());
         assertEquals("Interny (01 serija)", episode.string("title").orElseThrow());
 
