@@ -51,7 +51,8 @@ class SoundtrackTest {
         assertTrue(soundtrack.configured());
         Soundtrack.Tracks tracks = found(soundtrack);
         assertTrue(tracks.complete());
-        assertEquals(List.of("Artist/Album/01 - One.mp3", "Artist/Album/02 - Two.FLAC", "loose.m4a"), tracks.tracks());
+        assertEquals(List.of("loose.m4a", "Artist/Album/01 - One.mp3", "Artist/Album/02 - Two.FLAC"), tracks.tracks(),
+                "a folder's own first, then its folders'");
     }
 
     @Test

@@ -1,21 +1,13 @@
 package mediacenter.server;
 
-import java.io.IOException;
-import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
-import java.util.Set;
-import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.stream.Stream;
-
-import mediacenter.media.VideoFiles;
 
 /**
  * The music played during slideshows: every track in one folder and the
@@ -25,9 +17,6 @@ import mediacenter.media.VideoFiles;
 final class Soundtrack {
 
     private static final Logger LOG = Logger.getLogger(Soundtrack.class.getName());
-
-    /** What a television's browser plays. */
-    static final Set<String> AUDIO_EXTENSIONS = Set.of("mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav");
 
     static final int DEPTH = 8;
     static final int MOST = 20_000;
@@ -69,18 +58,8 @@ final class Soundtrack {
     }
 
     private void look() {
-        List<String> tracks = List.of();
         Path base = folder.orElseThrow();
-        try (Stream<Path> files = Files.walk(base, DEPTH, FileVisitOption.FOLLOW_LINKS)) {
-            tracks = files.filter(Soundtrack::isTrack)
-                    .filter(Files::isRegularFile)
-                    .limit(MOST)
-                    .map(file -> base.relativize(file).toString().replace('\\', '/'))
-                    .sorted()
-                    .toList();
-        } catch (IOException | RuntimeException e) {
-            LOG.log(Level.WARNING, () -> "Could not look through the soundtrack folder " + base + ": " + e.getMessage());
-        }
+        List<String> tracks = MusicFiles.below(base, DEPTH, MOST, name -> false);
         List<String> result = tracks;
         LOG.info(() -> "Found " + result.size() + " tracks for slideshows in " + base);
         synchronized (this) {
@@ -92,10 +71,7 @@ final class Soundtrack {
 
     static boolean isTrack(Path file) {
         Path name = file.getFileName();
-        if (name == null || name.toString().startsWith(".")) {
-            return false;
-        }
-        return AUDIO_EXTENSIONS.contains(VideoFiles.extensionOf(name.toString()).toLowerCase(Locale.ROOT));
+        return name != null && MusicFiles.isAudioFileName(name.toString());
     }
 
     /** The file of a track, if it is one inside the folder. */

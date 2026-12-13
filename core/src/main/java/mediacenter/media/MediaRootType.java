@@ -15,6 +15,9 @@ public enum MediaRootType {
     /** Photographs: viewed full screen, one after another or as a slideshow. */
     PHOTOS("Photos"),
 
+    /** Music, by artist and album or however the folders have it, played with its covers. */
+    MUSIC("Music"),
+
     /** Anything else: plain folder browsing. */
     GENERAL("General");
 

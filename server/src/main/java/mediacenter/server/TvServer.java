@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -233,6 +234,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
         server.createContext("/api/soundtrack", guarded(this::handleSoundtrackList));
+        server.createContext("/api/tracks", guarded(this::handleTracks));
         server.createContext("/soundtrack", guarded(this::handleSoundtrack));
     }
 
@@ -290,6 +292,37 @@ public final class TvServer implements AutoCloseable {
     }
 
     static final String PLACES_FOLDER = "places";
+
+    /** How deep, and how many, "play everything in here" goes. */
+    private static final int TRACKS_DEPTH = 8;
+    private static final int MOST_TRACKS = 20_000;
+
+    /** Every track below a folder of a music root, in the order the listings show them. */
+    private void handleTracks(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        if (location.isEmpty() || !Files.isDirectory(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such folder"));
+            return;
+        }
+        String base = location.get().relative();
+        List<JsonValue> items = new ArrayList<>();
+        for (String track : MusicFiles.below(location.get().path(), TRACKS_DEPTH, MOST_TRACKS, settings::isHidden)) {
+            String path = base.isEmpty() ? track : base + "/" + track;
+            int slash = path.lastIndexOf('/');
+            String folder = slash > 0 ? path.substring(0, slash) : "";
+            Map<String, JsonValue> item = new LinkedHashMap<>();
+            item.put("path", new JsonString(path));
+            item.put("title", new JsonString(MusicFiles.title(path.substring(slash + 1), folderNames(folder))));
+            item.put("folder", new JsonString(folder));
+            item.put("art", new JsonString("/art?path=" + encode(folder)));
+            items.add(new JsonObject(item));
+        }
+        respondJson(exchange, 200, new JsonObject(Map.of("tracks", new JsonArray(items))));
+    }
 
     /** The slideshows' music: every track in the soundtrack folder, for the page to shuffle. */
     private void handleSoundtrackList(HttpExchange exchange) throws IOException {
@@ -527,6 +560,13 @@ public final class TvServer implements AutoCloseable {
                 entries.add(photoEntry(photo, Library.child(location.relative(), photo.name())));
             }
         }
+        // In a music root a folder's tracks follow its folders, with the folder's cover.
+        if (listing.isPresent() && library.rootOf(location.relative()).map(MediaRoot::type)
+                .filter(MediaRootType.MUSIC::equals).isPresent()) {
+            for (Entry track : listing.get().tracks()) {
+                entries.add(trackEntry(track, Library.child(location.relative(), track.name()), location.relative()));
+            }
+        }
         // A run of episodes: one finished leads to the next, whatever the root.
         body.put("episodes", new JsonBoolean(listing.isPresent() && EpisodeOrder.isRun(listing.get().entries().stream()
                 .filter(entry -> !entry.directory()).map(Entry::name).toList())));
@@ -603,6 +643,27 @@ public final class TvServer implements AutoCloseable {
         members.put("modified", new JsonNumber(photo.lastModified()));
         members.put("art", new JsonString("/photo?path=" + encode(childPath)
                 + "&w=" + PHOTO_PREVIEW + "&h=" + PHOTO_PREVIEW));
+        return new JsonObject(members);
+    }
+
+    /** The folders a track is in, nearest first, past the root's own name. */
+    private static List<String> folderNames(String folderPath) {
+        List<String> names = new ArrayList<>(List.of(folderPath.split("/")));
+        if (!names.isEmpty()) {
+            names.removeFirst();
+        }
+        Collections.reverse(names);
+        return names;
+    }
+
+    private static JsonObject trackEntry(Entry track, String childPath, String folderPath) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("track"));
+        members.put("name", new JsonString(track.name()));
+        members.put("title", new JsonString(MusicFiles.title(track.name(), folderNames(folderPath))));
+        members.put("path", new JsonString(childPath));
+        members.put("size", new JsonNumber(track.size()));
+        members.put("art", new JsonString("/art?path=" + encode(folderPath)));
         return new JsonObject(members);
     }
 
@@ -1035,7 +1096,7 @@ public final class TvServer implements AutoCloseable {
     }
 
     private static boolean isServable(String fileName) {
-        return VideoFiles.isVideoFileName(fileName)
+        return VideoFiles.isVideoFileName(fileName) || MusicFiles.isAudioFileName(fileName)
                 || SUBTITLE_EXTENSIONS.contains(VideoFiles.extensionOf(fileName));
     }
 
@@ -1164,8 +1225,13 @@ public final class TvServer implements AutoCloseable {
                 return Optional.empty();
             }
             // A cover in the folder wins; the poster scraping fetched comes next.
+            boolean music = library.rootOf(location.relative()).map(MediaRoot::type)
+                    .filter(MediaRootType.MUSIC::equals).isPresent();
             return Optional.of(ArtworkResolver.selectCover(own.get().fileNames()).map(location.path()::resolve)
-                    .or(() -> scraping.poster(location.path())));
+                    .or(() -> scraping.poster(location.path()))
+                    // An album's picture is often named after it: in music, any picture in the folder.
+                    .or(() -> music ? MusicFiles.anyPicture(own.get().fileNames()).map(location.path()::resolve)
+                            : Optional.empty()));
         }
         Set<String> names = siblings.get().fileNames();
         Path folder = location.path().getParent();

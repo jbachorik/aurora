@@ -218,7 +218,7 @@ final class TitleScraping implements AutoCloseable {
         switch (rootType) {
             case TV -> service.scrapeSeriesIfNeeded(folder);
             case MOVIES -> service.scrapeMovieIfNeeded(folder);
-            case GENERAL, PHOTOS -> { }
+            case GENERAL, PHOTOS, MUSIC -> { }
         }
     }
 
@@ -227,7 +227,7 @@ final class TitleScraping implements AutoCloseable {
         return switch (rootType) {
             case TV -> service.seriesStore().load(folder);
             case MOVIES -> service.movieStore().load(folder);
-            case GENERAL, PHOTOS -> Optional.empty();
+            case GENERAL, PHOTOS, MUSIC -> Optional.empty();
         };
     }
 
