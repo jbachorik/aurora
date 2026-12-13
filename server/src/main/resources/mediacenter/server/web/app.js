@@ -27,7 +27,8 @@
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
         'bar-fill', 'overlay-time', 'toast', 'photos', 'photo-a', 'photo-b', 'photo-caption',
         'photo-about', 'photo-what', 'photo-where', 'photo-when',
-        'now-playing', 'now-art', 'now-title', 'now-where', 'now-time'].forEach(function (id) {
+        'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
+        'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics'].forEach(function (id) {
         el[id] = document.getElementById(id);
     });
 
@@ -159,7 +160,7 @@
     /** Gives the entry back once neither the player nor a dialog is open; later, as one may follow another. */
     function releaseLayer() {
         setTimeout(function () {
-            if (!layer.open || state.playing || state.dialog || state.viewing) { return; }
+            if (!layer.open || state.playing || state.dialog || state.viewing || state.musicView) { return; }
             layer.open = false;
             if (history.state && history.state.auroraLayer) {
                 layer.skipPop = true;
@@ -179,8 +180,10 @@
             stop(false);
         } else if (state.viewing) {
             closePhotos();
+        } else if (state.musicView) {
+            closeMusicView();
         }
-        if (state.playing || state.dialog || state.viewing) { openLayer(); }
+        if (state.playing || state.dialog || state.viewing || state.musicView) { openLayer(); }
     });
 
     // -- loading a folder ----------------------------------------------------------
@@ -234,6 +237,10 @@
         var focusedName = keepFocus && state.folder && state.folder.entries[state.focus]
             ? state.folder.entries[state.focus].name
             : state.remembered[folder.path];
+        // The rows the page adds itself, put back afresh each time.
+        folder.entries = folder.entries.filter(function (entry) {
+            return entry.type !== 'settings' && entry.type !== 'slideshow' && entry.type !== 'nowplaying';
+        });
         if (folder.path === '') {
             // The settings sit at the end of the top level, where the remote
             // reaches them like any folder, even while a slow share is read.
@@ -244,6 +251,10 @@
             return entry.type === 'photo' || entry.type === 'dir';
         })) {
             folder.entries = [{ type: 'slideshow', name: '\u0000slideshow', title: 'Slideshow' }].concat(folder.entries);
+        }
+        // While music plays, every folder starts with the way to it.
+        if (music) {
+            folder.entries = [{ type: 'nowplaying', name: '\u0000nowplaying', title: 'Now playing' }].concat(folder.entries);
         }
         state.folder = folder;
         setTimeout(updateScrollers, 0);
@@ -343,7 +354,7 @@
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' ? '⚙'
-            : entry.type === 'photo' ? '▣' : entry.type === 'track' ? '♪' : '▶';
+            : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
             // outside the page, or not laid out, is never fetched at all.
@@ -488,6 +499,7 @@
         if (entry.type === 'slideshow') { return 'Every photograph here and in the folders inside, one after another'; }
         if (entry.type === 'photo') { return ['Photograph', day(entry.modified), onDisk].filter(Boolean).join('  ·  '); }
         if (entry.type === 'track') { return ['Track', megabytes(entry.size), onDisk].filter(Boolean).join('  ·  '); }
+        if (entry.type === 'nowplaying') { return 'The music playing, its cover and its words'; }
         var parts = [megabytes(entry.size)];
         if (entry.episode) { parts.unshift('Season ' + entry.season + ', episode ' + entry.episode); }
         if (entry.duration) { parts.push(clock(entry.duration)); }
@@ -567,6 +579,7 @@
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
+        if (entry.type === 'nowplaying') { openMusicView(); return; }
         // In a TV root, or a folder of episodes anywhere, the next one follows.
         state.queue = state.folder.rootType === 'tv' || state.folder.episodes
             ? videosAfter(state.folder, state.focus) : [];
@@ -760,9 +773,11 @@
             audio.addEventListener('pause', nowPlaying);
             audio.addEventListener('timeupdate', nowTime);
         }
+        var started = !music.tracks.length;
         music.tracks = tracks;
         music.index = index;
         playTrack();
+        if (started && state.folder) { show(state.folder, true); }
     }
 
     function playTrack() {
@@ -770,7 +785,9 @@
         music.audio.src = '/media?path=' + encodeURIComponent(track.path);
         var playing = music.audio.play();
         if (playing && playing.catch) { playing.catch(function () { }); }
+        music.lyrics = null;
         nowPlaying();
+        if (state.musicView) { showMusicView(); }
     }
 
     /** The next or previous track; at the end of the list, the music stops. */
@@ -805,6 +822,8 @@
         audio.removeAttribute('src');
         audio.load();
         el['now-playing'].hidden = true;
+        if (state.musicView) { closeMusicView(); }
+        if (state.folder) { show(state.folder, true); }
         setTimeout(updateScrollers, 0);
     }
 
@@ -829,8 +848,129 @@
     function nowTime() {
         if (!music) { return; }
         var audio = music.audio;
-        el['now-time'].textContent = clock(audio.currentTime || 0)
-            + (isFinite(audio.duration) ? ' / ' + clock(audio.duration) : '');
+        var text = clock(audio.currentTime || 0) + (isFinite(audio.duration) ? ' / ' + clock(audio.duration) : '');
+        el['now-time'].textContent = text;
+        if (state.musicView) {
+            el['mv-time'].textContent = text;
+            el['mv-bar-fill'].style.width = isFinite(audio.duration) && audio.duration > 0
+                ? (100 * audio.currentTime / audio.duration) + '%' : '0';
+            followLyrics();
+        }
+    }
+
+    // -- now playing, full screen, with the words -----------------------------------
+
+    var LYRICS_RETRY_MS = 3000;
+
+    function openMusicView() {
+        if (!music) { return; }
+        state.musicView = true;
+        el['music-view'].hidden = false;
+        openLayer();
+        showMusicView();
+    }
+
+    function closeMusicView() {
+        state.musicView = false;
+        el['music-view'].hidden = true;
+        keepAwake(false);
+        releaseLayer();
+    }
+
+    function showMusicView() {
+        var track = music.tracks[music.index];
+        el['mv-art'].style.visibility = 'hidden';
+        el['mv-art'].onload = function () { el['mv-art'].style.visibility = ''; };
+        el['mv-art'].src = track.art;
+        el['mv-title'].textContent = track.title;
+        el['mv-where'].textContent = track.folder.split('/').slice(1).join('  ›  ');
+        // Words follow the music: the screen stays on while they do.
+        keepAwake(!music.audio.paused);
+        lyricsFor(music, music.index, 0);
+        nowTime();
+    }
+
+    function lyricsFor(playing, index, tries) {
+        var track = playing.tracks[index];
+        if (tries === 0) { lyricsNote('Looking for the words…'); }
+        var duration = isFinite(playing.audio.duration) ? Math.round(playing.audio.duration) : 0;
+        fetch('/api/lyrics?path=' + encodeURIComponent(track.path) + '&duration=' + duration)
+            .then(function (response) { return response.ok ? response.json() : { looking: false }; })
+            .then(function (found) {
+                if (music !== playing || playing.index !== index || !state.musicView) { return; }
+                if (found.looking) {
+                    if (tries < 10) { setTimeout(function () { lyricsFor(playing, index, tries + 1); }, LYRICS_RETRY_MS); }
+                    return;
+                }
+                playing.lyrics = found;
+                drawLyrics(found);
+            })
+            .catch(function () { lyricsNote('The words could not be fetched'); });
+    }
+
+    function lyricsNote(text) {
+        el['mv-lyrics'].innerHTML = '';
+        var note = document.createElement('div');
+        note.className = 'note';
+        note.textContent = text;
+        el['mv-lyrics'].appendChild(note);
+    }
+
+    function drawLyrics(found) {
+        var box = el['mv-lyrics'];
+        if (found.instrumental) { lyricsNote('Instrumental'); return; }
+        if (!(found.synced && found.synced.length) && !found.plain) { lyricsNote('No words found for this one'); return; }
+        box.innerHTML = '';
+        var pad = document.createElement('div');
+        pad.className = 'pad';
+        box.appendChild(pad);
+        if (found.synced && found.synced.length) {
+            found.synced.forEach(function (line) {
+                var node = document.createElement('div');
+                node.className = 'line';
+                node.textContent = line.text || '♪';
+                box.appendChild(node);
+            });
+        } else {
+            var text = document.createElement('div');
+            text.textContent = found.plain;
+            box.appendChild(text);
+        }
+        box.appendChild(pad.cloneNode());
+        box.scrollTop = 0;
+        followLyrics();
+    }
+
+    /** The line being sung lit, and kept in the middle. */
+    function followLyrics() {
+        var found = music && music.lyrics;
+        if (!found || !found.synced || !found.synced.length) { return; }
+        var now = music.audio.currentTime || 0;
+        var current = -1;
+        for (var i = 0; i < found.synced.length && found.synced[i].t <= now + 0.2; i++) { current = i; }
+        if (current === found.shown) { return; }
+        found.shown = current;
+        var lines = el['mv-lyrics'].querySelectorAll('.line');
+        for (var j = 0; j < lines.length; j++) { lines[j].classList.toggle('now', j === current); }
+        var line = lines[Math.max(0, current)];
+        if (line) {
+            el['mv-lyrics'].scrollTop = line.offsetTop - el['mv-lyrics'].clientHeight / 2 + line.offsetHeight / 2;
+        }
+    }
+
+    function musicViewKey(code) {
+        switch (code) {
+            case KEY.ENTER: case KEY.SPACE: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
+                musicToggle();
+                keepAwake(music && !music.audio.paused);
+                break;
+            case KEY.RIGHT: case KEY.FAST_FORWARD: musicStep(1, false); break;
+            case KEY.LEFT: case KEY.REWIND: musicStep(-1, false); break;
+            case KEY.UP: el['mv-lyrics'].scrollTop -= el['mv-lyrics'].clientHeight / 3; break;
+            case KEY.DOWN: el['mv-lyrics'].scrollTop += el['mv-lyrics'].clientHeight / 3; break;
+            case KEY.STOP: stopLibraryMusic(); break;
+            default: if (isBack(code)) { closeMusicView(); }
+        }
     }
 
     /** The media keys work on the music while the library is shown. */
@@ -1660,6 +1800,7 @@
         }
         else if (state.playing) { playerKey(code); }
         else if (state.viewing) { photoKey(code); }
+        else if (state.musicView) { musicViewKey(code); }
         else { listKey(code); }
     });
 

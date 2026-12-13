@@ -45,6 +45,16 @@
                   help: 'GeoNames\' places of a thousand people or more (CC BY 4.0), or another file in its format.' },
                 { key: 'cacheDirectory', type: 'text', label: 'Small copies folder', more: true, browse: true,
                   help: 'On this computer\'s own disk.' }
+            ] },
+            { key: 'music', title: 'Music', fields: [
+                { key: 'coverArt', type: 'bool', label: 'Look up covers for music folders without a picture',
+                  help: 'From Deezer\'s catalogue, by artist and album; kept on this computer.' },
+                { key: 'lyrics', type: 'bool', label: 'Look up lyrics',
+                  help: 'From LRCLIB, timed to the music where it has them; kept on this computer.' },
+                { key: 'smartSoundtrack', type: 'bool', label: 'Choose slideshow music to suit the photographs',
+                  help: 'Ollama\'s model labels the music once, then picks what fits each slideshow.' },
+                { key: 'coverArtUrl', type: 'text', label: 'Music catalogue', more: true },
+                { key: 'lyricsUrl', type: 'text', label: 'Lyrics service', more: true }
             ] }
         ] },
         { id: 'converting', title: 'Converting', groups: [

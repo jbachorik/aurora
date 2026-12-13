@@ -1017,6 +1017,18 @@ the bottom: Play/Pause pauses it, Rewind and Fast-forward go a track back and
 on, Stop stops it. A video pauses it; a slideshow started while it plays has
 it rather than its own soundtrack.
 
+While music plays, every folder starts with a "Now playing" row: the cover
+full size, the time, and the words, the line being sung lit and kept in the
+middle where they are timed. A music folder without a picture gets its
+album's cover, or for an artist's folder the artist's picture, from Deezer's
+catalogue (`music.coverArtUrl`, no key), matched by artist and album from the
+tracks' own tags (MP3's ID3, FLAC's Vorbis comments) or else the folders'
+names, and kept in `music-covers` in the state folder. The words come from
+[LRCLIB](https://lrclib.net) (`music.lyricsUrl`, no key), kept in `lyrics`.
+Only artist, album and track names are sent; something not found is asked
+about again after thirty days. `music.coverArt` and `music.lyrics` turn them
+off.
+
 #### Settings page
 
 Every setting in `tv.json` can also be changed at
