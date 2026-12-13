@@ -54,9 +54,10 @@ public final class ScrapeService {
     private final Executor notificationExecutor;
     private final MediaDurationProbe durationProbe;
     private final BiConsumer<Path, Path> onFileMoved;
-    private final ScrapedMetadataStore seriesStore = ScrapedMetadataStore.series();
-    private final ScrapedMetadataStore movieStore = ScrapedMetadataStore.movies();
-    private final PosterDownloader posters = new PosterDownloader();
+    private final ScrapedMetadataStore seriesStore;
+    private final ScrapedMetadataStore movieStore;
+    private final PosterDownloader posters;
+    private final Supplier<Optional<MatchReferee>> referee;
     private final LooseMovieOrganizer organizer = new LooseMovieOrganizer();
 
     /** One scrape at a time; the queue is the executor's. */
@@ -98,11 +99,43 @@ public final class ScrapeService {
             Executor notificationExecutor,
             MediaDurationProbe durationProbe,
             BiConsumer<Path, Path> onFileMoved) {
+        this(settings, backgroundExecutor, notificationExecutor, durationProbe, onFileMoved,
+                ScrapeLocations.besideMedia(), Optional::empty);
+    }
+
+    /**
+     * @param locations where what is learned is kept
+     * @param referee   the second opinion for a title the matcher would not
+     *                  settle, looked up for each title so that a changed
+     *                  setting counts at once
+     */
+    public ScrapeService(
+            Supplier<ScraperSettings> settings,
+            Executor backgroundExecutor,
+            Executor notificationExecutor,
+            MediaDurationProbe durationProbe,
+            BiConsumer<Path, Path> onFileMoved,
+            ScrapeLocations locations,
+            Supplier<Optional<MatchReferee>> referee) {
         this.settings = settings;
         this.backgroundExecutor = backgroundExecutor;
         this.notificationExecutor = notificationExecutor;
         this.durationProbe = durationProbe;
         this.onFileMoved = onFileMoved;
+        this.seriesStore = ScrapedMetadataStore.series(locations);
+        this.movieStore = ScrapedMetadataStore.movies(locations);
+        this.posters = new PosterDownloader(locations);
+        this.referee = referee;
+    }
+
+    /** Where series metadata is kept, for reading what was learned. */
+    public ScrapedMetadataStore seriesStore() {
+        return seriesStore;
+    }
+
+    /** Where movie metadata is kept, for reading what was learned. */
+    public ScrapedMetadataStore movieStore() {
+        return movieStore;
     }
 
     /** Registers the one interested party, replacing the previous one. */
@@ -281,15 +314,16 @@ public final class ScrapeService {
                         current.ollamaEndpoint(), current.ollamaApiKey(), current.ollamaModel()))
                 : Optional.empty();
         MetadataProvider provider = buildProvider(current);
+        Optional<MatchReferee> secondOpinion = referee.get();
         return switch (kind) {
             case SERIES -> new SeriesScraper(
-                    new SeriesEvidenceCollector(), ollama, provider, seriesStore, posters)
+                    new SeriesEvidenceCollector(), ollama, provider, seriesStore, posters, secondOpinion)
                     .scrape(folder)
                     .map(metadata -> new Scraped(folder, metadata))
                     .map(List::of)
                     .orElse(List.of());
             case MOVIE -> new MovieScraper(
-                    new MovieEvidenceCollector(durationProbe), ollama, provider, movieStore, posters)
+                    new MovieEvidenceCollector(durationProbe), ollama, provider, movieStore, posters, secondOpinion)
                     .scrape(folder).stream()
                     .map(identified -> new Scraped(identified.subject(), identified.metadata()))
                     .toList();

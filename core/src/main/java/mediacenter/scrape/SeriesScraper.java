@@ -44,6 +44,7 @@ public final class SeriesScraper {
     private final MetadataProvider provider;
     private final ScrapedMetadataStore store;
     private final PosterDownloader posters;
+    private final Optional<MatchReferee> referee;
 
     public SeriesScraper(
             SeriesEvidenceCollector evidenceCollector,
@@ -51,11 +52,23 @@ public final class SeriesScraper {
             MetadataProvider provider,
             ScrapedMetadataStore store,
             PosterDownloader posters) {
+        this(evidenceCollector, titleService, provider, store, posters, Optional.empty());
+    }
+
+    /** @param referee asked when the matcher settles on no candidate */
+    public SeriesScraper(
+            SeriesEvidenceCollector evidenceCollector,
+            Optional<OllamaTitleService> titleService,
+            MetadataProvider provider,
+            ScrapedMetadataStore store,
+            PosterDownloader posters,
+            Optional<MatchReferee> referee) {
         this.evidenceCollector = evidenceCollector;
         this.titleService = titleService;
         this.provider = provider;
         this.store = store;
         this.posters = posters;
+        this.referee = referee;
     }
 
     /**
@@ -101,6 +114,11 @@ public final class SeriesScraper {
         }
 
         Optional<TitleCandidate> match = SeriesMatcher.pick(evidence, guess, candidates);
+        if (match.isEmpty() && referee.isPresent()) {
+            match = referee.get().choose("series", describe(evidence, guess), found);
+            match.ifPresent(chosen -> LOG.log(Level.INFO, () -> "The decision model settled \""
+                    + evidence.folderName() + "\" as \"" + chosen.name() + "\""));
+        }
         if (match.isEmpty()) {
             LOG.log(Level.INFO, () -> "No " + provider.name() + " candidate earned \"" + evidence.folderName() + "\"");
             return Optional.empty();
@@ -124,5 +142,23 @@ public final class SeriesScraper {
         LOG.log(Level.INFO, () -> "Identified \"" + evidence.folderName() + "\" as \""
                 + series.name() + "\" (" + provider.name() + " " + series.id() + ")");
         return Optional.of(metadata);
+    }
+
+    /** What the folder shows, for the referee. */
+    static String describe(SeriesEvidence evidence, Optional<TitleGuess> guess) {
+        StringBuilder text = new StringBuilder("A folder of video files named \"")
+                .append(evidence.folderName()).append("\".");
+        if (!evidence.episodesPerSeason().isEmpty()) {
+            text.append(" Episodes on disk:");
+            evidence.episodesPerSeason().forEach((season, count) ->
+                    text.append(" season ").append(season).append(": ").append(count).append(','));
+            text.setLength(text.length() - 1);
+            text.append('.');
+        }
+        if (!evidence.sampleEpisodeNames().isEmpty()) {
+            text.append(" Some of the files: ").append(String.join("; ", evidence.sampleEpisodeNames())).append('.');
+        }
+        guess.ifPresent(titleGuess -> text.append(" Read as the title \"").append(titleGuess.title()).append("\"."));
+        return text.toString();
     }
 }

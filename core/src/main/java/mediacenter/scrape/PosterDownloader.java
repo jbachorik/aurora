@@ -5,18 +5,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import mediacenter.media.ArtworkResolver;
-import mediacenter.media.VideoFiles;
 
 /**
  * Fetches a scraped title's poster — but never over artwork already there,
@@ -35,6 +30,16 @@ final class PosterDownloader {
 
     private static final Logger LOG = Logger.getLogger(PosterDownloader.class.getName());
 
+    private final ScrapeLocations locations;
+
+    PosterDownloader() {
+        this(ScrapeLocations.besideMedia());
+    }
+
+    PosterDownloader(ScrapeLocations locations) {
+        this.locations = locations;
+    }
+
     private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -42,23 +47,12 @@ final class PosterDownloader {
 
     /** Downloads the poster into the folder unless it already shows a cover. */
     void downloadIfMissing(Path folder, String posterUrl) {
-        if (ArtworkResolver.selectCover(listFileNames(folder)).isPresent()) {
-            return;
-        }
-        download(folder.resolve("poster." + extensionOf(posterUrl)), posterUrl);
+        locations.posterTarget(folder, extensionOf(posterUrl)).ifPresent(target -> download(target, posterUrl));
     }
 
     /** Downloads one video's own poster unless it already has a sidecar image. */
     void downloadIfMissingForVideo(Path videoFile, String posterUrl) {
-        Path folder = videoFile.getParent();
-        if (folder == null) {
-            return;
-        }
-        String baseName = VideoFiles.withoutExtension(videoFile.getFileName().toString());
-        if (ArtworkResolver.selectSidecar(baseName, listFileNames(folder)).isPresent()) {
-            return;
-        }
-        download(folder.resolve(baseName + "." + extensionOf(posterUrl)), posterUrl);
+        locations.videoPosterTarget(videoFile, extensionOf(posterUrl)).ifPresent(target -> download(target, posterUrl));
     }
 
     private static String extensionOf(String posterUrl) {
@@ -87,20 +81,5 @@ final class PosterDownloader {
             // tile falls back to its generated placeholder meanwhile.
             LOG.log(Level.INFO, e, () -> "Could not download the poster for " + target);
         }
-    }
-
-    private static List<String> listFileNames(Path directory) {
-        List<String> names = new ArrayList<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
-            for (Path entry : stream) {
-                Path name = entry.getFileName();
-                if (name != null) {
-                    names.add(name.toString());
-                }
-            }
-        } catch (IOException | RuntimeException e) {
-            return List.of();
-        }
-        return names;
     }
 }

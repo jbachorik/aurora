@@ -44,6 +44,7 @@ public final class MovieScraper {
     private final MetadataProvider provider;
     private final ScrapedMetadataStore store;
     private final PosterDownloader posters;
+    private final Optional<MatchReferee> referee;
 
     /**
      * One identified film, paired with exactly what it was identified for —
@@ -59,11 +60,23 @@ public final class MovieScraper {
             MetadataProvider provider,
             ScrapedMetadataStore store,
             PosterDownloader posters) {
+        this(evidenceCollector, titleService, provider, store, posters, Optional.empty());
+    }
+
+    /** @param referee asked when the matcher settles on no candidate */
+    public MovieScraper(
+            MovieEvidenceCollector evidenceCollector,
+            Optional<OllamaTitleService> titleService,
+            MetadataProvider provider,
+            ScrapedMetadataStore store,
+            PosterDownloader posters,
+            Optional<MatchReferee> referee) {
         this.evidenceCollector = evidenceCollector;
         this.titleService = titleService;
         this.provider = provider;
         this.store = store;
         this.posters = posters;
+        this.referee = referee;
     }
 
     /**
@@ -131,6 +144,11 @@ public final class MovieScraper {
         }
 
         Optional<TitleCandidate> match = MovieMatcher.pick(evidence, guess, candidates);
+        if (match.isEmpty() && referee.isPresent()) {
+            match = referee.get().choose("film", describe(evidence, guess), found);
+            match.ifPresent(chosen -> LOG.log(Level.INFO, () -> "The decision model settled \""
+                    + evidence.videoFileName() + "\" as \"" + chosen.name() + "\""));
+        }
         if (match.isEmpty()) {
             LOG.log(Level.INFO, () ->
                     "No " + provider.name() + " candidate earned \"" + evidence.videoFileName() + "\"");
@@ -162,5 +180,16 @@ public final class MovieScraper {
         LOG.log(Level.INFO, () -> "Identified \"" + evidence.videoFileName() + "\" as \""
                 + movie.name() + "\" (" + provider.name() + " movie " + movie.id() + ")");
         return Optional.of(new Identified(subject, metadata));
+    }
+
+    /** What the folder shows, for the referee. */
+    static String describe(MovieEvidence evidence, Optional<TitleGuess> guess) {
+        StringBuilder text = new StringBuilder("A video file named \"").append(evidence.videoFileName())
+                .append("\" in a folder named \"").append(evidence.folderName()).append("\".");
+        evidence.yearHint().ifPresent(year -> text.append(" Its name mentions the year ").append(year).append('.'));
+        evidence.duration().ifPresent(duration ->
+                text.append(" It runs ").append(duration.toMinutes()).append(" minutes."));
+        guess.ifPresent(titleGuess -> text.append(" Read as the title \"").append(titleGuess.title()).append("\"."));
+        return text.toString();
     }
 }

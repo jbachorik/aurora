@@ -17,7 +17,6 @@ import mediacenter.json.JsonValue;
 import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
-import mediacenter.media.VideoFiles;
 
 /**
  * Reads and writes a scraped title's metadata file — {@code aurora-series.json}
@@ -48,19 +47,31 @@ public final class ScrapedMetadataStore {
     public static final String MOVIE_FILE_NAME = "aurora-movie.json";
 
     private final String fileName;
+    private final ScrapeLocations locations;
 
-    private ScrapedMetadataStore(String fileName) {
+    private ScrapedMetadataStore(String fileName, ScrapeLocations locations) {
         this.fileName = fileName;
+        this.locations = locations;
     }
 
     /** The store a series folder's metadata lives in. */
     public static ScrapedMetadataStore series() {
-        return new ScrapedMetadataStore(SERIES_FILE_NAME);
+        return series(ScrapeLocations.besideMedia());
     }
 
     /** The store a movie folder's metadata lives in. */
     public static ScrapedMetadataStore movies() {
-        return new ScrapedMetadataStore(MOVIE_FILE_NAME);
+        return movies(ScrapeLocations.besideMedia());
+    }
+
+    /** Series metadata, kept where the locations say. */
+    public static ScrapedMetadataStore series(ScrapeLocations locations) {
+        return new ScrapedMetadataStore(SERIES_FILE_NAME, locations);
+    }
+
+    /** Movie metadata, kept where the locations say. */
+    public static ScrapedMetadataStore movies(ScrapeLocations locations) {
+        return new ScrapedMetadataStore(MOVIE_FILE_NAME, locations);
     }
 
     /** Whether a folder already carries scraped metadata, however old. */
@@ -75,6 +86,7 @@ public final class ScrapedMetadataStore {
 
     /** Writes the metadata into the folder. Returns false when the share refused. */
     public boolean save(Path folder, ScrapedMetadata metadata) {
+        locations.prepare(folder);
         return write(metadataFile(folder), metadata);
     }
 
@@ -94,6 +106,7 @@ public final class ScrapedMetadataStore {
 
     /** Writes one video's own metadata beside it. Returns false when the share refused. */
     public boolean saveForVideo(Path videoFile, ScrapedMetadata metadata) {
+        locations.prepare(videoFile);
         return write(sidecarFile(videoFile), metadata);
     }
 
@@ -116,12 +129,11 @@ public final class ScrapedMetadataStore {
     }
 
     private Path metadataFile(Path folder) {
-        return folder.resolve(fileName);
+        return locations.metadataFile(folder, fileName);
     }
 
     private Path sidecarFile(Path videoFile) {
-        String baseName = VideoFiles.withoutExtension(videoFile.getFileName().toString());
-        return videoFile.resolveSibling(baseName + "." + fileName);
+        return locations.sidecarFile(videoFile, fileName);
     }
 
     private Optional<ScrapedMetadata> read(Path file) {
