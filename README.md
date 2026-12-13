@@ -841,6 +841,15 @@ plays, Back goes up.
 Each film and folder row has a menu: open it with its "⋯" button, the right
 arrow or a right click, and close it with the left arrow or Back.
 
+A folder's menu plays everything in it and in its folders, in order, from the
+start or from the first video not yet watched. Videos are in the order they
+are watched: where every video in a folder names its place (`S01E02`, `1x02`,
+`Episode 2`, `1. díl`, a leading `02 - `, or `201` for season 2, episode 1),
+by season and episode; otherwise by name, numbers read as numbers. In such a
+folder, and anywhere in a root of the kind `tv`, the next video follows the
+one that ends: "Up next" counts ten seconds, OK starts it at once and Back
+stops.
+
 Samsung's TV browser may use the arrows to move a pointer, with OK clicking
 whatever is under it. The page works that way too: pointing at a row selects
 it, one click opens or plays it, and the "⋯" button opens the menu. It cannot

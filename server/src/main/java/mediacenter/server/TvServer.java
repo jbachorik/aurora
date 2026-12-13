@@ -312,6 +312,9 @@ public final class TvServer implements AutoCloseable {
                         : videoEntry(entry, childPath, location, listing.get()));
             }
         }
+        // A run of episodes: one finished leads to the next, whatever the root.
+        body.put("episodes", new JsonBoolean(listing.isPresent() && EpisodeOrder.isRun(listing.get().entries().stream()
+                .filter(entry -> !entry.directory()).map(Entry::name).toList())));
         body.put("entries", new JsonArray(entries));
         return new JsonObject(body);
     }

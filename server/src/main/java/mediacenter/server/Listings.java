@@ -63,7 +63,9 @@ final class Listings implements AutoCloseable {
     }
 
     /**
-     * @param entries   sub-folders first, then videos, each sorted by name
+     * @param entries   sub-folders first, sorted by name with numbers read as
+     *                  numbers, then videos in the order they are watched
+     *                  (see {@link EpisodeOrder})
      * @param fileNames every file in the folder — what artwork and subtitle
      *                  sidecars are picked from
      * @param error     why the folder could not be read; then there are no entries
@@ -189,9 +191,6 @@ final class Listings implements AutoCloseable {
 
     // -- reading a folder --------------------------------------------------------
 
-    private static final Comparator<Entry> BY_NAME =
-            Comparator.comparing(Entry::name, String.CASE_INSENSITIVE_ORDER).thenComparing(Entry::name);
-
     /**
      * Reads one folder: one pass, one attribute read per entry.
      *
@@ -235,8 +234,9 @@ final class Listings implements AutoCloseable {
             LOG.log(Level.INFO, () -> "Could not list " + directory + ": " + e);
             return Listing.failed("This folder cannot be reached right now.");
         }
-        folders.sort(BY_NAME);
-        videos.sort(BY_NAME);
+        // "Season 2" before "Season 10"; episodes in the order they are watched.
+        folders.sort(Comparator.comparing(Entry::name, EpisodeOrder.NATURAL));
+        EpisodeOrder.sort(videos, Entry::name);
         List<Entry> entries = new ArrayList<>(folders);
         entries.addAll(videos);
         return new Listing(List.copyOf(entries), Set.copyOf(fileNames), Optional.empty());

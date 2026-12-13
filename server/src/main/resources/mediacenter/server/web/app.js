@@ -420,8 +420,9 @@
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
         if (entry.type === 'settings') { location.href = '/settings'; return; }
-        // In a TV root the next episode follows; elsewhere one video is one video.
-        state.queue = state.folder.rootType === 'tv' ? videosAfter(state.folder, state.focus) : [];
+        // In a TV root, or a folder of episodes anywhere, the next one follows.
+        state.queue = state.folder.rootType === 'tv' || state.folder.episodes
+            ? videosAfter(state.folder, state.focus) : [];
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
             if (entry.convertible) { convert(entry); } else { toast('Not converted for the television (' + entry.reason + ')'); }
