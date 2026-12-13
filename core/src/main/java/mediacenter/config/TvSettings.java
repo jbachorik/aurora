@@ -72,9 +72,11 @@ public record TvSettings(
      * @param places           whether a photograph's GPS position is named,
      *                         from a list of towns kept on the server's disk
      * @param placesUrl        where that list is downloaded from, once
+     * @param soundtrack       a folder of music played, shuffled, during
+     *                         slideshows; blank for none
      */
     public record Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds,
-            boolean describe, boolean places, String placesUrl) {
+            boolean describe, boolean places, String placesUrl, String soundtrack) {
 
         public static final long DEFAULT_CACHE_MEGABYTES = 2048;
         public static final int DEFAULT_SLIDESHOW_SECONDS = 8;
@@ -86,11 +88,17 @@ public record TvSettings(
             cacheMegabytes = Math.max(16, cacheMegabytes);
             slideshowSeconds = Math.clamp(slideshowSeconds, 2, 120);
             placesUrl = placesUrl == null || placesUrl.isBlank() ? DEFAULT_PLACES_URL : placesUrl;
+            soundtrack = soundtrack == null ? "" : soundtrack.strip();
+        }
+
+        /** The soundtrack's folder, if one is set. */
+        public Optional<Path> soundtrackFolder() {
+            return soundtrack.isEmpty() ? Optional.empty() : Optional.of(Path.of(soundtrack));
         }
 
         /** Descriptions and places on, from GeoNames. */
         public Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds) {
-            this(cacheDirectory, cacheMegabytes, slideshowSeconds, true, true, DEFAULT_PLACES_URL);
+            this(cacheDirectory, cacheMegabytes, slideshowSeconds, true, true, DEFAULT_PLACES_URL, "");
         }
     }
 
@@ -400,7 +408,8 @@ public record TvSettings(
                         .orElse((double) Photos.DEFAULT_SLIDESHOW_SECONDS)),
                 flag(document, "describe").orElse(true),
                 flag(document, "places").orElse(true),
-                document.nonBlankString("placesUrl").orElse(Photos.DEFAULT_PLACES_URL));
+                document.nonBlankString("placesUrl").orElse(Photos.DEFAULT_PLACES_URL),
+                document.nonBlankString("soundtrack").orElse(""));
     }
 
     /**
@@ -493,6 +502,7 @@ public record TvSettings(
         photoMembers.put("describe", new JsonBoolean(photos.describe()));
         photoMembers.put("places", new JsonBoolean(photos.places()));
         photoMembers.put("placesUrl", new JsonString(photos.placesUrl()));
+        photoMembers.put("soundtrack", new JsonString(photos.soundtrack()));
         document.put("photos", new JsonObject(photoMembers));
         return new JsonObject(document);
     }

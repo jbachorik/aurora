@@ -991,6 +991,11 @@ more (CC BY 4.0), downloaded once to `places` in the state folder
 (`photos.placesUrl`): the positions never leave this computer. `photos.places`
 turns it off.
 
+A slideshow can have music: `photos.soundtrack` names a folder whose tracks
+(MP3, AAC, FLAC, Ogg, Opus, WAV), and those of its folders, play shuffled
+while it runs, fading in and out, pausing with it. Down skips a track, Up
+shows the one playing. Only that folder's files are served.
+
 The television gets each photograph made for its screen: turned the right way
 up, no larger than the screen (4K at most), as a JPEG of a few hundred
 kilobytes, made when it is first asked for. The next two are made while one is

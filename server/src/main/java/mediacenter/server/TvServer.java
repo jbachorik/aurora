@@ -130,6 +130,14 @@ public final class TvServer implements AutoCloseable {
             Map.entry("js", "text/javascript; charset=utf-8"),
             Map.entry("css", "text/css; charset=utf-8"),
             Map.entry("mp4", "video/mp4"),
+            Map.entry("mp3", "audio/mpeg"),
+            Map.entry("m4a", "audio/mp4"),
+            Map.entry("aac", "audio/aac"),
+            Map.entry("flac", "audio/flac"),
+            Map.entry("ogg", "audio/ogg"),
+            Map.entry("oga", "audio/ogg"),
+            Map.entry("opus", "audio/ogg"),
+            Map.entry("wav", "audio/wav"),
             Map.entry("m3u8", "application/vnd.apple.mpegurl"),
             Map.entry("m4s", "video/iso.segment"),
             Map.entry("m4v", "video/mp4"),
@@ -158,6 +166,7 @@ public final class TvServer implements AutoCloseable {
     private final ViewingState viewing;
     private final Conversions conversions;
     private final Photos photos;
+    private final Soundtrack soundtrack;
     /** Kept to be closed with the server; tests hand in their own and have none. */
     private Optional<ConversionTools> tools = Optional.empty();
     private Optional<SettingsPage> settingsPage = Optional.empty();
@@ -201,6 +210,7 @@ public final class TvServer implements AutoCloseable {
         this.viewing = new ViewingState(settings.stateDirectory());
         this.photos = new Photos(settings.photos(), () -> tools.flatMap(ConversionTools::ffmpeg),
                 settings::isHidden, executor, Clock.systemUTC(), describer(settings), places(settings));
+        this.soundtrack = new Soundtrack(settings.photos().soundtrackFolder(), Clock.systemUTC());
         this.conversions = conversions.apply((from, to) -> {
             viewing.move(from, to);
             listings.forget(from.getParent());
@@ -222,6 +232,8 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
+        server.createContext("/api/soundtrack", guarded(this::handleSoundtrackList));
+        server.createContext("/soundtrack", guarded(this::handleSoundtrack));
     }
 
     /** The size a photograph is made for when the page does not say. */
@@ -278,6 +290,37 @@ public final class TvServer implements AutoCloseable {
     }
 
     static final String PLACES_FOLDER = "places";
+
+    /** The slideshows' music: every track in the soundtrack folder, for the page to shuffle. */
+    private void handleSoundtrackList(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Soundtrack.Tracks tracks = soundtrack.tracks();
+        List<JsonValue> items = new ArrayList<>();
+        for (String track : tracks.tracks()) {
+            items.add(new JsonString(track));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("tracks", new JsonArray(items));
+        body.put("complete", new JsonBoolean(tracks.complete()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** One of the soundtrack's tracks, in parts as the player asks. */
+    private void handleSoundtrack(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Optional<Path> file = soundtrack.file(query(exchange).get("track"));
+        if (file.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        sendFile(exchange, file.get(), "max-age=3600");
+    }
 
     /** What is shown beside a photograph: when and where it was taken, and a line about it. */
     private void handlePhotoInfo(HttpExchange exchange) throws IOException {
@@ -479,6 +522,7 @@ public final class TvServer implements AutoCloseable {
         if (listing.isPresent() && library.rootOf(location.relative()).map(MediaRoot::type)
                 .filter(MediaRootType.PHOTOS::equals).isPresent()) {
             body.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
+            body.put("soundtrack", new JsonBoolean(soundtrack.configured()));
             for (Entry photo : listing.get().photos()) {
                 entries.add(photoEntry(photo, Library.child(location.relative(), photo.name())));
             }

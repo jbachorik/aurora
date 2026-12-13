@@ -697,6 +697,113 @@
     function slideshow(path) {
         openPhotos([], 0, true, { path: path, next: 0, complete: false, fetching: false });
         morePhotos();
+        if (state.folder && state.folder.soundtrack) { startMusic(state.viewing); }
+    }
+
+    // -- the slideshow's music -------------------------------------------------------
+
+    var MUSIC_VOLUME = 0.8;
+    var MUSIC_FADE_MS = 1500;
+
+    /** The soundtrack's tracks, shuffled, played one after another while the slideshow runs. */
+    function startMusic(viewing) {
+        fetch('/api/soundtrack')
+            .then(function (response) { return response.json(); })
+            .then(function (list) {
+                if (state.viewing !== viewing) { return; }
+                var tracks = (list.tracks || []).slice();
+                if (!tracks.length) {
+                    // Still being looked through the first time: ask again shortly.
+                    if (!list.complete) { setTimeout(function () { startMusic(viewing); }, 2000); }
+                    return;
+                }
+                for (var i = tracks.length - 1; i > 0; i--) {
+                    var j = Math.floor(Math.random() * (i + 1));
+                    var swap = tracks[i]; tracks[i] = tracks[j]; tracks[j] = swap;
+                }
+                var audio = new Audio();
+                audio.preload = 'auto';
+                viewing.music = { audio: audio, tracks: tracks, index: -1, failures: 0 };
+                audio.addEventListener('ended', function () { nextTrack(viewing); });
+                audio.addEventListener('error', function () {
+                    // One that will not play is skipped; a run of them stops the music.
+                    if (viewing.music && ++viewing.music.failures < 5) { nextTrack(viewing); }
+                });
+                audio.addEventListener('playing', function () { if (viewing.music) { viewing.music.failures = 0; } });
+                nextTrack(viewing);
+            })
+            .catch(function () { /* no music, then */ });
+    }
+
+    function nextTrack(viewing) {
+        var music = viewing.music;
+        if (!music || state.viewing !== viewing) { return; }
+        music.index = (music.index + 1) % music.tracks.length;
+        var track = music.tracks[music.index];
+        music.audio.src = '/soundtrack?track=' + encodeURIComponent(track);
+        music.audio.volume = 0;
+        if (viewing.playing) {
+            var playing = music.audio.play();
+            if (playing && playing.catch) { playing.catch(function () { }); }
+        }
+        fadeMusic(viewing, MUSIC_VOLUME);
+        caption('♪  ' + trackName(track), false);
+    }
+
+    /** "Song — Artist" from "Artist/Album/03 - Song.mp3". */
+    function trackName(track) {
+        var parts = track.split('/');
+        var song = parts[parts.length - 1].replace(/\.[^.]+$/, '').replace(/^\d{1,3}[\s.\-_]+/, '');
+        return parts.length > 1 ? song + '  —  ' + parts[0] : song;
+    }
+
+    function fadeMusic(viewing, to, then) {
+        var music = viewing.music;
+        if (!music) { return; }
+        clearInterval(music.fade);
+        var from = music.audio.volume;
+        var started = Date.now();
+        music.fade = setInterval(function () {
+            var done = Math.min(1, (Date.now() - started) / MUSIC_FADE_MS);
+            try { music.audio.volume = from + (to - from) * done; } catch (ignored) { /* a volume not set */ }
+            if (done >= 1) {
+                clearInterval(music.fade);
+                if (then) { then(); }
+            }
+        }, 50);
+    }
+
+    /** The music follows the slideshow: paused with it, playing on with it. */
+    function musicFollows(viewing) {
+        var music = viewing.music;
+        if (!music) { return; }
+        if (viewing.playing && music.audio.paused && music.audio.src) {
+            var playing = music.audio.play();
+            if (playing && playing.catch) { playing.catch(function () { }); }
+            fadeMusic(viewing, MUSIC_VOLUME);
+        } else if (!viewing.playing && !music.audio.paused) {
+            fadeMusic(viewing, 0, function () { music.audio.pause(); });
+        }
+    }
+
+    function stopMusic(viewing) {
+        var music = viewing.music;
+        if (!music) { return; }
+        viewing.music = null;
+        clearInterval(music.fade);
+        var audio = music.audio;
+        var from = audio.volume;
+        var started = Date.now();
+        var fade = setInterval(function () {
+            var done = Math.min(1, (Date.now() - started) / MUSIC_FADE_MS);
+            try { audio.volume = from * (1 - done); } catch (ignored) { /* a volume not set */ }
+            if (done >= 1) {
+                clearInterval(fade);
+                audio.pause();
+                audio.removeAttribute('src');
+                audio.load();
+            }
+        }, 50);
     }
 
     /**
@@ -722,6 +829,7 @@
         clearTimeout(viewing.timer);
         clearTimeout(viewing.captionTimer);
         clearTimeout(viewing.aboutTimer);
+        stopMusic(viewing);
         keepAwake(false);
         state.viewing = null;
         el.photos.hidden = true;
@@ -912,9 +1020,18 @@
                 viewing.playing = code === KEY.PLAY ? true : code === KEY.PAUSE ? false : !viewing.playing;
                 caption(viewing.playing ? 'Slideshow, every ' + viewing.seconds + ' s' : 'Paused', false);
                 schedule(viewing);
+                musicFollows(viewing);
                 break;
-            case KEY.UP: case KEY.DOWN:
+            case KEY.DOWN:
+                if (viewing.music) { nextTrack(viewing); break; }
                 if (viewing.photos.length) { caption(photoCaption(viewing), false); }
+                break;
+            case KEY.UP:
+                if (viewing.photos.length) {
+                    var music = viewing.music;
+                    caption(photoCaption(viewing) + (music && music.index >= 0
+                        ? '   ♪  ' + trackName(music.tracks[music.index]) : ''), false);
+                }
                 break;
             case KEY.STOP: closePhotos(); break;
             default: if (isBack(code)) { closePhotos(); }

@@ -35,6 +35,8 @@
                 { key: 'slideshowSeconds', type: 'number', label: 'Slideshow: seconds per photograph' },
                 { key: 'cacheMegabytes', type: 'number', label: 'Room for small copies (MB)',
                   help: 'Photographs are made small enough for the television when first shown, and kept on this computer; past this, the ones looked at longest ago go.' },
+                { key: 'soundtrack', type: 'text', label: 'Slideshow music folder', browse: true,
+                  help: 'Played shuffled during slideshows, from this folder and the folders in it. Leave empty for none. Down skips a track.' },
                 { key: 'describe', type: 'bool', label: 'Describe each photograph',
                   help: 'Ollama\'s vision model writes a line about each photograph when it is first shown; the photograph is sent to it, small. Counted under model usage.' },
                 { key: 'places', type: 'bool', label: 'Name where photographs were taken',
