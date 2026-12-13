@@ -87,7 +87,7 @@
     var ON_TELEVISION = /SMART-TV|Tizen|Web0S|webOS|HbbTV|BRAVIA|NetCast/i.test(navigator.userAgent);
 
     function fullScreen() {
-        if (!ON_TELEVISION || document.fullscreenElement || document.webkitFullscreenElement) { return; }
+        if (!ON_TELEVISION || isFullScreen()) { return; }
         var root = document.documentElement;
         var request = root.requestFullscreen || root.webkitRequestFullscreen || root.webkitRequestFullScreen;
         if (!request) { return; }
@@ -96,6 +96,36 @@
             if (asked && asked.catch) { asked.catch(function () { /* refused: the keys still move */ }); }
         } catch (ignored) { /* refused */ }
     }
+
+    function isFullScreen() {
+        return !!(document.fullscreenElement || document.webkitFullscreenElement);
+    }
+
+    // The television's browser spends the first Back on leaving full screen,
+    // and the page never sees that key. Leaving full screen is what Back does
+    // there, so it is taken for Back; the next key goes full screen again.
+    // Where the browser lets a full-screen page keep its keys (the Keyboard
+    // Lock API), it is asked to, and Back then never leaves full screen.
+    function fullScreenChanged() {
+        if (!ON_TELEVISION) { return; }
+        if (isFullScreen()) {
+            try {
+                if (navigator.keyboard && navigator.keyboard.lock) {
+                    navigator.keyboard.lock().catch(function () { /* not allowed: the change below covers it */ });
+                }
+            } catch (ignored) { /* no Keyboard Lock */ }
+            return;
+        }
+        if (state.dialog) {
+            if (state.waiting) { stopWaiting(); } else { cancelDialog(); }
+        } else if (state.playing) {
+            stop(false);
+        } else {
+            up();
+        }
+    }
+    document.addEventListener('fullscreenchange', fullScreenChanged);
+    document.addEventListener('webkitfullscreenchange', fullScreenChanged);
 
     // -- Back through the browser's history ----------------------------------------
 

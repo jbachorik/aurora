@@ -112,6 +112,24 @@
     }
     document.addEventListener('click', fullScreen);
 
+    // The television's browser spends the first Back on leaving full screen,
+    // unseen by the page: leaving full screen is taken for Back. Where the
+    // browser lets a full-screen page keep its keys, it is asked to.
+    function fullScreenChanged() {
+        if (!ON_TELEVISION) { return; }
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+            try {
+                if (navigator.keyboard && navigator.keyboard.lock) {
+                    navigator.keyboard.lock().catch(function () { /* not allowed */ });
+                }
+            } catch (ignored) { /* no Keyboard Lock */ }
+            return;
+        }
+        if (editing) { closeTyping(false); } else { leave(); }
+    }
+    document.addEventListener('fullscreenchange', fullScreenChanged);
+    document.addEventListener('webkitfullscreenchange', fullScreenChanged);
+
     function element(tag, className, text) {
         var node = document.createElement(tag);
         if (className) { node.className = className; }
