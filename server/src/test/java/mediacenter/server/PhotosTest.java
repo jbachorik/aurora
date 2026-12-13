@@ -82,7 +82,7 @@ class PhotosTest {
     }
 
     @Test
-    @DisplayName("a slideshow holds every photograph below, in the order taken, hidden folders left out")
+    @DisplayName("a slideshow holds every photograph below, each folder's in the order taken, hidden folders left out")
     void slideshowOrder() throws IOException {
         picture("b.jpg", 10, 10);
         picture("a 2.jpg", 10, 10);
@@ -97,10 +97,10 @@ class PhotosTest {
         time("a 2.jpg", 3);
         Photos.Page page = photos().page(library, 0, 100);
         assertTrue(page.complete());
-        assertEquals(List.of("Day 10/y.png", "b.jpg", "a 2.jpg", "Day 2/x.jpg"), page.photos(),
-                "taken at the same moment, the folder's own first, as listed");
+        assertEquals(List.of("b.jpg", "a 2.jpg", "Day 2/x.jpg", "Day 10/y.png"), page.photos(),
+                "the folder's own in the order taken, then its folders as listed, whenever theirs were taken");
         assertEquals(4, page.found());
-        assertEquals(List.of("a 2.jpg", "Day 2/x.jpg"), photos().page(library, 2, 100).photos());
+        assertEquals(List.of("Day 2/x.jpg", "Day 10/y.png"), photos().page(library, 2, 100).photos());
     }
 
     private void time(String path, int hour) throws IOException {

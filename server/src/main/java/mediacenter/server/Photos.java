@@ -168,9 +168,11 @@ final class Photos {
     static final int DATES_AT_ONCE = 8;
 
     /**
-     * Some of the photographs below a folder, in the order they were taken, as
-     * paths relative to it, from a place on. None until every one is found
-     * and dated, since the last found may have been taken first.
+     * Some of the photographs below a folder, as paths relative to it, from a
+     * place on: each folder's in the order they were taken, the folders in
+     * the order they are listed. A folder's are there once all of them are
+     * dated, so a slideshow starts with the first folder, while the rest are
+     * still being found.
      *
      * @param found    how many have been found so far
      * @param complete whether the slideshow is ready and there are no more
@@ -189,7 +191,6 @@ final class Photos {
         executor.execute(() -> {
             try {
                 gather(folder, folder, 0, walk);
-                walk.order(dated(walk.photos()));
             } finally {
                 walk.finish(clock.instant());
                 dates.save();
@@ -248,7 +249,7 @@ final class Photos {
             Path path = folder.resolve(photo.name());
             found.add(new Found(relative(base, path), path, photo.size(), photo.lastModified()));
         }
-        if (!walk.add(found)) {
+        if (!walk.add(dated(walk.room(found))) || walk.full()) {
             return;
         }
         if (depth >= DEPTH) {
@@ -268,39 +269,30 @@ final class Photos {
     /** One folder's photographs being gathered, then put in order. */
     private static final class Walk {
 
-        private final List<Found> found = new ArrayList<>();
+        private final List<String> ordered = new ArrayList<>();
         private final Instant started;
-        private List<String> ordered = List.of();
         private Instant finished;
 
         Walk(Instant started) {
             this.started = started;
         }
 
-        /** Adds what one folder holds; false once the slideshow is full. */
-        synchronized boolean add(List<Found> photos) {
-            for (Found photo : photos) {
-                if (found.size() >= MOST) {
-                    return false;
-                }
-                found.add(photo);
-            }
-            return true;
+        /** As many of one folder's photographs as there is still room for. */
+        synchronized List<Found> room(List<Found> photos) {
+            return photos.subList(0, Math.max(0, Math.min(photos.size(), MOST - ordered.size())));
         }
 
-        synchronized List<Found> photos() {
-            return List.copyOf(found);
+        /** Adds one folder's photographs, in order; false once the slideshow is full. */
+        synchronized boolean add(List<String> photos) {
+            ordered.addAll(photos);
+            return ordered.size() < MOST;
         }
 
-        synchronized void order(List<String> photos) {
-            ordered = photos;
+        synchronized boolean full() {
+            return ordered.size() >= MOST;
         }
 
         synchronized void finish(Instant at) {
-            if (ordered.isEmpty() && !found.isEmpty()) {
-                // Not dated, as when the dating was cut short: the order found.
-                ordered = found.stream().map(Found::relative).toList();
-            }
             finished = at;
         }
 
@@ -309,12 +301,9 @@ final class Photos {
         }
 
         synchronized Page page(int from, int count) {
-            if (finished == null) {
-                return new Page(List.of(), from, false, found.size());
-            }
             int to = Math.min(ordered.size(), from + count);
             List<String> photos = from >= to ? List.of() : List.copyOf(ordered.subList(from, to));
-            return new Page(photos, Math.max(from, to), to >= ordered.size(), ordered.size());
+            return new Page(photos, Math.max(from, to), finished != null && to >= ordered.size(), ordered.size());
         }
     }
 }
