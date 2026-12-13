@@ -363,6 +363,7 @@
             el['detail-overview'].textContent = '';
             el['poster-image'].style.display = 'none';
             el['poster-text'].style.display = 'none';
+            drift(null);
             return;
         }
         index = Math.max(0, Math.min(rows.length - 1, index));
@@ -419,6 +420,43 @@
         return parts.join('  ·  ');
     }
 
+    // A story longer than its box drifts slowly down, rests, and back up,
+    // so that the whole of it can be read without a key being pressed.
+    var DRIFT_PAUSE_MS = 3000;
+    var DRIFT_HEIGHTS_PER_SECOND = 1 / 12;
+    var drifting = null;
+    function drift(box) {
+        if (drifting) { cancelAnimationFrame(drifting.frame); drifting = null; }
+        if (!box) { return; }
+        box.scrollTop = 0;
+        // Kept here, not read back: a browser may round scrollTop to whole
+        // pixels, and a slow drift moves less than one a frame.
+        var mine = { frame: 0, direction: 1, restUntil: 0, last: 0, position: 0 };
+        drifting = mine;
+        function step(now) {
+            if (drifting !== mine) { return; }
+            var room = box.scrollHeight - box.clientHeight;
+            if (room > 1) {
+                if (!mine.restUntil) { mine.restUntil = now + DRIFT_PAUSE_MS; }
+                if (now >= mine.restUntil) {
+                    var elapsed = mine.last ? Math.min(now - mine.last, 100) : 0;
+                    var position = mine.position + mine.direction * box.clientHeight * DRIFT_HEIGHTS_PER_SECOND
+                        * elapsed / 1000;
+                    if (position >= room || position <= 0) {
+                        position = Math.max(0, Math.min(room, position));
+                        mine.direction = -mine.direction;
+                        mine.restUntil = now + DRIFT_PAUSE_MS;
+                    }
+                    mine.position = position;
+                    box.scrollTop = position;
+                }
+            }
+            mine.last = now;
+            mine.frame = requestAnimationFrame(step);
+        }
+        mine.frame = requestAnimationFrame(step);
+    }
+
     /** What a file is about: its own story, the episode's or the film's; never the whole series'. */
     function description(entry) {
         return entry.type === 'video' ? entry.overview || '' : '';
@@ -429,6 +467,7 @@
         var text = description(entry);
         el['poster-text'].textContent = text;
         el['poster-text'].style.display = text ? 'block' : 'none';
+        drift(text ? el['poster-text'] : null);
         image.style.display = 'none';
         if (text) {
             image.removeAttribute('src');
