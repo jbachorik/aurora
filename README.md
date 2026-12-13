@@ -913,6 +913,16 @@ Episodes of a series TMDB identified show their names alone, as "Pilot", with
 fetched once, when one of its episodes is first listed, and kept under
 `scraped/episodes/`.
 
+The settings page's Scraping tab counts what the language models were asked:
+requests and tokens per service and model, kept in `model-usage.json` in the
+state folder, with a button to start counting afresh. Ollama reports its
+tokens; for Jev they are guessed from the length of the text, about four
+characters to a token, unless it reports them. The cost is the tokens at the
+prices set beside the keys (`ollamaPricePerMillionTokens`, 0 for a
+subscription; `jevPricePerMillionTokens`, DefAPI's 0.084 dollars). With
+`ollamaPriceOnDefapiPerMillionTokens` set, the table also says what Ollama's
+work would have cost on DefAPI.
+
 The television's browser passes the remote's keys, Back included, to the page
 only in full screen, so on a television the page goes full screen at the first
 key press. That browser spends a Back on leaving full screen without telling

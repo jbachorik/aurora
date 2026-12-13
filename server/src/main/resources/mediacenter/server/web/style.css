@@ -187,6 +187,11 @@ body.settings-page { display: block; max-width: 56em; margin: 0 auto; padding: 1
 .settings-bool > label { display: inline; margin: 0; }
 .settings-bool .settings-help { flex-basis: 100%; }
 .settings-help { color: var(--mc-text-dim); font-size: 0.85em; margin-top: 0.25em; }
+.usage-grid { border-collapse: collapse; margin: 0.6em 0; font-size: 0.9em; }
+.usage-grid th, .usage-grid td { padding: 0.25em 0.9em 0.25em 0; text-align: left; }
+.usage-grid th { color: var(--mc-text-dim); font-weight: 600; }
+.usage-grid .number { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-grid .usage-total td { border-top: 1px solid var(--mc-text-dim); font-weight: 600; }
 .settings-page input {
     font: inherit; color: var(--mc-text); background: var(--mc-page);
     border: 1px solid var(--mc-border); border-radius: 0.3em; padding: 0.4em 0.5em;

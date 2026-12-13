@@ -21,6 +21,7 @@ import mediacenter.scrape.ScrapeService;
 import mediacenter.scrape.ScrapedMetadata;
 import mediacenter.scrape.SeriesEvidenceCollector;
 import mediacenter.scrape.TmdbClient;
+import mediacenter.scrape.UsageLedger;
 import mediacenter.scrape.VisionAnimationCheck;
 
 /**
@@ -39,6 +40,9 @@ final class TitleScraping implements AutoCloseable {
     /** Where seasons' episodes are kept, inside the scraped folder. */
     static final String EPISODES_FOLDER = "episodes";
 
+    /** The models' use, beside the scraped folder in the state folder. */
+    static final String USAGE_FILE = "model-usage.json";
+
     /** The database whose series ids the episode guide can look up. */
     private static final String TMDB = "TMDB";
 
@@ -47,6 +51,7 @@ final class TitleScraping implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ScrapeService service;
     private final EpisodeGuide episodes;
+    private final UsageLedger usage;
 
     /**
      * @param durations how long a film runs, which tells a film from its
@@ -57,6 +62,7 @@ final class TitleScraping implements AutoCloseable {
     TitleScraping(TvSettings settings, MediaDurationProbe durations, VisionAnimationCheck.FrameSource frames) {
         this.settings = settings.scraping();
         this.locations = ScrapeLocations.inFolder(settings.stateDirectory().resolve(FOLDER_NAME));
+        this.usage = new UsageLedger(settings.stateDirectory().resolve(USAGE_FILE));
         this.service = new ScrapeService(
                 () -> this.settings.services().withEnabled(this.settings.enabled()),
                 executor,
@@ -66,7 +72,8 @@ final class TitleScraping implements AutoCloseable {
                 (from, to) -> { },
                 locations,
                 this::referee,
-                () -> animationCheck(frames));
+                () -> animationCheck(frames),
+                usage);
         Optional<TmdbClient> tmdb = this.settings.services().tmdbApiKey().map(TmdbClient::new);
         this.episodes = new EpisodeGuide(settings.stateDirectory().resolve(FOLDER_NAME).resolve(EPISODES_FOLDER),
                 (series, season) -> tmdb.flatMap(client -> client.seasonEpisodes(series, season)), executor);
@@ -139,12 +146,18 @@ final class TitleScraping implements AutoCloseable {
             return Optional.empty();
         }
         return Optional.of(new VisionAnimationCheck(services.ollamaEndpoint(), services.ollamaApiKey(),
-                settings.ollamaVisionModel(), frames));
+                settings.ollamaVisionModel(), frames, usage));
     }
 
     private Optional<MatchReferee> referee() {
         return settings.jevApiKey().map(key ->
-                new JevMatchReferee(settings.jevEndpoint(), key, settings.jevModel(), JevMatchReferee.DEFAULT_THRESHOLD));
+                new JevMatchReferee(settings.jevEndpoint(), key, settings.jevModel(), JevMatchReferee.DEFAULT_THRESHOLD,
+                        usage));
+    }
+
+    /** The models' use since counting began. */
+    UsageLedger usage() {
+        return usage;
     }
 
     @Override

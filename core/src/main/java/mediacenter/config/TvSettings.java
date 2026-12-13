@@ -71,6 +71,14 @@ public record TvSettings(
      * @param ollamaVisionModel the Ollama model that looks at a video's frames
      *                    to tell a cartoon from a live-action film of the
      *                    same name; used where Ollama is set up
+     * @param ollamaPricePerMillionTokens what a million of Ollama's tokens
+     *                    cost, for the estimate beside the counts; nothing
+     *                    for a subscription
+     * @param jevPricePerMillionTokens what a million of the decision
+     *                    model's tokens cost
+     * @param ollamaPriceOnDefapiPerMillionTokens what a million of Ollama's
+     *                    tokens would cost on DefAPI, for comparing; nothing
+     *                    leaves the comparison out
      */
     public record Scraping(
             boolean enabled,
@@ -78,7 +86,13 @@ public record TvSettings(
             Optional<String> jevApiKey,
             String jevEndpoint,
             String jevModel,
-            String ollamaVisionModel) {
+            String ollamaVisionModel,
+            double ollamaPricePerMillionTokens,
+            double jevPricePerMillionTokens,
+            double ollamaPriceOnDefapiPerMillionTokens) {
+
+        /** DefAPI's price for the decision model, in US dollars. */
+        public static final double DEFAULT_JEV_PRICE_PER_MILLION_TOKENS = 0.084;
 
         public static final String DEFAULT_OLLAMA_VISION_MODEL = "gemma4:31b";
 
@@ -323,7 +337,11 @@ public record TvSettings(
                 scraperSection.nonBlankString("jevApiKey"),
                 scraperSection.nonBlankString("jevEndpoint").orElse(Scraping.DEFAULT_JEV_ENDPOINT),
                 scraperSection.nonBlankString("jevModel").orElse(Scraping.DEFAULT_JEV_MODEL),
-                scraperSection.nonBlankString("ollamaVisionModel").orElse(Scraping.DEFAULT_OLLAMA_VISION_MODEL));
+                scraperSection.nonBlankString("ollamaVisionModel").orElse(Scraping.DEFAULT_OLLAMA_VISION_MODEL),
+                number(scraperSection, "ollamaPricePerMillionTokens").filter(value -> value >= 0).orElse(0.0),
+                number(scraperSection, "jevPricePerMillionTokens").filter(value -> value >= 0)
+                        .orElse(Scraping.DEFAULT_JEV_PRICE_PER_MILLION_TOKENS),
+                number(scraperSection, "ollamaPriceOnDefapiPerMillionTokens").filter(value -> value >= 0).orElse(0.0));
         return new TvSettings(
                 roots,
                 new LinkedHashSet<>(strings(document, "hiddenFolderNames")),
@@ -391,6 +409,10 @@ public record TvSettings(
         scraperMembers.put("jevApiKey", new JsonString(scraping.jevApiKey().orElse("")));
         scraperMembers.put("jevEndpoint", new JsonString(scraping.jevEndpoint()));
         scraperMembers.put("jevModel", new JsonString(scraping.jevModel()));
+        scraperMembers.put("ollamaPricePerMillionTokens", new JsonNumber(scraping.ollamaPricePerMillionTokens()));
+        scraperMembers.put("jevPricePerMillionTokens", new JsonNumber(scraping.jevPricePerMillionTokens()));
+        scraperMembers.put("ollamaPriceOnDefapiPerMillionTokens",
+                new JsonNumber(scraping.ollamaPriceOnDefapiPerMillionTokens()));
         document.put("scraper", new JsonObject(scraperMembers));
 
         Map<String, JsonValue> conversionMembers = new LinkedHashMap<>();

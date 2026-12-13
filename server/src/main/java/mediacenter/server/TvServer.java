@@ -212,6 +212,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/live/", guarded(this::handleLive));
         server.createContext("/api/settings", guarded(this::handleSettings));
         server.createContext("/api/browse", guarded(this::handleBrowse));
+        server.createContext("/api/usage", guarded(this::handleUsage));
     }
 
     /** A film's running time as ffprobe reads it from the header, when ffmpeg is at hand. */
@@ -665,6 +666,27 @@ public final class TvServer implements AutoCloseable {
         body.put("ok", new JsonBoolean(true));
         body.put("port", new JsonNumber(saved.server().port()));
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * {@code GET} reports the language models' use and its cost; {@code POST}
+     * from the settings page starts counting afresh.
+     */
+    private void handleUsage(HttpExchange exchange) throws IOException {
+        if (isRead(exchange)) {
+            respondJson(exchange, 200, UsageReport.of(scraping.usage(), settings.scraping()));
+            return;
+        }
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use GET or POST"));
+            return;
+        }
+        if (!fromOwnPage(exchange)) {
+            respondJson(exchange, 403, error("Counting is started afresh from the server's own settings page"));
+            return;
+        }
+        scraping.usage().reset();
+        respondJson(exchange, 200, UsageReport.of(scraping.usage(), settings.scraping()));
     }
 
     /**

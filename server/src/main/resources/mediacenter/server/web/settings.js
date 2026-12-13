@@ -93,15 +93,22 @@
                 { key: 'ollamaModel', type: 'text', label: 'Ollama model', more: true },
                 { key: 'ollamaVisionModel', type: 'text', label: 'Ollama model that looks at frames', more: true,
                   help: 'Tells a cartoon from a live-action film of the same name.' },
-                { key: 'ollamaEndpoint', type: 'text', label: 'Ollama address', more: true }
+                { key: 'ollamaEndpoint', type: 'text', label: 'Ollama address', more: true },
+                { key: 'ollamaPricePerMillionTokens', type: 'number', label: 'Ollama price per million tokens ($)',
+                  step: 0.001, more: true, help: 'For the cost shown below; 0 for a subscription.' },
+                { key: 'ollamaPriceOnDefapiPerMillionTokens', type: 'number',
+                  label: 'Same work on DefAPI, price per million tokens ($)', step: 0.001, more: true,
+                  help: 'Adds what Ollama\'s tokens would have cost on DefAPI to the table below; 0 leaves it out.' }
             ] },
             { key: 'scraper', title: 'Second opinion on unsure matches (Jev)', fields: [
                 { key: 'jevApiKey', type: 'secret', label: 'Jev API key',
                   help: 'Asked only when a title cannot be settled otherwise.' },
                 { key: 'jevModel', type: 'text', label: 'Jev model', more: true },
-                { key: 'jevEndpoint', type: 'text', label: 'Jev address', more: true }
+                { key: 'jevEndpoint', type: 'text', label: 'Jev address', more: true },
+                { key: 'jevPricePerMillionTokens', type: 'number', label: 'Jev price per million tokens ($)',
+                  step: 0.001, more: true }
             ] }
-        ] },
+        ], usage: true },
         { id: 'server', title: 'Server', groups: [
             { key: 'server', fields: [
                 { key: 'bindAddress', type: 'text', label: 'Listen on', help: '0.0.0.0 is every network.' },
@@ -391,8 +398,87 @@
                 panel.appendChild(toggleLine);
                 panel.appendChild(more);
             }
+            if (tab.usage) { panel.appendChild(usageBlock()); }
             container.appendChild(panel);
         });
+    }
+
+    // -- what the language models were used for, and what it cost ------------------------
+
+    function usageBlock() {
+        var block = element('div', 'settings-usage');
+        block.appendChild(element('h2', 'settings-group', 'Model use'));
+        var table = element('div', 'usage-table');
+        table.id = 'usage-table';
+        table.appendChild(element('div', 'settings-help', 'Loading…'));
+        block.appendChild(table);
+        var line = element('div', 'nav-line settings-toggle');
+        line.appendChild(button('Start counting afresh', 'settings-small', function () {
+            fetch('/api/usage', { method: 'POST', headers: { 'X-Aurora-Settings': '1' } })
+                .then(function (response) { return response.json(); })
+                .then(drawUsage)
+                .catch(function () { message('The server is not answering', true); });
+        }, true));
+        block.appendChild(line);
+        fetch('/api/usage')
+            .then(function (response) { return response.json(); })
+            .then(drawUsage)
+            .catch(function () { table.textContent = 'The counts could not be read.'; });
+        return block;
+    }
+
+    function drawUsage(report) {
+        var table = document.getElementById('usage-table');
+        if (!table) { return; }
+        table.innerHTML = '';
+        var since = new Date(report.since);
+        table.appendChild(element('div', 'settings-help', 'Since ' + since.toLocaleString() + '.'));
+        if (!report.entries.length) {
+            table.appendChild(element('div', 'settings-help', 'No model has been asked yet.'));
+            return;
+        }
+        var grid = element('table', 'usage-grid');
+        var comparing = report.costOnDefapi !== undefined;
+        var head = element('tr');
+        var titles = ['Service', 'Model', 'Requests', 'Tokens in', 'Tokens out', 'Cost'];
+        if (comparing) { titles.push('If on DefAPI'); }
+        titles.forEach(function (title) {
+            head.appendChild(element('th', null, title));
+        });
+        grid.appendChild(head);
+        var guessed = false;
+        report.entries.forEach(function (entry) {
+            var tr = element('tr');
+            guessed = guessed || entry.estimated;
+            var cells = [entry.service, entry.model, count(entry.requests),
+                count(entry.inputTokens) + (entry.estimated ? '*' : ''),
+                count(entry.outputTokens) + (entry.estimated ? '*' : ''), dollars(entry.cost)];
+            if (comparing) { cells.push(dollars(entry.costOnDefapi)); }
+            cells.forEach(function (text, index) {
+                    tr.appendChild(element('td', index >= 2 ? 'number' : null, text));
+                });
+            grid.appendChild(tr);
+        });
+        var total = element('tr', 'usage-total');
+        var sums = ['Total', '', '', '', '', dollars(report.cost)];
+        if (comparing) { sums.push(dollars(report.costOnDefapi)); }
+        sums.forEach(function (text, index) {
+            total.appendChild(element('td', index >= 2 ? 'number' : null, text));
+        });
+        grid.appendChild(total);
+        table.appendChild(grid);
+        if (guessed) {
+            table.appendChild(element('div', 'settings-help',
+                '* Guessed from the length of the text: the service reports no counts.'));
+        }
+    }
+
+    function count(number) {
+        return Math.round(number).toLocaleString();
+    }
+
+    function dollars(amount) {
+        return '$' + (amount < 0.01 && amount > 0 ? amount.toFixed(5) : amount.toFixed(2));
     }
 
     function showTab(id) {

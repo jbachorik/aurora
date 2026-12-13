@@ -210,6 +210,19 @@ class TvSettingsTest {
         assertEquals(Optional.of("ollama"), own.ingest().scraper().ollamaApiKey());
         assertEquals(Optional.of("jev"), own.scraping().jevApiKey());
         assertEquals(TvSettings.Scraping.DEFAULT_JEV_MODEL, own.scraping().jevModel());
+        assertEquals(TvSettings.Scraping.DEFAULT_OLLAMA_VISION_MODEL, own.scraping().ollamaVisionModel());
+        assertEquals(0.0, own.scraping().ollamaPricePerMillionTokens(), "a subscription");
+        assertEquals(TvSettings.Scraping.DEFAULT_JEV_PRICE_PER_MILLION_TOKENS, own.scraping().jevPricePerMillionTokens());
+        assertEquals(0.0, own.scraping().ollamaPriceOnDefapiPerMillionTokens());
+
+        TvSettings priced = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "V"}],
+                 "scraper": {"ollamaPricePerMillionTokens": 0.5, "jevPricePerMillionTokens": 0.1,
+                             "ollamaPriceOnDefapiPerMillionTokens": 0.2, "ollamaVisionModel": "eyes"}}
+                """), STATE);
+        assertEquals(priced, TvSettings.fromJson(Json.parseObject(Json.write(priced.toJson())), STATE));
+        assertEquals(0.2, priced.scraping().ollamaPriceOnDefapiPerMillionTokens());
+        assertEquals("eyes", priced.scraping().ollamaVisionModel());
 
         TvSettings old = TvSettings.fromJson(Json.parseObject("""
                 {"mediaRoots": [{"path": "V"}], "ingest": {"tvdbApiKey": "tvdb"}}
