@@ -838,9 +838,10 @@ folders are on disk and lets a television's browser play the files directly.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up.
 
-It never converts anything. A file is offered for playing when it is an MP4
-with H.264 or HEVC video, AAC audio and its index in front; every other video
-is listed, greyed, as not converted. Whether a file qualifies is read from its
+A file is offered for playing when it is an MP4 with H.264 or HEVC video, AAC
+audio and its index in front; every other video is listed, greyed, as not
+converted — or as "convert & play" when converting on demand is switched on
+(below). Whether a file qualifies is read from its
 header in the background and remembered, so a slow share delays a badge, never
 a page.
 
@@ -850,12 +851,56 @@ a page.
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
 | `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
+| `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |
+| `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 
 Folders whose names start with `_`, and the names under `hiddenFolderNames`,
 are not listed. Watched marks live in the same `watched.json` the JavaFX
 application uses; resume positions are stored in `history.json`, which the
 application reads and preserves. There is no authentication: it is meant for
 a home network.
+
+#### Converting on demand
+
+With `"conversion": {"enabled": true}` in `tv.json`, choosing a video the
+television cannot play converts it. Playback starts after a few seconds from a
+live HLS stream that grows while ffmpeg encodes. When the encode is done, the
+MP4 **takes the original's place and the original is deleted**. Watched marks
+and resume points move to the new file.
+
+It is off by default because it changes the library. What it does:
+
+- **Least work:** H.264 or HEVC video is copied untouched and only the
+  container changes. Anything else is re-encoded on the graphics chip
+  (QuickSync, `h264_qsv`).
+- **Every audio track is kept.** Text subtitles inside the file become
+  `Film.<language>.vtt` beside it, and SubRip files beside the original get
+  a WebVTT twin.
+- **Checks before the original goes.** The result must:
+  - run as long as the original, to within 2 s or 1 %
+  - have as many audio tracks
+  - pass the television test
+  - decode from end to end without an error (`verifyDecode`, on by default)
+
+  The copy on the share is checked again before the original is deleted.
+  A file with picture subtitles (DVD or Blu-ray) is streamed but never
+  replaced, because an MP4 cannot carry them.
+- **What stops it before anything is written:**
+  - a folder under `excludedFolders` (relative to the media root)
+  - less free space than the new file plus `minimumFreeSpaceGb`
+  - an MP4 of the same name already beside the original
+- **One conversion at a time.** The rest wait their turn, and a conversion
+  finishes even when the viewer stops watching.
+- **Surviving a stop.** Each swap is written to `tv-conversions.json` in the
+  state directory first. A server stopped half-way finishes it (when the new
+  file is complete) or undoes it on the next start, so the share always holds
+  at least one complete copy.
+
+It needs ffmpeg and ffprobe: the ingest section's `ffmpegPath` is used unless
+the conversion section names its own. The live stream and the result are
+written to `workDirectory` (local disk) before the result is copied to the
+share. A browser that cannot play HLS waits with a progress dialog and then
+plays the finished file.
 
 #### As a single executable
 
