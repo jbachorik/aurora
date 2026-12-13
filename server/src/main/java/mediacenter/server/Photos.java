@@ -55,9 +55,19 @@ final class Photos {
     private final int slideshowSeconds;
     private final Map<Path, Walk> walks = new ConcurrentHashMap<>();
     private final PhotoDates dates;
+    private final PhotoNotes notes;
 
     Photos(TvSettings.Photos settings, Supplier<Optional<Path>> ffmpeg, Predicate<String> hiddenFolder,
             Executor executor, Clock clock) {
+        this(settings, ffmpeg, hiddenFolder, executor, clock, Optional.empty(), Optional.empty());
+    }
+
+    /**
+     * @param describer writes a line about a photograph, where set up
+     * @param places    names where photographs were taken, where wanted
+     */
+    Photos(TvSettings.Photos settings, Supplier<Optional<Path>> ffmpeg, Predicate<String> hiddenFolder,
+            Executor executor, Clock clock, Optional<PhotoNotes.Describer> describer, Optional<Places> places) {
         this.resizer = new PhotoResizer(ffmpeg);
         this.cache = new PhotoCache(settings.cacheDirectory(), settings.cacheMegabytes() * 1024 * 1024, clock);
         this.hiddenFolder = hiddenFolder;
@@ -65,10 +75,51 @@ final class Photos {
         this.clock = clock;
         this.slideshowSeconds = settings.slideshowSeconds();
         this.dates = new PhotoDates(settings.cacheDirectory().resolve(DATES_FILE), ZoneId.systemDefault());
+        this.notes = new PhotoNotes(settings.cacheDirectory().resolve(DESCRIPTIONS_FILE), describer, places,
+                photo -> copy(photo, DESCRIBED_SIZE, DESCRIBED_SIZE));
     }
 
     /** When the photographs were taken, beside their small copies. */
     static final String DATES_FILE = "dates.json";
+
+    /** The lines written about them. */
+    static final String DESCRIPTIONS_FILE = "descriptions.json";
+
+    /** The copy a model looks at: the list's own picture, a few hundred tokens. */
+    static final int DESCRIBED_SIZE = 640;
+
+    /**
+     * What is shown beside a photograph.
+     *
+     * @param taken       when, in milliseconds since 1970: its camera's date, else its file's
+     * @param describing  whether its line is still being written
+     */
+    record About(long taken, Optional<String> place, Optional<String> description, boolean describing) {
+    }
+
+    /** What is known about the photograph; empty when it is not one. */
+    Optional<About> about(Path photo) {
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(photo, BasicFileAttributes.class);
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+        if (!attributes.isRegularFile()) {
+            return Optional.empty();
+        }
+        long modified = attributes.lastModifiedTime().toMillis();
+        String key = photo + "|" + attributes.size() + "|" + modified;
+        long taken = dates.taken(photo, attributes.size(), modified);
+        PhotoNotes.Description description = notes.description(photo, key);
+        return Optional.of(new About(taken, notes.place(photo, key), description.text(), description.describing()));
+    }
+
+    /** Keeps what was learned. */
+    void close() {
+        dates.save();
+        notes.save();
+    }
 
     int slideshowSeconds() {
         return slideshowSeconds;

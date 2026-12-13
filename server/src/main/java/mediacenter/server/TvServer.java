@@ -6,6 +6,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -61,6 +62,7 @@ import mediacenter.media.VideoFiles;
 import mediacenter.scrape.EpisodeDetails;
 import mediacenter.scrape.EpisodeTags;
 import mediacenter.scrape.ScrapedMetadata;
+import mediacenter.scrape.VisionPhotoDescriber;
 import mediacenter.server.ByteRange.Request;
 import mediacenter.server.Library.Location;
 import mediacenter.server.Listings.Entry;
@@ -198,7 +200,7 @@ public final class TvServer implements AutoCloseable {
         this.facts = facts;
         this.viewing = new ViewingState(settings.stateDirectory());
         this.photos = new Photos(settings.photos(), () -> tools.flatMap(ConversionTools::ffmpeg),
-                settings::isHidden, executor, Clock.systemUTC());
+                settings::isHidden, executor, Clock.systemUTC(), describer(settings), places(settings));
         this.conversions = conversions.apply((from, to) -> {
             viewing.move(from, to);
             listings.forget(from.getParent());
@@ -219,6 +221,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/usage", guarded(this::handleUsage));
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
+        server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
     }
 
     /** The size a photograph is made for when the page does not say. */
@@ -248,6 +251,52 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         sendFile(exchange, copy.get(), "max-age=86400");
+    }
+
+    /** Ollama's vision model writing lines about photographs, where it is set up and wanted. */
+    private Optional<PhotoNotes.Describer> describer(TvSettings settings) {
+        if (!settings.photos().describe() || !settings.scraping().services().ollamaConfigured()) {
+            return Optional.empty();
+        }
+        VisionPhotoDescriber describer = new VisionPhotoDescriber(settings.scraping().services().ollamaEndpoint(),
+                settings.scraping().services().ollamaApiKey(), settings.scraping().ollamaVisionModel(), scraping.usage());
+        return Optional.of(describer::describe);
+    }
+
+    /** The list of towns photographs are placed by, kept in the state folder, where wanted. */
+    private static Optional<Places> places(TvSettings settings) {
+        if (!settings.photos().places()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(new Places(settings.stateDirectory().resolve(PLACES_FOLDER),
+                    URI.create(settings.photos().placesUrl())));
+        } catch (IllegalArgumentException e) {
+            LOG.warning(() -> "The list of towns' address is not one: " + settings.photos().placesUrl());
+            return Optional.empty();
+        }
+    }
+
+    static final String PLACES_FOLDER = "places";
+
+    /** What is shown beside a photograph: when and where it was taken, and a line about it. */
+    private void handlePhotoInfo(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        Optional<Photos.About> about = location.flatMap(found -> photos.about(found.path()));
+        if (about.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such photograph"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("taken", new JsonNumber(about.get().taken()));
+        about.get().place().ifPresent(place -> body.put("place", new JsonString(place)));
+        about.get().description().ifPresent(line -> body.put("description", new JsonString(line)));
+        body.put("describing", new JsonBoolean(about.get().describing()));
+        respondJson(exchange, 200, new JsonObject(body));
     }
 
     /** The photographs below a folder, for a slideshow: a page of them from a place on. */
@@ -317,6 +366,7 @@ public final class TvServer implements AutoCloseable {
         listings.close();
         facts.close();
         scraping.close();
+        photos.close();
     }
 
     // -- the page ------------------------------------------------------------------
