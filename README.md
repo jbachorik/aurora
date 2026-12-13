@@ -995,7 +995,8 @@ A slideshow can have music: `photos.soundtrack` names a folder whose tracks
 (MP3, AAC, FLAC, Ogg, Opus, WAV), and those of its folders, play shuffled
 while it runs, fading in and out, pausing with it. Down pauses the music
 alone, to talk over the photographs, and plays it again; Channel Up and
-Down skip a track forward and back, and Up shows the one playing. Only that folder's files are served.
+Down skip a track forward and back. Up, like OK, pauses the slideshow and
+plays it on, saying, paused, which photograph and track it is at. Only that folder's files are served.
 
 With Ollama set up, the music is chosen to suit the photographs
 (`music.smartSoundtrack`, on by default). Ollama's text model labels each

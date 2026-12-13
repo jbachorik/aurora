@@ -2033,9 +2033,13 @@
         switch (code) {
             case KEY.RIGHT: case KEY.FAST_FORWARD: case KEY.PAGE_DOWN: stepPhoto(1); break;
             case KEY.LEFT: case KEY.REWIND: case KEY.PAGE_UP: stepPhoto(-1); break;
-            case KEY.ENTER: case KEY.SPACE: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
+            case KEY.ENTER: case KEY.SPACE: case KEY.UP: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
                 viewing.playing = code === KEY.PLAY ? true : code === KEY.PAUSE ? false : !viewing.playing;
-                caption(viewing.playing ? 'Slideshow, every ' + viewing.seconds + ' s' : 'Paused', false);
+                // Paused, it says what is being looked at, and what is playing.
+                caption(viewing.playing ? 'Slideshow, every ' + viewing.seconds + ' s'
+                    : 'Paused' + (viewing.photos.length ? '   ·   ' + photoCaption(viewing) : '')
+                        + (viewing.music && viewing.music.index >= 0
+                            ? '   ♪  ' + trackName(viewing.music.tracks[viewing.music.index]) : ''), false);
                 schedule(viewing);
                 musicFollows(viewing);
                 break;
@@ -2048,13 +2052,6 @@
                 break;
             case KEY.CHANNEL_DOWN:
                 if (viewing.music) { previousTrack(viewing); }
-                break;
-            case KEY.UP:
-                if (viewing.photos.length) {
-                    var music = viewing.music;
-                    caption(photoCaption(viewing) + (music && music.index >= 0
-                        ? '   ♪  ' + trackName(music.tracks[music.index]) : ''), false);
-                }
                 break;
             case KEY.STOP: closePhotos(); break;
             default: if (isBack(code)) { closePhotos(); }
