@@ -117,11 +117,11 @@ public record ConversionPlan(Kind kind, boolean copyAudio, boolean hevc) {
         List<String> arguments = new ArrayList<>(List.of("-map", "0:v:0", "-map", "0:a?"));
         switch (kind) {
             case REMUX -> {
-                arguments.addAll(List.of("-c:v", "copy"));
-                if (hevc) {
-                    // The sample-entry name televisions and Apple players expect for HEVC.
-                    arguments.addAll(List.of("-tag:v", "hvc1"));
-                }
+                // The MP4 sample-entry name, always: a stream copied out of
+                // MPEG-TS (.mts, .m2ts) keeps that container's tag, which an
+                // MP4 refuses. hvc1 is the name televisions and Apple players
+                // expect for HEVC.
+                arguments.addAll(List.of("-c:v", "copy", "-tag:v", hevc ? "hvc1" : "avc1"));
             }
             case TRANSCODE -> arguments.addAll(List.of(
                     "-vf", "format=nv12", "-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "22"));

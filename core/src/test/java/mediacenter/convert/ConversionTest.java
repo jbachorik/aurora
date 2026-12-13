@@ -118,7 +118,7 @@ class ConversionTest {
 
         assertEquals(ConversionPlan.Kind.REMUX, plan.kind());
         String command = line(plan.command(FFMPEG, IN, OUT));
-        assertTrue(command.contains("-c:v copy -c:a aac -b:a 160k -ac 2 -movflags +faststart"), command);
+        assertTrue(command.contains("-c:v copy -tag:v avc1 -c:a aac -b:a 160k -ac 2 -movflags +faststart"), command);
         assertFalse(command.contains("h264_qsv"), command);
     }
 
@@ -126,7 +126,7 @@ class ConversionTest {
     void h264WithAacIsOnlyRepackaged() {
         String command = line(ConversionPlan.forSource(probe("h264", "aac")).command(FFMPEG, IN, OUT));
 
-        assertTrue(command.contains("-c:v copy -c:a copy -movflags +faststart"), command);
+        assertTrue(command.contains("-c:v copy -tag:v avc1 -c:a copy -movflags +faststart"), command);
     }
 
     @Test
@@ -169,7 +169,7 @@ class ConversionTest {
     void aRemuxStreamsWithoutTouchingTheVideo() {
         String line = line(ConversionPlan.forSource(probe("h264", "aac")).liveCommand(FFMPEG, IN, List.of()));
 
-        assertTrue(line.contains("-c:v copy -c:a copy -f tee"), line);
+        assertTrue(line.contains("-c:v copy -tag:v avc1 -c:a copy -f tee"), line);
         assertFalse(line.contains("global_header"), line);
     }
 
