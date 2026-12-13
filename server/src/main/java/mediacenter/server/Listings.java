@@ -70,8 +70,15 @@ final class Listings implements AutoCloseable {
      * @param fileNames every file in the folder — what artwork and subtitle
      *                  sidecars are picked from
      * @param error     why the folder could not be read; then there are no entries
+     * @param photos    the photographs in the folder, sorted by name with
+     *                  numbers read as numbers: lines only in a photo root,
+     *                  where a folder's pictures are its content, not its art
      */
-    record Listing(List<Entry> entries, Set<String> fileNames, Optional<String> error) {
+    record Listing(List<Entry> entries, Set<String> fileNames, Optional<String> error, List<Entry> photos) {
+
+        Listing(List<Entry> entries, Set<String> fileNames, Optional<String> error) {
+            this(entries, fileNames, error, List.of());
+        }
 
         static Listing failed(String message) {
             return new Listing(List.of(), Set.of(), Optional.of(message));
@@ -203,6 +210,7 @@ final class Listings implements AutoCloseable {
     static Listing read(Path directory, Predicate<String> hiddenFolder) {
         List<Entry> folders = new ArrayList<>();
         List<Entry> videos = new ArrayList<>();
+        List<Entry> photos = new ArrayList<>();
         Set<String> fileNames = new LinkedHashSet<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
             for (Path entry : stream) {
@@ -228,6 +236,8 @@ final class Listings implements AutoCloseable {
                     fileNames.add(name);
                     if (VideoFiles.isVideoFileName(name)) {
                         videos.add(new Entry(name, false, basic.size(), modified));
+                    } else if (PhotoFormats.isPhotoFileName(name)) {
+                        photos.add(new Entry(name, false, basic.size(), modified));
                     }
                 }
             }
@@ -238,9 +248,10 @@ final class Listings implements AutoCloseable {
         // "Season 2" before "Season 10"; episodes in the order they are watched.
         folders.sort(Comparator.comparing(Entry::name, EpisodeOrder.NATURAL));
         EpisodeOrder.sort(videos, Entry::name);
+        photos.sort(Comparator.comparing(Entry::name, EpisodeOrder.NATURAL));
         List<Entry> entries = new ArrayList<>(folders);
         entries.addAll(videos);
-        return new Listing(List.copyOf(entries), Set.copyOf(fileNames), Optional.empty());
+        return new Listing(List.copyOf(entries), Set.copyOf(fileNames), Optional.empty(), List.copyOf(photos));
     }
 
     private static Optional<BasicFileAttributes> attributes(Path entry) {

@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -154,6 +155,7 @@ public final class TvServer implements AutoCloseable {
     private final MediaFacts facts;
     private final ViewingState viewing;
     private final Conversions conversions;
+    private final Photos photos;
     /** Kept to be closed with the server; tests hand in their own and have none. */
     private Optional<ConversionTools> tools = Optional.empty();
     private Optional<SettingsPage> settingsPage = Optional.empty();
@@ -195,6 +197,8 @@ public final class TvServer implements AutoCloseable {
         this.listings = listings;
         this.facts = facts;
         this.viewing = new ViewingState(settings.stateDirectory());
+        this.photos = new Photos(settings.photos(), () -> tools.flatMap(ConversionTools::ffmpeg),
+                settings::isHidden, executor, Clock.systemUTC());
         this.conversions = conversions.apply((from, to) -> {
             viewing.move(from, to);
             listings.forget(from.getParent());
@@ -213,6 +217,73 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/settings", guarded(this::handleSettings));
         server.createContext("/api/browse", guarded(this::handleBrowse));
         server.createContext("/api/usage", guarded(this::handleUsage));
+        server.createContext("/photo", guarded(this::handlePhoto));
+        server.createContext("/api/photos", guarded(this::handlePhotos));
+    }
+
+    /** The size a photograph is made for when the page does not say. */
+    private static final int PHOTO_WIDTH = 1920;
+    private static final int PHOTO_HEIGHT = 1080;
+
+    /** How many of a slideshow's photographs one answer carries. */
+    private static final int PHOTOS_AT_ONCE = 500;
+
+    /** A photograph made small enough for the screen whose size the page gives. */
+    private void handlePhoto(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Location> location = library.resolve(query.getOrDefault("path", ""));
+        if (location.isEmpty() || !PhotoFormats.isPhotoFileName(location.get().name())) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        Optional<Path> copy = photos.copy(location.get().path(),
+                number(query.get("w")).orElse(PHOTO_WIDTH), number(query.get("h")).orElse(PHOTO_HEIGHT));
+        if (copy.isEmpty()) {
+            exchange.getResponseHeaders().set("Cache-Control", "max-age=300");
+            respondText(exchange, 404, "This photograph cannot be read");
+            return;
+        }
+        sendFile(exchange, copy.get(), "max-age=86400");
+    }
+
+    /** The photographs below a folder, for a slideshow: a page of them from a place on. */
+    private void handlePhotos(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Location> location = library.resolve(query.getOrDefault("path", ""));
+        if (location.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such folder"));
+            return;
+        }
+        Photos.Page page = photos.page(location.get().path(), number(query.get("from")).orElse(0), PHOTOS_AT_ONCE);
+        String base = location.get().relative();
+        List<JsonValue> items = new ArrayList<>();
+        for (String photo : page.photos()) {
+            items.add(new JsonString(base.isEmpty() ? photo : base + "/" + photo));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("photos", new JsonArray(items));
+        body.put("next", new JsonNumber(page.next()));
+        body.put("complete", new JsonBoolean(page.complete()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    private static Optional<Integer> number(String text) {
+        if (text == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Integer.parseInt(text.trim()));
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
     }
 
     /** A film's running time as ffprobe reads it from the header, when ffmpeg is at hand. */
@@ -353,6 +424,14 @@ public final class TvServer implements AutoCloseable {
                 }
             }
         }
+        // In a photo root a folder's pictures are what it holds, after its folders.
+        if (listing.isPresent() && library.rootOf(location.relative()).map(MediaRoot::type)
+                .filter(MediaRootType.PHOTOS::equals).isPresent()) {
+            body.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
+            for (Entry photo : listing.get().photos()) {
+                entries.add(photoEntry(photo, Library.child(location.relative(), photo.name())));
+            }
+        }
         // A run of episodes: one finished leads to the next, whatever the root.
         body.put("episodes", new JsonBoolean(listing.isPresent() && EpisodeOrder.isRun(listing.get().entries().stream()
                 .filter(entry -> !entry.directory()).map(Entry::name).toList())));
@@ -413,6 +492,22 @@ public final class TvServer implements AutoCloseable {
         } else if (episode.position().isPresent()) {
             members.put("title", new JsonString("Episode " + episode.position().get().episode()));
         }
+        return new JsonObject(members);
+    }
+
+    /** The size of a photograph's picture in the list and beside it. */
+    private static final int PHOTO_PREVIEW = 640;
+
+    private static JsonObject photoEntry(Entry photo, String childPath) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("photo"));
+        members.put("name", new JsonString(photo.name()));
+        int dot = photo.name().lastIndexOf('.');
+        members.put("title", new JsonString(dot > 0 ? photo.name().substring(0, dot) : photo.name()));
+        members.put("path", new JsonString(childPath));
+        members.put("modified", new JsonNumber(photo.lastModified()));
+        members.put("art", new JsonString("/photo?path=" + encode(childPath)
+                + "&w=" + PHOTO_PREVIEW + "&h=" + PHOTO_PREVIEW));
         return new JsonObject(members);
     }
 

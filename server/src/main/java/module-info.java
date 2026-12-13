@@ -8,4 +8,6 @@ module media.center.server {
     // Fetching ffmpeg when this machine has none.
     requires java.net.http;
     requires jdk.httpserver;
+    // Making photographs small enough for the television.
+    requires java.desktop;
 }
