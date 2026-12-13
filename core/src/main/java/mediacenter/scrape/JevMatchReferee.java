@@ -49,12 +49,19 @@ public final class JevMatchReferee implements MatchReferee {
     private final String apiKey;
     private final String model;
     private final double threshold;
+    private final ModelUsage usage;
     private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
     public JevMatchReferee(String endpoint, String apiKey, String model, double threshold) {
+        this(endpoint, apiKey, model, threshold, ModelUsage.none());
+    }
+
+    /** @param usage where each answer's tokens are counted */
+    public JevMatchReferee(String endpoint, String apiKey, String model, double threshold, ModelUsage usage) {
+        this.usage = usage;
         this.endpoint = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
         this.apiKey = apiKey;
         this.model = model;
@@ -77,6 +84,7 @@ public final class JevMatchReferee implements MatchReferee {
                     .POST(HttpRequest.BodyPublishers.ofString(
                             Json.write(requestBody(kind, evidence, asked)), StandardCharsets.UTF_8))
                     .build();
+            String sent = Json.write(requestBody(kind, evidence, asked));
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() != 200) {
                 LOG.log(response.statusCode() == 401 || response.statusCode() == 403 ? Level.WARNING : Level.INFO,
@@ -84,6 +92,7 @@ public final class JevMatchReferee implements MatchReferee {
                                 + " — check its API key in Settings");
                 return Optional.empty();
             }
+            count(usage, model, sent, response.body());
             return pick(response.body(), asked, threshold);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -91,6 +100,24 @@ public final class JevMatchReferee implements MatchReferee {
         } catch (IOException | RuntimeException e) {
             LOG.log(Level.INFO, e, () -> "The decision model could not be asked");
             return Optional.empty();
+        }
+    }
+
+    /**
+     * Counts an answer's tokens: as the service reports them where it does,
+     * and otherwise guessed from the length of what went each way.
+     */
+    static void count(ModelUsage usage, String model, String sent, String received) {
+        Optional<long[]> reported;
+        try {
+            reported = ModelUsage.usageTokens(Json.parseObject(received));
+        } catch (JsonException | RuntimeException e) {
+            reported = Optional.empty();
+        }
+        if (reported.isPresent()) {
+            usage.used("Jev", model, reported.get()[0], reported.get()[1], false);
+        } else {
+            usage.used("Jev", model, ModelUsage.estimateTokens(sent), ModelUsage.estimateTokens(received), true);
         }
     }
 

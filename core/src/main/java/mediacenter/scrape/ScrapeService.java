@@ -59,6 +59,7 @@ public final class ScrapeService {
     private final PosterDownloader posters;
     private final Supplier<Optional<MatchReferee>> referee;
     private final Supplier<Optional<AnimationCheck>> animation;
+    private final ModelUsage usage;
     private final LooseMovieOrganizer organizer = new LooseMovieOrganizer();
 
     /** One scrape at a time; the queue is the executor's. */
@@ -136,6 +137,22 @@ public final class ScrapeService {
             ScrapeLocations locations,
             Supplier<Optional<MatchReferee>> referee,
             Supplier<Optional<AnimationCheck>> animation) {
+        this(settings, backgroundExecutor, notificationExecutor, durationProbe, onFileMoved, locations, referee,
+                animation, ModelUsage.none());
+    }
+
+    /** @param usage where the answers of the Ollama model that reads names are counted */
+    public ScrapeService(
+            Supplier<ScraperSettings> settings,
+            Executor backgroundExecutor,
+            Executor notificationExecutor,
+            MediaDurationProbe durationProbe,
+            BiConsumer<Path, Path> onFileMoved,
+            ScrapeLocations locations,
+            Supplier<Optional<MatchReferee>> referee,
+            Supplier<Optional<AnimationCheck>> animation,
+            ModelUsage usage) {
+        this.usage = usage;
         this.settings = settings;
         this.backgroundExecutor = backgroundExecutor;
         this.notificationExecutor = notificationExecutor;
@@ -337,7 +354,7 @@ public final class ScrapeService {
     private List<Scraped> scrape(Path folder, Kind kind, ScraperSettings current) {
         Optional<OllamaTitleService> ollama = current.ollamaConfigured()
                 ? Optional.of(new OllamaTitleService(
-                        current.ollamaEndpoint(), current.ollamaApiKey(), current.ollamaModel()))
+                        current.ollamaEndpoint(), current.ollamaApiKey(), current.ollamaModel(), usage))
                 : Optional.empty();
         MetadataProvider provider = buildProvider(current);
         Optional<MatchReferee> secondOpinion = referee.get();

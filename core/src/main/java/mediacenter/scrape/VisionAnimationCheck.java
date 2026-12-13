@@ -56,9 +56,17 @@ public final class VisionAnimationCheck implements AnimationCheck {
     private final Optional<String> apiKey;
     private final String model;
     private final FrameSource frames;
+    private final ModelUsage usage;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     public VisionAnimationCheck(String endpoint, Optional<String> apiKey, String model, FrameSource frames) {
+        this(endpoint, apiKey, model, frames, ModelUsage.none());
+    }
+
+    /** @param usage where each answer's tokens are counted */
+    public VisionAnimationCheck(String endpoint, Optional<String> apiKey, String model, FrameSource frames,
+            ModelUsage usage) {
+        this.usage = usage;
         this.endpoint = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
         this.apiKey = apiKey;
         this.model = model;
@@ -111,6 +119,7 @@ public final class VisionAnimationCheck implements AnimationCheck {
                 LOG.log(Level.INFO, () -> "The vision model answered HTTP " + response.statusCode());
                 return Optional.empty();
             }
+            OllamaTitleService.count(usage, model, response.body());
             return parse(response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

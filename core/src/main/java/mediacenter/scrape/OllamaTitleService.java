@@ -58,8 +58,15 @@ public final class OllamaTitleService {
     private final Optional<String> apiKey;
     private final String model;
     private final HttpClient client;
+    private final ModelUsage usage;
 
     public OllamaTitleService(String endpoint, Optional<String> apiKey, String model) {
+        this(endpoint, apiKey, model, ModelUsage.none());
+    }
+
+    /** @param usage where each answer's tokens are counted */
+    public OllamaTitleService(String endpoint, Optional<String> apiKey, String model, ModelUsage usage) {
+        this.usage = usage;
         this.endpoint = trimTrailingSlash(endpoint);
         this.apiKey = apiKey;
         this.model = model;
@@ -107,6 +114,7 @@ public final class OllamaTitleService {
                         + " for \"" + folderName + "\": " + briefBody(response.body()));
                 return Optional.empty();
             }
+            count(usage, model, response.body());
             return parseResponse(response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -176,6 +184,16 @@ public final class OllamaTitleService {
                 .append("and the year of release if you are confident, else null. ")
                 .append("Take care with titles that contain numbers or years of their own.");
         return prompt.toString();
+    }
+
+    /** Counts an Ollama answer's tokens, as Ollama reports them. */
+    static void count(ModelUsage usage, String model, String responseBody) {
+        try {
+            ModelUsage.ollamaTokens(Json.parseObject(responseBody))
+                    .ifPresent(tokens -> usage.used("Ollama", model, tokens[0], tokens[1], false));
+        } catch (JsonException | RuntimeException ignored) {
+            // An answer that is not JSON is not counted; it is reported where it is read.
+        }
     }
 
     /**
