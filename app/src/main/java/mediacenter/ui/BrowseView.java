@@ -476,7 +476,7 @@ public final class BrowseView implements View {
         return switch (root.type()) {
             case TV -> Optional.of(SERIES_METADATA);
             case MOVIES -> Optional.of(MOVIE_METADATA);
-            case GENERAL -> Optional.empty();
+            case GENERAL, PHOTOS -> Optional.empty();
         };
     }
 

@@ -12,6 +12,9 @@ public enum MediaRootType {
     /** Series content. Offered like {@link #MOVIES} until series parsing exists. */
     TV("TV"),
 
+    /** Photographs: viewed full screen, one after another or as a slideshow. */
+    PHOTOS("Photos"),
+
     /** Anything else: plain folder browsing. */
     GENERAL("General");
 

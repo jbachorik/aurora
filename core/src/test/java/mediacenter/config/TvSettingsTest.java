@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import mediacenter.json.Json;
+import mediacenter.media.MediaRootType;
 import mediacenter.json.JsonException;
 import mediacenter.json.JsonValue.JsonObject;
 
@@ -267,5 +268,23 @@ class TvSettingsTest {
                 DataDirectories.resolve("Linux", name -> name.equals("XDG_CONFIG_HOME") ? "xdg" : null, "home"));
         assertEquals(Path.of("home", ".config", "SimpleMediaCenter"),
                 DataDirectories.resolve("Linux", name -> null, "home"));
+    }
+
+    @Test
+    @DisplayName("photographs: a photos root, the small copies' room in the state folder by default, and a round trip")
+    void photos() throws JsonException {
+        TvSettings settings = TvSettings.fromJson(Json.parseObject(
+                "{\"mediaRoots\":[{\"path\":\"pictures\",\"type\":\"photos\"}]}"), STATE);
+        assertEquals(MediaRootType.PHOTOS, settings.mediaRoots().getFirst().type());
+        assertEquals(STATE.resolve("photo-cache"), settings.photos().cacheDirectory());
+        assertEquals(TvSettings.Photos.DEFAULT_CACHE_MEGABYTES, settings.photos().cacheMegabytes());
+        assertEquals(TvSettings.Photos.DEFAULT_SLIDESHOW_SECONDS, settings.photos().slideshowSeconds());
+
+        TvSettings changed = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots":[{"path":"pictures","type":"photos"}],
+                 "photos":{"slideshowSeconds":5,"cacheMegabytes":512,"cacheDirectory":"copies"}}
+                """), STATE);
+        assertEquals(new TvSettings.Photos(Path.of("copies"), 512, 5), changed.photos());
+        assertEquals(changed.photos(), TvSettings.fromJson(changed.toJson(), STATE).photos());
     }
 }

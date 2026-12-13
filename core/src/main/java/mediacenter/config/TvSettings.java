@@ -53,9 +53,32 @@ public record TvSettings(
         Server server,
         Ingest ingest,
         Conversion conversion,
-        Scraping scraping) {
+        Scraping scraping,
+        Photos photos) {
 
     public static final String FILE_NAME = "tv.json";
+
+    /**
+     * Photographs: the copies made small enough for the television, and the
+     * slideshow's pace.
+     *
+     * @param cacheDirectory   where the small copies are kept, on the server's
+     *                         own disk
+     * @param cacheMegabytes   how much room they may take; past it the copies
+     *                         looked at longest ago go
+     * @param slideshowSeconds how long a slideshow shows each photograph
+     */
+    public record Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds) {
+
+        public static final long DEFAULT_CACHE_MEGABYTES = 2048;
+        public static final int DEFAULT_SLIDESHOW_SECONDS = 8;
+        static final String DEFAULT_CACHE_FOLDER = "photo-cache";
+
+        public Photos {
+            cacheMegabytes = Math.max(16, cacheMegabytes);
+            slideshowSeconds = Math.clamp(slideshowSeconds, 2, 120);
+        }
+    }
 
     /**
      * Finding the titles and posters of TV and movie roots' folders. What is
@@ -349,7 +372,18 @@ public record TvSettings(
                 readServer(object(document, "server")),
                 ingest,
                 readConversion(object(document, "conversion"), ingest),
-                scraping);
+                scraping,
+                readPhotos(object(document, "photos"), stateDirectory));
+    }
+
+    private static Photos readPhotos(JsonObject document, Path stateDirectory) {
+        return new Photos(
+                document.nonBlankString("cacheDirectory").map(Path::of)
+                        .orElseGet(() -> stateDirectory.resolve(Photos.DEFAULT_CACHE_FOLDER)),
+                Math.round(number(document, "cacheMegabytes").filter(value -> value > 0)
+                        .orElse((double) Photos.DEFAULT_CACHE_MEGABYTES)),
+                (int) Math.round(number(document, "slideshowSeconds").filter(value -> value > 0)
+                        .orElse((double) Photos.DEFAULT_SLIDESHOW_SECONDS)));
     }
 
     /**
@@ -434,6 +468,12 @@ public record TvSettings(
         conversionMembers.put("downloadFfmpeg", new JsonBoolean(conversion.downloadFfmpeg()));
         conversionMembers.put("ffmpegDownloadUrl", new JsonString(conversion.ffmpegDownloadUrl()));
         document.put("conversion", new JsonObject(conversionMembers));
+
+        Map<String, JsonValue> photoMembers = new LinkedHashMap<>();
+        photoMembers.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
+        photoMembers.put("cacheMegabytes", new JsonNumber(photos.cacheMegabytes()));
+        photoMembers.put("cacheDirectory", new JsonString(photos.cacheDirectory().toString()));
+        document.put("photos", new JsonObject(photoMembers));
         return new JsonObject(document);
     }
 
