@@ -19,8 +19,8 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -168,6 +168,8 @@ public final class TvServer implements AutoCloseable {
     private final Conversions conversions;
     private final Photos photos;
     private final Soundtrack soundtrack;
+    private final Optional<MusicCovers> covers;
+    private final Optional<MusicLyrics> lyrics;
     /** Kept to be closed with the server; tests hand in their own and have none. */
     private Optional<ConversionTools> tools = Optional.empty();
     private Optional<SettingsPage> settingsPage = Optional.empty();
@@ -212,6 +214,14 @@ public final class TvServer implements AutoCloseable {
         this.photos = new Photos(settings.photos(), () -> tools.flatMap(ConversionTools::ffmpeg),
                 settings::isHidden, executor, Clock.systemUTC(), describer(settings), places(settings));
         this.soundtrack = new Soundtrack(settings.photos().soundtrackFolder(), Clock.systemUTC());
+        this.covers = settings.music().coverArt()
+                ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
+                        URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
+                : Optional.empty();
+        this.lyrics = settings.music().lyrics()
+                ? Optional.of(MusicLyrics.online(settings.stateDirectory().resolve(LYRICS_FOLDER),
+                        URI.create(settings.music().lyricsUrl()), Clock.systemUTC()))
+                : Optional.empty();
         this.conversions = conversions.apply((from, to) -> {
             viewing.move(from, to);
             listings.forget(from.getParent());
@@ -235,6 +245,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
         server.createContext("/api/soundtrack", guarded(this::handleSoundtrackList));
         server.createContext("/api/tracks", guarded(this::handleTracks));
+        server.createContext("/api/lyrics", guarded(this::handleLyrics));
         server.createContext("/soundtrack", guarded(this::handleSoundtrack));
     }
 
@@ -292,6 +303,76 @@ public final class TvServer implements AutoCloseable {
     }
 
     static final String PLACES_FOLDER = "places";
+
+    static final String COVERS_FOLDER = "music-covers";
+    static final String LYRICS_FOLDER = "lyrics";
+
+    /** A track's lyrics, timed where known; "looking" while they are first looked up. */
+    private void handleLyrics(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Location> location = library.resolve(query.getOrDefault("path", ""));
+        if (location.isEmpty() || !MusicFiles.isAudioFileName(location.get().name())
+                || !Files.isRegularFile(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such track"));
+            return;
+        }
+        if (lyrics.isEmpty()) {
+            respondJson(exchange, 200, new JsonObject(Map.of("looking", new JsonBoolean(false))));
+            return;
+        }
+        Path file = location.get().path();
+        double duration = 0;
+        try {
+            duration = Double.parseDouble(query.getOrDefault("duration", "0"));
+        } catch (NumberFormatException ignored) {
+            // Not known, then.
+        }
+        long size = Files.size(file);
+        long modified = Files.getLastModifiedTime(file).toMillis();
+        List<String> folders = foldersBelowRoot(location.get().relative());
+        folders.removeLast();
+        MusicLyrics.Lyrics found = lyrics.get().lyrics(file + "|" + size + "|" + modified,
+                () -> MusicIdentity.track(file, folders), duration);
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("looking", new JsonBoolean(found.looking()));
+        body.put("instrumental", new JsonBoolean(found.instrumental()));
+        List<JsonValue> lines = new ArrayList<>();
+        for (MusicLyrics.Line line : found.synced()) {
+            lines.add(new JsonObject(Map.of("t", new JsonNumber(line.seconds()), "text", new JsonString(line.text()))));
+        }
+        body.put("synced", new JsonArray(lines));
+        found.plain().ifPresent(plain -> body.put("plain", new JsonString(plain)));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** The names along a library path, the root's own left out. */
+    private static List<String> foldersBelowRoot(String relative) {
+        List<String> names = new ArrayList<>(List.of(relative.split("/")));
+        if (!names.isEmpty()) {
+            names.removeFirst();
+        }
+        return names;
+    }
+
+    /** What to look up for a music folder without a picture: its album, or the artist it is named after. */
+    private Optional<MusicCovers.Query> coverQuery(Location location, Listing listing) {
+        List<String> folders = foldersBelowRoot(location.relative());
+        if (!listing.tracks().isEmpty()) {
+            Optional<Path> first = listing.tracks().stream().map(track -> location.path().resolve(track.name()))
+                    .filter(file -> AUDIO_WITH_TAGS.contains(VideoFiles.extensionOf(file.getFileName().toString())
+                            .toLowerCase(Locale.ROOT)))
+                    .findFirst();
+            return MusicIdentity.album(folders, first)
+                    .map(album -> new MusicCovers.AlbumQuery(album.artist(), album.album()));
+        }
+        return MusicIdentity.artist(folders).map(MusicCovers.ArtistQuery::new);
+    }
+
+    private static final Set<String> AUDIO_WITH_TAGS = Set.of("mp3", "flac");
 
     /** How deep, and how many, "play everything in here" goes. */
     private static final int TRACKS_DEPTH = 8;
@@ -1190,7 +1271,9 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         if (artwork.get().isEmpty()) {
-            exchange.getResponseHeaders().set("Cache-Control", "max-age=300");
+            // A cover being looked up is there the next time the folder is shown.
+            boolean looking = covers.isPresent() && covers.get().looking(location.get().relative());
+            exchange.getResponseHeaders().set("Cache-Control", looking ? "no-store" : "max-age=300");
             respondText(exchange, 404, "No artwork");
             return;
         }
@@ -1229,9 +1312,12 @@ public final class TvServer implements AutoCloseable {
                     .filter(MediaRootType.MUSIC::equals).isPresent();
             return Optional.of(ArtworkResolver.selectCover(own.get().fileNames()).map(location.path()::resolve)
                     .or(() -> scraping.poster(location.path()))
-                    // An album's picture is often named after it: in music, any picture in the folder.
+                    // An album's picture is often named after it: in music, any picture in the folder,
+                    // else its cover looked up.
                     .or(() -> music ? MusicFiles.anyPicture(own.get().fileNames()).map(location.path()::resolve)
-                            : Optional.empty()));
+                            : Optional.empty())
+                    .or(() -> music && !location.root() ? covers.flatMap(found -> found.cover(location.relative(),
+                            () -> coverQuery(location, own.get()))) : Optional.empty()));
         }
         Set<String> names = siblings.get().fileNames();
         Path folder = location.path().getParent();
