@@ -1191,7 +1191,13 @@
             next.classList.add('shown');
             current.classList.remove('shown');
             viewing.front = next === el['photo-a'] ? 'a' : 'b';
-            caption(photoCaption(viewing), false);
+            // A slideshow names a folder as it comes to it; stepping through, each says where it is.
+            var folder = photoFolder(viewing, viewing.index);
+            if (!viewing.playing || folder !== viewing.shownFolder) {
+                var text = viewing.playing ? folder : photoCaption(viewing);
+                if (text) { caption(text, false); }
+            }
+            viewing.shownFolder = folder;
             about(viewing, path, token, 0);
             fetchAhead(viewing);
             schedule(viewing);
@@ -1238,13 +1244,16 @@
         return day + ', ' + time;
     }
 
+    /** The folder a photograph is in, by name: never its file's name. */
+    function photoFolder(viewing, index) {
+        var parts = viewing.photos[index].split('/');
+        return parts.length > 1 ? parts[parts.length - 2] : '';
+    }
+
     function photoCaption(viewing) {
-        var parts = viewing.photos[viewing.index].split('/');
-        var name = parts[parts.length - 1].replace(/\.[^.]+$/, '');
-        var where = parts.length > 1 ? parts[parts.length - 2] : '';
-        var count = viewing.source && !viewing.source.complete ? '' : '  ·  '
-            + (viewing.index + 1) + ' of ' + viewing.photos.length;
-        return (where ? where + '  ›  ' : '') + name + count;
+        var where = photoFolder(viewing, viewing.index);
+        var count = viewing.source && !viewing.source.complete ? '' : (viewing.index + 1) + ' of ' + viewing.photos.length;
+        return [where, count].filter(Boolean).join('  ·  ');
     }
 
     /** The next ones, fetched while this one is on show so that each follows at once. */
