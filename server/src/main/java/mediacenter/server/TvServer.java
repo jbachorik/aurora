@@ -587,6 +587,19 @@ public final class TvServer implements AutoCloseable {
         respondJson(exchange, 200, new JsonObject(body));
     }
 
+    /**
+     * What cannot be done for want of ffmpeg, and why there is none, said to
+     * the page while there is none; empty once it is at hand.
+     */
+    private Optional<String> withoutFfmpeg(String cannot) {
+        if (tools.flatMap(ConversionTools::ffmpeg).isPresent()) {
+            return Optional.empty();
+        }
+        String problem = tools.map(ConversionTools::problem).filter(text -> !text.isEmpty())
+                .orElse("ffmpeg is not set up");
+        return Optional.of(cannot + ": " + problem + ".");
+    }
+
     /** Starts looking up the covers of a playlist's mix, where it was mixed. */
     private void mixed(Map<String, JsonValue> body) {
         if (body.get("mix") instanceof JsonString id) {
@@ -1038,6 +1051,8 @@ public final class TvServer implements AutoCloseable {
             body.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
             body.put("soundtrack", new JsonBoolean(soundtrack.configured()));
             body.put("labelled", new JsonNumber(photos.labelledCount()));
+            withoutFfmpeg(PhotoResizer.NATIVE ? "Photographs cannot be shown" : "Some photographs (a telephone's HEIC) cannot be shown")
+                    .ifPresent(text -> body.put("ffmpegMissing", new JsonString(text)));
             for (Entry photo : listing.get().photos()) {
                 entries.add(photoEntry(photo, Library.child(location.relative(), photo.name())));
             }
@@ -1045,6 +1060,7 @@ public final class TvServer implements AutoCloseable {
         // In a music root a folder's tracks follow its folders, with the folder's cover.
         if (listing.isPresent() && library.rootOf(location.relative()).map(MediaRoot::type)
                 .filter(MediaRootType.MUSIC::equals).isPresent()) {
+            withoutFfmpeg("Mixes cannot be made").ifPresent(text -> body.put("ffmpegMissing", new JsonString(text)));
             for (Entry track : listing.get().tracks()) {
                 entries.add(trackEntry(track, Library.child(location.relative(), track.name()), location.relative()));
             }

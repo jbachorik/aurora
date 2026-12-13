@@ -44,9 +44,7 @@ final class ConversionTools implements Converter.Tools, AutoCloseable {
     }
 
     private ConversionTools(Optional<Location> found, Optional<Callable<Location>> install, boolean wanted) {
-        if (!wanted) {
-            problem = "converting is switched off";
-        } else if (found.isPresent()) {
+        if (found.isPresent()) {
             location = found.get();
             LOG.log(Level.INFO, () -> "Using ffmpeg at " + location.ffmpeg());
         } else if (install.isPresent()) {
@@ -59,6 +57,9 @@ final class ConversionTools implements Converter.Tools, AutoCloseable {
                     LOG.log(Level.WARNING, e, () -> problem);
                 }
             });
+        } else if (!wanted) {
+            problem = "ffmpeg is not on this machine, and converting, which fetches it, is off";
+            LOG.warning(problem);
         } else {
             problem = "ffmpeg was not found; set conversion.ffmpegPath or put it on the PATH";
             LOG.warning(problem);
@@ -71,10 +72,9 @@ final class ConversionTools implements Converter.Tools, AutoCloseable {
      * and fetched into the state directory when none of those has them.
      */
     static ConversionTools forSettings(TvSettings settings) {
+        // Looked for even with converting off: photographs, mixes and the
+        // music video use it too. Only fetched when converting is on.
         TvSettings.Conversion conversion = settings.conversion();
-        if (!conversion.enabled()) {
-            return new ConversionTools(Optional.empty(), Optional.empty(), false);
-        }
         Path installDirectory = settings.stateDirectory().resolve("tools").resolve("ffmpeg");
         Optional<Asset> asset = FfmpegInstaller.assetForThisMachine();
         List<Path> folders = new ArrayList<>();
@@ -84,7 +84,7 @@ final class ConversionTools implements Converter.Tools, AutoCloseable {
         Optional<Location> found = FfmpegInstaller.find(conversion.ffmpeg(), conversion.ffprobe(), folders,
                 System.getenv("PATH"), windows);
         Optional<Callable<Location>> install = Optional.empty();
-        if (found.isEmpty() && conversion.downloadFfmpeg()) {
+        if (found.isEmpty() && conversion.enabled() && conversion.downloadFfmpeg()) {
             if (asset.isPresent()) {
                 FfmpegInstaller installer =
                         new FfmpegInstaller(URI.create(conversion.ffmpegDownloadUrl()), installDirectory, asset.get());
@@ -93,7 +93,7 @@ final class ConversionTools implements Converter.Tools, AutoCloseable {
                 LOG.warning("There is no ffmpeg download for this platform; install ffmpeg yourself");
             }
         }
-        return new ConversionTools(found, install);
+        return new ConversionTools(found, install, conversion.enabled());
     }
 
     /** The ffmpeg executable, once it is ready. */

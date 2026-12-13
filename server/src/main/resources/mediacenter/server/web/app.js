@@ -259,7 +259,8 @@
             : state.remembered[folder.path];
         // The rows the page adds itself, put back afresh each time.
         folder.entries = folder.entries.filter(function (entry) {
-            return entry.type !== 'settings' && entry.type !== 'slideshow' && entry.type !== 'nowplaying';
+            return entry.type !== 'settings' && entry.type !== 'slideshow' && entry.type !== 'nowplaying'
+                && entry.type !== 'ffmpeg';
         });
         if (folder.path === '') {
             // The settings sit at the end of the top level, where the remote
@@ -282,6 +283,11 @@
         if (folder.rootType === 'music' && folder.path.indexOf('/') < 0
             && !folder.entries.some(function (entry) { return entry.type === 'playlist'; })) {
             folder.entries = [{ type: 'playlist', name: '\u0000playlist', title: 'Make a playlist…' }]
+                .concat(folder.entries);
+        }
+        // Without ffmpeg some of this cannot be done: said first, with the way to Settings.
+        if (folder.ffmpegMissing) {
+            folder.entries = [{ type: 'ffmpeg', name: '\u0000ffmpeg', title: '⚠ ' + folder.ffmpegMissing }]
                 .concat(folder.entries);
         }
         // While music plays, every folder starts with the way to it.
@@ -385,7 +391,7 @@
 
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
-        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' ? '⚙'
+        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' || entry.type === 'ffmpeg' ? '⚙'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -528,6 +534,10 @@
         var onDisk = entry.title && entry.title !== entry.name ? entry.name : '';
         if (entry.type === 'dir') { return onDisk ? 'Folder  ·  ' + onDisk : 'Folder'; }
         if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
+        if (entry.type === 'ffmpeg') {
+            return 'ffmpeg makes photographs ready to show and mixes music. OK opens Settings: turn on Converting '
+                + 'and save, and ffmpeg is fetched; or install ffmpeg yourself and give its path there.';
+        }
         if (entry.type === 'slideshow') { return 'Every photograph here and in the folders inside, one after another'; }
         if (entry.type === 'playlist') { return 'Music chosen for what you ask, in any language: a mood, a time, artists alike'; }
         if (entry.type === 'photosearch') {
@@ -611,7 +621,7 @@
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
-        if (entry.type === 'settings') { location.href = '/settings'; return; }
+        if (entry.type === 'settings' || entry.type === 'ffmpeg') { location.href = '/settings'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'photosearch') { openSearch('photos'); return; }

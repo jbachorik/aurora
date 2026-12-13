@@ -55,7 +55,7 @@ final class PhotoResizer {
      * Whether this is the native executable, whose Java imaging is not
      * whole (AWT's toolkit is missing): there ffmpeg does it all.
      */
-    private static final boolean NATIVE = System.getProperty("org.graalvm.nativeimage.imagecode") != null;
+    static final boolean NATIVE = System.getProperty("org.graalvm.nativeimage.imagecode") != null;
 
     private final Supplier<Optional<Path>> ffmpeg;
     private final Semaphore decoding = new Semaphore(AT_ONCE);
