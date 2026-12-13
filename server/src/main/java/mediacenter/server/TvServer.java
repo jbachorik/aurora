@@ -118,7 +118,8 @@ public final class TvServer implements AutoCloseable {
             "/app.js", "app.js",
             "/style.css", "style.css",
             "/settings", "settings.html",
-            "/settings.js", "settings.js");
+            "/settings.js", "settings.js",
+            "/keepawake.mp4", "keepawake.mp4");
 
     private static final byte[] NOT_FOUND_PAGE = ("<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
             + "<title>Aurora</title><style>body{background:#111;color:#eee;font:2vw sans-serif;padding:4vw}"
@@ -247,6 +248,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/browse", guarded(this::handleBrowse));
         server.createContext("/api/usage", guarded(this::handleUsage));
         server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
+        server.createContext("/api/track-length", guarded(this::handleTrackLength));
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
@@ -1075,9 +1077,30 @@ public final class TvServer implements AutoCloseable {
     }
 
     /**
-     * {@code GET} reports the language models' use and its cost; {@code POST}
-     * from the settings page starts counting afresh.
+     * How long a track is, from its file, for a player that does not say:
+     * {@code path} a track in the library, {@code track} one of the
+     * slideshows' soundtrack. Empty when it cannot be told.
      */
+    private void handleTrackLength(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Path> file = query.containsKey("track") ? soundtrack.file(query.get("track"))
+                : library.resolve(query.getOrDefault("path", ""))
+                        .filter(found -> MusicFiles.isAudioFileName(found.name()))
+                        .map(Location::path)
+                        .filter(Files::isRegularFile);
+        if (file.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such track"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        durationOf(file.get()).ifPresent(length -> body.put("seconds", new JsonNumber(length.toMillis() / 1000.0)));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
     /** How many lines the television may write to the log in a minute. */
     private static final int TELEVISION_LINES_A_MINUTE = 120;
     private long televisionMinute;
@@ -1112,6 +1135,10 @@ public final class TvServer implements AutoCloseable {
         respondJson(exchange, 200, new JsonObject(Map.of()));
     }
 
+    /**
+     * {@code GET} reports the language models' use and its cost; {@code POST}
+     * from the settings page starts counting afresh.
+     */
     private void handleUsage(HttpExchange exchange) throws IOException {
         if (isRead(exchange)) {
             respondJson(exchange, 200, UsageReport.of(scraping.usage(), settings.scraping()));

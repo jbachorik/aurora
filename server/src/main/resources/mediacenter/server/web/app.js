@@ -778,12 +778,73 @@
             .catch(function () { toast('The music could not be gathered'); });
     }
 
+    // -- the players' time, where the television's player does not tell it ---------
+
+    /** An audio element in the page: the television's player tells nothing of one outside it. */
+    function pageAudio() {
+        var audio = document.createElement('audio');
+        audio.preload = 'auto';
+        audio.style.display = 'none';
+        document.body.appendChild(audio);
+        return audio;
+    }
+
+    function dropAudio(audio) {
+        if (audio.parentNode) { audio.parentNode.removeChild(audio); }
+    }
+
+    /** A track's own clock, run while it plays, for when the player's time stays at nought. */
+    function trackClock(query) {
+        var timing = { elapsed: 0, since: null, length: 0, reported: false, done: false };
+        fetch('/api/track-length?' + query)
+            .then(function (response) { return response.ok ? response.json() : {}; })
+            .then(function (found) { if (found.seconds) { timing.length = found.seconds; } })
+            .catch(function () { });
+        return timing;
+    }
+
+    function clockRuns(timing, running) {
+        if (!timing) { return; }
+        if (running && timing.since === null) {
+            timing.since = Date.now();
+        } else if (!running && timing.since !== null) {
+            timing.elapsed += (Date.now() - timing.since) / 1000;
+            timing.since = null;
+        }
+    }
+
+    function trackTime(audio, timing) {
+        if (audio.currentTime > 0 || !timing) {
+            if (timing) { timing.reported = true; }
+            return audio.currentTime || 0;
+        }
+        return timing.elapsed + (timing.since !== null ? (Date.now() - timing.since) / 1000 : 0);
+    }
+
+    function trackLength(audio, timing) {
+        return isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (timing ? timing.length : 0);
+    }
+
+    /** Whether the track is over, said by the player or, where it says nothing, by its own clock; once. */
+    function trackOver(audio, timing) {
+        if (!timing || timing.done) { return false; }
+        if (audio.ended || !timing.reported && timing.length && trackTime(audio, timing) > timing.length + 1) {
+            timing.done = true;
+            return true;
+        }
+        return false;
+    }
+
     function playTracks(tracks, index) {
         if (!music) {
-            var audio = new Audio();
-            audio.preload = 'auto';
+            var audio = pageAudio();
             music = { audio: audio, tracks: [], index: 0, failures: 0 };
-            audio.addEventListener('ended', function () { musicStep(1, true); });
+            audio.addEventListener('ended', function () {
+                if (music && music.audio === audio && music.timing && !music.timing.done) {
+                    music.timing.done = true;
+                    musicStep(1, true);
+                }
+            });
             audio.addEventListener('error', function () {
                 // One that will not play is skipped; a run of them stops.
                 if (music && music.audio === audio && ++music.failures < 5) { musicStep(1, true); }
@@ -805,8 +866,10 @@
     function playTrack() {
         var track = music.tracks[music.index];
         music.audio.src = '/media?path=' + encodeURIComponent(track.path);
+        music.timing = trackClock('path=' + encodeURIComponent(track.path));
         var playing = music.audio.play();
         if (playing && playing.catch) { playing.catch(function () { }); }
+        clockRuns(music.timing, true);
         music.lyrics = null;
         nowPlaying();
         if (state.musicView) { showMusicView(); }
@@ -816,7 +879,7 @@
     function musicStep(delta, byItself) {
         if (!music) { return; }
         // Back to the start of this one first, as players do, unless it has only just begun.
-        if (delta < 0 && music.audio.currentTime > 3) { music.audio.currentTime = 0; return; }
+        if (delta < 0 && trackTime(music.audio, music.timing) > 3) { playTrack(); return; }
         var next = music.index + delta;
         if (next >= music.tracks.length) {
             if (byItself) { stopLibraryMusic(); return; }
@@ -831,8 +894,10 @@
         if (music.audio.paused) {
             var playing = music.audio.play();
             if (playing && playing.catch) { playing.catch(function () { }); }
+            clockRuns(music.timing, true);
         } else {
             music.audio.pause();
+            clockRuns(music.timing, false);
         }
     }
 
@@ -841,6 +906,7 @@
         var audio = music.audio;
         clearInterval(music.clock);
         music = null;
+        setTimeout(function () { dropAudio(audio); }, 0);
         audio.pause();
         audio.removeAttribute('src');
         audio.load();
@@ -871,12 +937,14 @@
     function nowTime() {
         if (!music) { return; }
         var audio = music.audio;
-        var text = clock(audio.currentTime || 0) + (isFinite(audio.duration) ? ' / ' + clock(audio.duration) : '');
+        if (trackOver(audio, music.timing)) { musicStep(1, true); return; }
+        var now = trackTime(audio, music.timing);
+        var length = trackLength(audio, music.timing);
+        var text = clock(now) + (length ? ' / ' + clock(length) : '');
         el['now-time'].textContent = text;
         if (state.musicView) {
             el['mv-time'].textContent = text;
-            el['mv-bar-fill'].style.width = isFinite(audio.duration) && audio.duration > 0
-                ? (100 * audio.currentTime / audio.duration) + '%' : '0';
+            el['mv-bar-fill'].style.width = length ? Math.min(100, 100 * now / length) + '%' : '0';
             followLyrics();
         }
     }
@@ -931,7 +999,9 @@
                     + ', at ' + Math.round(playing.audio.currentTime || 0) + ' s of ' + Math.round(playing.audio.duration || 0));
                 setTimeout(function () {
                     if (music !== playing || playing.lyrics !== found) { return; }
-                    tvLog('lyrics 15 s on: at ' + Math.round(playing.audio.currentTime || 0) + ' s, line '
+                    tvLog('lyrics 15 s on: player at ' + Math.round(playing.audio.currentTime || 0) + ' s, own clock at '
+                        + Math.round(trackTime(playing.audio, playing.timing)) + ' s of '
+                        + Math.round(trackLength(playing.audio, playing.timing)) + ', line '
                         + found.shown + ' lit, box ' + el['mv-lyrics'].clientHeight + ' px high, scrolled '
                         + el['mv-lyrics'].scrollTop + ' of ' + el['mv-lyrics'].scrollHeight);
                 }, 15000);
@@ -977,14 +1047,14 @@
         var found = music && music.lyrics;
         if (!found) { return; }
         var box = el['mv-lyrics'];
+        var now = trackTime(music.audio, music.timing);
         if (!found.synced || !found.synced.length) {
-            var audio = music.audio;
-            if (found.plain && isFinite(audio.duration) && audio.duration > 0) {
-                box.scrollTop = (box.scrollHeight - box.clientHeight) * Math.min(1, audio.currentTime / audio.duration);
+            var length = trackLength(music.audio, music.timing);
+            if (found.plain && length) {
+                box.scrollTop = (box.scrollHeight - box.clientHeight) * Math.min(1, now / length);
             }
             return;
         }
-        var now = music.audio.currentTime || 0;
         var current = -1;
         for (var i = 0; i < found.synced.length && found.synced[i].t <= now + 0.2; i++) { current = i; }
         if (current === found.shown) { return; }
@@ -1056,10 +1126,21 @@
                     var j = Math.floor(Math.random() * (i + 1));
                     var swap = tracks[i]; tracks[i] = tracks[j]; tracks[j] = swap;
                 }
-                var audio = new Audio();
-                audio.preload = 'auto';
+                var audio = pageAudio();
                 viewing.music = { audio: audio, tracks: tracks, index: -1, failures: 0, mood: list.mood };
-                audio.addEventListener('ended', function () { tvLog('slideshow track ended'); nextTrack(viewing); });
+                audio.addEventListener('ended', function () {
+                    tvLog('slideshow track ended');
+                    var music = viewing.music;
+                    if (music && music.timing && !music.timing.done) { music.timing.done = true; nextTrack(viewing); }
+                });
+                // Where the player says nothing, the track's own clock tells when it is over.
+                viewing.music.poll = setInterval(function () {
+                    var music = viewing.music;
+                    if (music && music.audio === audio && trackOver(audio, music.timing)) {
+                        tvLog('slideshow track over by its own clock');
+                        nextTrack(viewing);
+                    }
+                }, 1000);
                 audio.addEventListener('pause', function () { tvLog('slideshow music paused'); });
                 audio.addEventListener('stalled', function () { tvLog('slideshow music stalled'); });
                 audio.addEventListener('error', function () {
@@ -1079,11 +1160,13 @@
         music.index = (music.index + 1) % music.tracks.length;
         var track = music.tracks[music.index];
         music.audio.src = '/soundtrack?track=' + encodeURIComponent(track);
+        music.timing = trackClock('track=' + encodeURIComponent(track));
         music.audio.volume = 0;
         tvLog('slideshow track ' + (music.index + 1) + ' of ' + music.tracks.length + (viewing.playing ? '' : ' (slideshow paused)'));
         if (viewing.playing) {
             var playing = music.audio.play();
             if (playing && playing.catch) { playing.catch(function (e) { tvLog('slideshow track would not play: ' + (e && e.name) + ' ' + (e && e.message)); }); }
+            clockRuns(music.timing, true);
         }
         fadeMusic(viewing, MUSIC_VOLUME);
         // The first says what the music was chosen for.
@@ -1120,8 +1203,10 @@
         if (viewing.playing && music.audio.paused && music.audio.src) {
             var playing = music.audio.play();
             if (playing && playing.catch) { playing.catch(function () { }); }
+            clockRuns(music.timing, true);
             fadeMusic(viewing, MUSIC_VOLUME);
         } else if (!viewing.playing && !music.audio.paused) {
+            clockRuns(music.timing, false);
             fadeMusic(viewing, 0, function () { music.audio.pause(); });
         }
     }
@@ -1131,6 +1216,7 @@
         if (!music) { return; }
         viewing.music = null;
         clearInterval(music.fade);
+        clearInterval(music.poll);
         var audio = music.audio;
         var from = audio.volume;
         var started = Date.now();
@@ -1142,6 +1228,7 @@
                 audio.pause();
                 audio.removeAttribute('src');
                 audio.load();
+                dropAudio(audio);
             }
         }, 50);
     }
@@ -1319,8 +1406,35 @@
      * moves on by itself; a paused or closed one lets it come back.
      */
     var screenSaverOn = true;
+    // Samsung's televisions start their screen saver even when told not to, unless
+    // video plays: a tiny black one, silent and all but invisible, plays while
+    // the screen should stay on.
+    var awakeVideo = null;
+    function awakeVideoPlays(playing) {
+        if (!awakeVideo) {
+            if (!playing) { return; }
+            awakeVideo = document.createElement('video');
+            awakeVideo.muted = true;
+            awakeVideo.loop = true;
+            awakeVideo.setAttribute('playsinline', '');
+            awakeVideo.style.cssText = 'position:fixed;left:0;bottom:0;width:4px;height:4px;opacity:0.01;pointer-events:none;z-index:1';
+            awakeVideo.src = '/keepawake.mp4';
+            document.body.appendChild(awakeVideo);
+        }
+        if (playing) {
+            var started = awakeVideo.play();
+            if (started && started.then) {
+                started.then(function () { tvLog('the keep-awake video plays'); },
+                    function (e) { tvLog('the keep-awake video would not play: ' + (e && e.name) + ' ' + (e && e.message)); });
+            }
+        } else {
+            awakeVideo.pause();
+        }
+    }
+
     function keepAwake(awake) {
         if (!IN_APP || screenSaverOn === !awake) { return; }
+        awakeVideoPlays(awake);
         screenSaverOn = !awake;
         tvLog('asking for the screen saver ' + (screenSaverOn ? 'on' : 'off'));
         window.parent.postMessage({ aurora: 'screensaver', on: screenSaverOn }, '*');
