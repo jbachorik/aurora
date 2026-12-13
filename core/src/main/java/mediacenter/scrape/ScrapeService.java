@@ -219,6 +219,12 @@ public final class ScrapeService {
             // identified as a film called "Season 2".
             return;
         }
+        Path parent = folder.getParent();
+        if (parent != null && SeriesEvidenceCollector.seasonWithin(folderName.toString()).isPresent()
+                && seriesStore.exists(parent)) {
+            // "01 Interny.(1.sezon)" inside the identified "Interny" is its season.
+            return;
+        }
         if (!settings.get().readyToScrape()) {
             return;
         }

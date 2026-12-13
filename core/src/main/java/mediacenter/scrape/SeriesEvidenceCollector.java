@@ -11,6 +11,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import mediacenter.media.EpisodeOrder;
 import mediacenter.media.VideoFiles;
 
 /**
@@ -46,6 +47,20 @@ public final class SeriesEvidenceCollector {
             "(?i)^(?:season|series|staffel|s)[\\s._-]*(\\d{1,2})$|^(\\d{1,2})$");
 
     /**
+     * A season named inside a longer folder name, word first or number first:
+     * "Show Season 2 1080p", "01 Interny.(1.sezon.01-20.serii)", "Řada 3".
+     */
+    private static final Pattern SEASON_IN_NAME = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{N}])(?:season|series|staffel|saison|sezon|sezona|sezóna|řada|rada|série|serie"
+                    + "|séria|seria|temporada|stagione|seizoen)\\.?[\\s._-]*(\\d{1,2})(?!\\p{N})"
+                    + "|(?<![\\p{L}\\p{N}])(\\d{1,2})[\\s._-]*(?:season|sezon|sezona|sezóna|saison|staffel|řada|rada"
+                    + "|série|séria|seria)(?![\\p{L}])");
+
+    /** A folder of extras beside the seasons, whatever season it names. */
+    private static final Pattern EXTRAS = Pattern.compile(
+            "(?iu)(?<![\\p{L}])(?:extras?|bonus|specials?|featurettes?|behind|making)(?![\\p{L}])");
+
+    /**
      * The folder's evidence, or empty when it does not read as a series —
      * or simply cannot be listed, which over a share is an ordinary day.
      */
@@ -65,7 +80,7 @@ public final class SeriesEvidenceCollector {
                     continue;
                 }
                 if (Files.isDirectory(entry)) {
-                    if (seasonNumberOf(entryName.toString()).isPresent()) {
+                    if (seasonWithin(entryName.toString()).isPresent()) {
                         seasonFolders.add(entry);
                     }
                 } else if (VideoFiles.isVideoFileName(entryName.toString())) {
@@ -79,7 +94,7 @@ public final class SeriesEvidenceCollector {
         TreeMap<Integer, Integer> episodesPerSeason = new TreeMap<>();
         List<String> samples = new ArrayList<>();
         for (Path seasonFolder : seasonFolders) {
-            int season = seasonNumberOf(seasonFolder.getFileName().toString()).orElseThrow();
+            int season = seasonWithin(seasonFolder.getFileName().toString()).orElseThrow();
             int episodes = countEpisodes(seasonFolder, samples);
             if (episodes > 0) {
                 // Two folders can name the same season ("S01" and "Season 1");
@@ -90,10 +105,15 @@ public final class SeriesEvidenceCollector {
 
         // Loose files beside (or instead of) season folders: their tags say which
         // season they belong to, and a bare ordering prefix reads as season one.
+        // The looser readings ("Show 201 Title", "Řada 1 díl 3") count only when
+        // every file reads as a place in the run, so one film with a number in
+        // its name does not make a folder a series.
+        boolean run = EpisodeOrder.isRun(looseVideoNames);
         for (String name : looseVideoNames) {
             Optional<Integer> season = EpisodeTags.parse(name)
                     .map(EpisodeTags.SeasonEpisode::season)
-                    .or(() -> EpisodeTags.parseOrderingPrefix(name).map(ignored -> 1));
+                    .or(() -> EpisodeTags.parseOrderingPrefix(name).map(ignored -> 1))
+                    .or(() -> run ? EpisodeOrder.position(name).map(EpisodeOrder.Position::season) : Optional.empty());
             if (season.isPresent()) {
                 episodesPerSeason.merge(season.get(), 1, Integer::sum);
                 if (samples.size() < SAMPLE_LIMIT) {
@@ -114,8 +134,29 @@ public final class SeriesEvidenceCollector {
         if (!matcher.matches()) {
             return Optional.empty();
         }
-        String number = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
-        return Optional.of(Integer.parseInt(number));
+        return Optional.of(Integer.parseInt(matcher.group(1) != null ? matcher.group(1) : matcher.group(2)));
+    }
+
+    /**
+     * The season a folder inside a series names, its whole name or a part:
+     * "Season 1", and also "01 Interny.(1.sezon.01-20.serii)". Looser than
+     * {@link #seasonNumberOf}, so meant for folders already inside a series: a
+     * download named "Chernobyl.Season.1.1080p" on a shelf is a title.
+     */
+    public static Optional<Integer> seasonWithin(String folderName) {
+        String name = folderName.trim();
+        Optional<Integer> exact = seasonNumberOf(name);
+        if (exact.isPresent()) {
+            return exact;
+        }
+        if (EXTRAS.matcher(name).find()) {
+            return Optional.empty();
+        }
+        Matcher inName = SEASON_IN_NAME.matcher(name);
+        if (inName.find()) {
+            return Optional.of(Integer.parseInt(inName.group(1) != null ? inName.group(1) : inName.group(2)));
+        }
+        return Optional.empty();
     }
 
     /** Counts a season folder's videos, quoting the first few names as samples. */

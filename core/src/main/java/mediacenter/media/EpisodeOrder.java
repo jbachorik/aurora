@@ -1,4 +1,4 @@
-package mediacenter.server;
+package mediacenter.media;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -21,10 +21,10 @@ import mediacenter.scrape.EpisodeTags;
  * name, with the numbers in names compared as numbers, so that "Part 9" comes
  * before "Part 10" and "Season 2" before "Season 10".
  */
-final class EpisodeOrder {
+public final class EpisodeOrder {
 
     /** Where a video stands in its series. A name that gives no season is in the first. */
-    record Position(int season, int episode) {
+    public record Position(int season, int episode) {
     }
 
     private static final Comparator<Position> POSITIONS =
@@ -51,13 +51,13 @@ final class EpisodeOrder {
     private static final Pattern NUMBER_OR_TEXT = Pattern.compile("\\d+|\\D+");
 
     /** Names compared with the numbers in them read as numbers, case aside. */
-    static final Comparator<String> NATURAL = EpisodeOrder::compareNaturally;
+    public static final Comparator<String> NATURAL = EpisodeOrder::compareNaturally;
 
     private EpisodeOrder() {
     }
 
     /** Where a file name says it stands in a series, if it says so. */
-    static Optional<Position> position(String fileName) {
+    public static Optional<Position> position(String fileName) {
         Optional<EpisodeTags.SeasonEpisode> tag = EpisodeTags.parse(fileName);
         if (tag.isPresent()) {
             return Optional.of(new Position(tag.get().season(), tag.get().episode()));
@@ -84,12 +84,12 @@ final class EpisodeOrder {
     }
 
     /** Whether these video names are one run of episodes: two or more, each naming its place. */
-    static boolean isRun(List<String> fileNames) {
+    public static boolean isRun(List<String> fileNames) {
         return fileNames.size() >= 2 && fileNames.stream().allMatch(name -> position(name).isPresent());
     }
 
     /** Sorts in place: by episode when the names are a run, otherwise naturally by name. */
-    static <T> void sort(List<T> items, Function<T, String> name) {
+    public static <T> void sort(List<T> items, Function<T, String> name) {
         List<String> names = new ArrayList<>(items.size());
         items.forEach(item -> names.add(name.apply(item)));
         Comparator<T> byName = Comparator.comparing(name, NATURAL);

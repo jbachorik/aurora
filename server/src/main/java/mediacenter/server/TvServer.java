@@ -51,6 +51,7 @@ import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
 import mediacenter.media.ArtworkResolver;
 import mediacenter.media.DisplayNames;
+import mediacenter.media.EpisodeOrder;
 import mediacenter.media.MediaRoot;
 import mediacenter.media.MediaRootType;
 import mediacenter.media.VideoFiles;

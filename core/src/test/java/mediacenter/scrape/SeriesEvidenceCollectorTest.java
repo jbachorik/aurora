@@ -76,6 +76,29 @@ class SeriesEvidenceCollectorTest {
     }
 
     @Test
+    @DisplayName("season folders named inside longer names, and loose \"Show 201 Title\" runs, are read")
+    void readsLooserNames(@TempDir Path temp) throws IOException {
+        Path interny = temp.resolve("Interny");
+        for (int season = 1; season <= 2; season++) {
+            Path folder = Files.createDirectories(interny.resolve(
+                    "0" + season + " Interny.(" + season + ".sezon.01-20.serii.iz.20).2010.XviD.DVDRip"));
+            for (int episode = 1; episode <= 3; episode++) {
+                Files.write(folder.resolve("Interny.(0" + episode + ".serija).avi"), new byte[1]);
+            }
+        }
+        Path addams = Files.createDirectories(temp.resolve("Addams Family 2"));
+        Files.write(addams.resolve("Addams Family 201 My Fair Cousin Itt (09-17-65).avi"), new byte[1]);
+        Files.write(addams.resolve("Addams Family 202 Morticia's Romance (part 1)(09-24-65).avi"), new byte[1]);
+        Files.write(addams.resolve("Addams Family 203 Morticia's Romance (part 2)(10-01-65).avi"), new byte[1]);
+        Path film = Files.createDirectories(temp.resolve("Film"));
+        Files.write(film.resolve("Blade Runner 2049 (2017).mkv"), new byte[1]);
+
+        assertEquals(Map.of(1, 3, 2, 3), collector.collect(interny).orElseThrow().episodesPerSeason());
+        assertEquals(Map.of(2, 3), collector.collect(addams).orElseThrow().episodesPerSeason());
+        assertEquals(Optional.empty(), collector.collect(film), "one film is not a run of episodes");
+    }
+
+    @Test
     @DisplayName("a folder with no episode structure is not a series")
     void refusesFoldersWithoutEpisodes(@TempDir Path temp) throws IOException {
         Path films = Files.createDirectory(temp.resolve("Films"));
@@ -100,5 +123,16 @@ class SeriesEvidenceCollectorTest {
         assertEquals(Optional.of(4), SeriesEvidenceCollector.seasonNumberOf("4"));
         assertEquals(Optional.empty(), SeriesEvidenceCollector.seasonNumberOf("Season 1 Extras"));
         assertEquals(Optional.empty(), SeriesEvidenceCollector.seasonNumberOf("Breaking Bad"));
+        assertEquals(Optional.empty(), SeriesEvidenceCollector.seasonNumberOf("Chernobyl.Season.1.1080p"));
+
+        // Inside a series, a season named within a longer name counts too.
+        assertEquals(Optional.of(1), SeriesEvidenceCollector.seasonWithin(
+                "01 Interny.(1.sezon.01-20.serii.iz.20).2010.XviD.DVDRip.Pasha2008"));
+        assertEquals(Optional.of(2), SeriesEvidenceCollector.seasonWithin("Chernobyl.Season.2.1080p"));
+        assertEquals(Optional.of(3), SeriesEvidenceCollector.seasonWithin("Řada 3"));
+        assertEquals(Optional.of(4), SeriesEvidenceCollector.seasonWithin("S04"));
+        assertEquals(Optional.empty(), SeriesEvidenceCollector.seasonWithin("Season 1 Extras"));
+        assertEquals(Optional.empty(), SeriesEvidenceCollector.seasonWithin("Specials"));
+        assertEquals(Optional.empty(), SeriesEvidenceCollector.seasonWithin("Breaking Bad"));
     }
 }

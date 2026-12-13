@@ -28,6 +28,7 @@ import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import mediacenter.media.EpisodeOrder;
 import mediacenter.media.VideoFiles;
 
 /**
