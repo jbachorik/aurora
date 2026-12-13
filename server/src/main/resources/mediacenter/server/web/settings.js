@@ -46,7 +46,7 @@
                 { key: 'verifyDecode', type: 'bool', label: 'Decode the result end to end before the original goes', more: true },
                 { key: 'timeoutMinutes', type: 'number', label: 'Longest conversion (minutes)', more: true },
                 { key: 'workDirectory', type: 'text', label: 'Work folder', more: true,
-                  help: 'Local disk for the live stream and the result.' },
+                  help: 'Local disk for the live stream and the result.', browse: true },
                 { key: 'ffmpegPath', type: 'text', label: 'ffmpeg', more: true,
                   help: 'Leave empty to use the ingest tool\'s, one found on this machine, or one downloaded.' },
                 { key: 'ffprobePath', type: 'text', label: 'ffprobe', more: true, help: 'Leave empty for the one beside ffmpeg.' },
@@ -57,8 +57,8 @@
         ] },
         { id: 'ingest', title: 'Ingest tool', groups: [
             { key: 'ingest', title: 'Filing downloads', fields: [
-                { key: 'watchedFolders', type: 'list', label: 'Download folders', item: 'folder' },
-                { key: 'libraryRoot', type: 'text', label: 'Library' },
+                { key: 'watchedFolders', type: 'list', label: 'Download folders', item: 'folder', browse: true },
+                { key: 'libraryRoot', type: 'text', label: 'Library', browse: true },
                 { key: 'seriesFolder', type: 'text', label: 'Series folder' },
                 { key: 'moviesFolder', type: 'text', label: 'Films folder' },
                 { key: 'excludedFolders', type: 'list', label: 'Never file into', item: 'folder' },
@@ -68,7 +68,7 @@
                   help: 'A folder inside each download folder.' },
                 { key: 'stableMinutes', type: 'number', label: 'Finished downloading after (minutes untouched)', more: true },
                 { key: 'pollSeconds', type: 'number', label: 'Watch mode looks every (seconds)', more: true },
-                { key: 'workDirectory', type: 'text', label: 'Work folder', more: true },
+                { key: 'workDirectory', type: 'text', label: 'Work folder', more: true, browse: true },
                 { key: 'ledgerFile', type: 'text', label: 'Ledger file', more: true },
                 { key: 'ffmpegPath', type: 'text', label: 'ffmpeg', more: true },
                 { key: 'ffprobePath', type: 'text', label: 'ffprobe', more: true },
@@ -94,7 +94,7 @@
                   help: 'How long a folder listing is served from memory before it is read again.' }
             ] },
             { key: null, fields: [
-                { key: 'stateDirectory', type: 'text', label: 'State folder',
+                { key: 'stateDirectory', type: 'text', label: 'State folder', browse: true,
                   help: 'Where watched marks, history, caches and logs are kept.' }
             ] }
         ] }
@@ -195,6 +195,119 @@
         input.readOnly = true;
         input.classList.remove('editing');
         editing = null;
+    }
+
+    // -- the folder picker ---------------------------------------------------------
+
+    /** A "Browse…" button that fills a field with a folder picked on the server's machine. */
+    function browseButton(input) {
+        return button('Browse…', 'settings-small', function () {
+            pickFolder(input.value.trim(), function (chosen) {
+                input.value = chosen;
+                // As if typed: the tab shows a change, and leaving warns.
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        }, true);
+    }
+
+    var picker = null;  // { node, list, chosen, current, returnTo } while it is open
+
+    function pickFolder(start, chosen) {
+        var node = element('div', 'picker');
+        node.setAttribute('role', 'dialog');
+        var box = element('div', 'picker-box');
+        var title = element('div', 'picker-title', 'Choose a folder');
+        var where = element('div', 'picker-where');
+        var list = element('div', 'picker-list');
+        var message = element('div', 'picker-message');
+        var actions = element('div', 'picker-actions');
+        var take = button('Choose this folder', 'settings-small', function () {
+            var path = picker.current;
+            closePicker();
+            chosen(path);
+        }, true);
+        var cancel = button('Cancel', 'settings-small', closePicker, true);
+        actions.appendChild(take);
+        actions.appendChild(cancel);
+        [title, where, list, message, actions].forEach(function (part) { box.appendChild(part); });
+        node.appendChild(box);
+        document.body.appendChild(node);
+        picker = { node: node, list: list, where: where, message: message, take: take,
+                   current: '', returnTo: document.activeElement };
+        // Start where the field points, or at the drives if that cannot be listed.
+        browseTo(start, true);
+    }
+
+    function closePicker() {
+        if (!picker) { return; }
+        var returnTo = picker.returnTo;
+        document.body.removeChild(picker.node);
+        picker = null;
+        if (returnTo && returnTo.focus) { show(returnTo); }
+    }
+
+    function browseTo(path, fallBackToStart) {
+        var shown = picker;
+        shown.message.textContent = 'Reading…';
+        fetch('/api/browse?path=' + encodeURIComponent(path || ''), { headers: { 'X-Aurora-Settings': '1' } })
+            .then(function (response) {
+                return response.json().then(function (body) { return { ok: response.ok, body: body }; });
+            })
+            .then(function (answer) {
+                if (picker !== shown) { return; }
+                if (!answer.ok) {
+                    if (fallBackToStart && path) { browseTo('', false); return; }
+                    shown.message.textContent = answer.body.error || 'That folder cannot be read';
+                    return;
+                }
+                drawPicker(answer.body);
+            })
+            .catch(function () {
+                if (picker === shown) { shown.message.textContent = 'The server is not answering'; }
+            });
+    }
+
+    function drawPicker(listing) {
+        picker.current = listing.path;
+        picker.where.textContent = listing.path || 'Drives and shares';
+        picker.take.disabled = !listing.path;
+        picker.list.innerHTML = '';
+        if (listing.parent !== null && listing.parent !== undefined) {
+            picker.list.appendChild(pickerEntry('⬆  Up', listing.parent));
+        }
+        listing.entries.forEach(function (entry) {
+            picker.list.appendChild(pickerEntry('▤  ' + entry.name, entry.path));
+        });
+        picker.message.textContent = listing.entries.length ? ''
+            : listing.path ? 'No folders in here' : 'Type a share such as \\\\nas\\video into the field first';
+        var first = picker.list.firstElementChild || picker.take;
+        first.focus();
+        picker.list.scrollTop = 0;
+    }
+
+    function pickerEntry(label, path) {
+        var entry = button(label, 'picker-entry', function () { browseTo(path, false); }, true);
+        entry.addEventListener('mousemove', function () { if (document.activeElement !== entry) { entry.focus(); } });
+        return entry;
+    }
+
+    /** While the picker is open it has the keys: up and down, OK, Back. */
+    function pickerKey(event) {
+        var code = event.keyCode;
+        var stops = Array.prototype.slice.call(picker.node.querySelectorAll('button')).filter(function (b) {
+            return !b.disabled;
+        });
+        var at = stops.indexOf(document.activeElement);
+        if (code === KEY.UP || code === KEY.DOWN || code === KEY.LEFT || code === KEY.RIGHT) {
+            event.preventDefault();
+            var step = code === KEY.UP || code === KEY.LEFT ? -1 : 1;
+            var next = stops[Math.max(0, Math.min(stops.length - 1, at + step))];
+            if (next) { next.focus(); next.scrollIntoView({ block: 'nearest' }); }
+        } else if (code === KEY.TIZEN_BACK || code === KEY.ESCAPE || code === KEY.BACKSPACE) {
+            event.preventDefault();
+            closePicker();
+        }
+        // OK presses the focused button itself.
     }
 
     /** A button; unless told otherwise, pressing it changes a setting. */
@@ -308,6 +421,7 @@
             wrapper.appendChild(label);
             var line = element('div', 'nav-line');
             line.appendChild(control);
+            if (field.browse) { line.appendChild(browseButton(control)); }
             wrapper.appendChild(line);
         }
         if (field.help) { wrapper.appendChild(element('div', 'settings-help', field.help)); }
@@ -327,6 +441,7 @@
             var input = textInput('text', value);
             input.placeholder = field.item || '';
             line.appendChild(input);
+            if (field.browse) { line.appendChild(browseButton(input)); }
             line.appendChild(button('Remove', 'settings-small', function () {
                 var next = line.nextElementSibling || addLine;
                 list.removeChild(line);
@@ -374,7 +489,7 @@
                 dirty = true;
                 focusFirst(next);
             });
-            [name, path, type, remove].forEach(function (node) { line.appendChild(node); });
+            [name, path, browseButton(path), type, remove].forEach(function (node) { line.appendChild(node); });
             line.read = function () {
                 return { name: name.value.trim(), path: path.value.trim(), type: type.textContent };
             };
@@ -474,6 +589,7 @@
     }
 
     document.addEventListener('keydown', function (event) {
+        if (picker) { pickerKey(event); return; }
         var code = event.keyCode;
         var active = document.activeElement;
         var back = code === KEY.TIZEN_BACK || code === KEY.ESCAPE || code === KEY.BACKSPACE;

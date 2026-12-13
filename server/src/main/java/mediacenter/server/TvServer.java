@@ -22,8 +22,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.logging.Level;
@@ -89,6 +93,9 @@ public final class TvServer implements AutoCloseable {
 
     /** Bytes moved per read. Large enough to be efficient, small enough that a film never sits in memory. */
     private static final int COPY_BUFFER_BYTES = 256 * 1024;
+
+    /** How long the folder picker waits for a folder to be listed. */
+    private static final int BROWSE_TIMEOUT_SECONDS = 15;
 
     private static final String WEB_RESOURCES = "/mediacenter/server/web/";
 
@@ -194,6 +201,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/convert", guarded(this::handleConvert));
         server.createContext("/live/", guarded(this::handleLive));
         server.createContext("/api/settings", guarded(this::handleSettings));
+        server.createContext("/api/browse", guarded(this::handleBrowse));
     }
 
     public void start() {
@@ -554,6 +562,41 @@ public final class TvServer implements AutoCloseable {
         body.put("ok", new JsonBoolean(true));
         body.put("port", new JsonNumber(saved.server().port()));
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * {@code GET ?path=} lists the folders in a folder on this machine, for the
+     * settings page's picker; an empty path lists the drives and known shares.
+     * Only the settings page asks, so it carries that page's header.
+     */
+    private void handleBrowse(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        if (!fromOwnPage(exchange)) {
+            respondJson(exchange, 403, error("Folders are browsed from the server's own settings page"));
+            return;
+        }
+        String path = query(exchange).getOrDefault("path", "");
+        FolderBrowser browser = FolderBrowser.forSettings(settings);
+        // A share that has gone to sleep can keep a listing waiting for long:
+        // the picker is told so rather than left hanging.
+        Future<JsonObject> listing = executor.submit(() -> browser.browse(path));
+        try {
+            respondJson(exchange, 200, listing.get(BROWSE_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        } catch (TimeoutException e) {
+            listing.cancel(true);
+            respondJson(exchange, 504, error("That folder is slow to answer; try again in a moment"));
+        } catch (ExecutionException e) {
+            String message = e.getCause() instanceof FolderBrowser.NotAFolder refused
+                    ? refused.getMessage()
+                    : "That folder cannot be read";
+            respondJson(exchange, 404, error(message));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            respondJson(exchange, 503, error("The server is stopping"));
+        }
     }
 
     /** The custom header a page from another site cannot send, and an origin that is this server's. */

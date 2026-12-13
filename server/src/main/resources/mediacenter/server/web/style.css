@@ -213,3 +213,17 @@ body.settings-page { display: block; max-width: 56em; margin: 0 auto; padding: 1
 }
 .settings-actions .nav-line { display: flex; gap: 1em; }
 #message.error { color: var(--mc-error); }
+
+/* The folder picker on the settings page. */
+.picker { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 30; }
+.picker-box { width: min(70em, 86vw); max-height: 84vh; display: flex; flex-direction: column; gap: 0.6em;
+  background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: 0.6em; padding: 1em 1.2em; }
+.picker-title { font-weight: 600; font-size: 1.15em; color: var(--mc-accent); }
+.picker-where { color: var(--mc-text-dim); overflow-wrap: anywhere; }
+.picker-list { flex: 1; min-height: 6em; overflow-y: auto; display: flex; flex-direction: column; gap: 0.25em; }
+.settings-page button.picker-entry, button.picker-entry {
+  text-align: left; padding: 0.5em 0.8em; border-radius: 0.4em; border: 0.12em solid transparent;
+  background: none; color: var(--mc-text); font: inherit; cursor: pointer; }
+button.picker-entry:focus, button.picker-entry:hover { border-color: var(--mc-accent); background: rgba(255, 255, 255, 0.06); outline: none; }
+.picker-message { color: var(--mc-text-dim); min-height: 1.2em; }
+.picker-actions { display: flex; gap: 0.6em; }
