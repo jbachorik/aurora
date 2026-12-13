@@ -173,6 +173,7 @@ public final class TvServer implements AutoCloseable {
     private final Soundtrack soundtrack;
     private final Optional<Path> soundtrackFolder;
     private final Optional<SmartSoundtrack> smartSoundtrack;
+    private final MusicVideos musicVideos;
     private final Optional<MusicCovers> covers;
     private final Optional<MusicLyrics> lyrics;
     /** Kept to be closed with the server; tests hand in their own and have none. */
@@ -221,6 +222,8 @@ public final class TvServer implements AutoCloseable {
         this.soundtrack = new Soundtrack(settings.photos().soundtrackFolder(), Clock.systemUTC());
         this.soundtrackFolder = settings.photos().soundtrackFolder().map(path -> path.toAbsolutePath().normalize());
         this.smartSoundtrack = smartSoundtrack(settings);
+        this.musicVideos = new MusicVideos(settings.stateDirectory().resolve(MusicVideos.FOLDER),
+                () -> tools.flatMap(ConversionTools::ffmpeg));
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
                         URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
@@ -249,6 +252,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/usage", guarded(this::handleUsage));
         server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
         server.createContext("/api/track-length", guarded(this::handleTrackLength));
+        server.createContext("/music-video", guarded(this::handleMusicVideo));
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
@@ -1086,12 +1090,7 @@ public final class TvServer implements AutoCloseable {
             respondJson(exchange, 405, error("Use GET"));
             return;
         }
-        Map<String, String> query = query(exchange);
-        Optional<Path> file = query.containsKey("track") ? soundtrack.file(query.get("track"))
-                : library.resolve(query.getOrDefault("path", ""))
-                        .filter(found -> MusicFiles.isAudioFileName(found.name()))
-                        .map(Location::path)
-                        .filter(Files::isRegularFile);
+        Optional<Path> file = trackFile(query(exchange));
         if (file.isEmpty()) {
             respondJson(exchange, 404, error("There is no such track"));
             return;
@@ -1099,6 +1098,44 @@ public final class TvServer implements AutoCloseable {
         Map<String, JsonValue> body = new LinkedHashMap<>();
         durationOf(file.get()).ifPresent(length -> body.put("seconds", new JsonNumber(length.toMillis() / 1000.0)));
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * A track as video, for the television: {@code path} one in the library,
+     * {@code track} one of the slideshows' soundtrack. With {@code prepare}
+     * it is only set to be made, for the page to ask for the next one ahead.
+     */
+    private void handleMusicVideo(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Path> track = trackFile(query);
+        if (track.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        if (query.containsKey("prepare")) {
+            musicVideos.prepare(track.get());
+            respondJson(exchange, 202, new JsonObject(Map.of()));
+            return;
+        }
+        Optional<Path> video = musicVideos.video(track.get());
+        if (video.isEmpty()) {
+            respondText(exchange, 404, "This track cannot be made into video");
+            return;
+        }
+        sendFile(exchange, video.get(), "max-age=3600");
+    }
+
+    /** A track named by {@code path} in the library or {@code track} in the soundtrack. */
+    private Optional<Path> trackFile(Map<String, String> query) {
+        return query.containsKey("track") ? soundtrack.file(query.get("track"))
+                : library.resolve(query.getOrDefault("path", ""))
+                        .filter(found -> MusicFiles.isAudioFileName(found.name()))
+                        .map(Location::path)
+                        .filter(Files::isRegularFile);
     }
 
     /** How many lines the television may write to the log in a minute. */

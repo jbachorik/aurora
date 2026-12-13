@@ -790,9 +790,23 @@
         var audio = document.createElement('video');
         audio.preload = 'auto';
         audio.setAttribute('playsinline', '');
-        audio.style.cssText = 'position:fixed;left:0;bottom:0;width:4px;height:4px;opacity:0.01;pointer-events:none;z-index:1';
+        // As large as a film, behind everything: the television may not count a small one.
+        audio.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;opacity:0.01;pointer-events:none;z-index:-1';
         document.body.appendChild(audio);
         return audio;
+    }
+
+    /**
+     * Where a track is played from: on the television, as video with sound and
+     * a black picture, which alone keeps its screen saver off; elsewhere, as it is.
+     */
+    function trackSource(query, plain) {
+        return IN_APP ? '/music-video?' + query : plain;
+    }
+
+    /** The track after this one made into video already, so that it starts at once. */
+    function prepareTrack(query) {
+        if (IN_APP) { fetch('/music-video?prepare=1&' + query).catch(function () { }); }
     }
 
     /** Whether any music is playing, the library's or a slideshow's. */
@@ -882,7 +896,9 @@
 
     function playTrack() {
         var track = music.tracks[music.index];
-        music.audio.src = '/media?path=' + encodeURIComponent(track.path);
+        music.audio.src = trackSource('path=' + encodeURIComponent(track.path), '/media?path=' + encodeURIComponent(track.path));
+        var following = music.tracks[music.index + 1];
+        if (following) { prepareTrack('path=' + encodeURIComponent(following.path)); }
         music.timing = trackClock('path=' + encodeURIComponent(track.path));
         var playing = music.audio.play();
         if (playing && playing.catch) { playing.catch(function () { }); }
@@ -1179,7 +1195,8 @@
         if (!music || state.viewing !== viewing) { return; }
         music.index = (music.index + 1) % music.tracks.length;
         var track = music.tracks[music.index];
-        music.audio.src = '/soundtrack?track=' + encodeURIComponent(track);
+        music.audio.src = trackSource('track=' + encodeURIComponent(track), '/soundtrack?track=' + encodeURIComponent(track));
+        prepareTrack('track=' + encodeURIComponent(music.tracks[(music.index + 1) % music.tracks.length]));
         music.timing = trackClock('track=' + encodeURIComponent(track));
         music.audio.volume = 0;
         tvLog('slideshow track ' + (music.index + 1) + ' of ' + music.tracks.length + (viewing.playing ? '' : ' (slideshow paused)'));
@@ -1430,8 +1447,8 @@
      */
     var screenSaverOn = true;
     // Samsung's televisions start their screen saver even when told not to, unless
-    // video plays: a tiny black one, silent and all but invisible, plays while
-    // the screen should stay on.
+    // video with sound plays, as a film does: a black one whose sound is silence,
+    // behind everything, plays while the screen should stay on and no music does.
     var awakeVideo = null;
     function awakeVideoPlays(playing) {
         if (!IN_APP) { return; }
@@ -1439,10 +1456,10 @@
         if (!awakeVideo) {
             if (!playing) { return; }
             awakeVideo = document.createElement('video');
-            awakeVideo.muted = true;
+            // Its sound is silence: a muted video does not count either.
             awakeVideo.loop = true;
             awakeVideo.setAttribute('playsinline', '');
-            awakeVideo.style.cssText = 'position:fixed;left:0;bottom:0;width:4px;height:4px;opacity:0.01;pointer-events:none;z-index:1';
+            awakeVideo.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;opacity:0.01;pointer-events:none;z-index:-1';
             awakeVideo.src = '/keepawake.mp4';
             document.body.appendChild(awakeVideo);
         }
