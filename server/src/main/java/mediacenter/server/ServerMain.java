@@ -1,10 +1,17 @@
 package mediacenter.server;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Optional;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import mediacenter.config.DataDirectories;
 import mediacenter.config.TvSettings;
 import mediacenter.json.JsonException;
 import mediacenter.logging.Logging;
@@ -18,9 +25,14 @@ import mediacenter.media.MediaRoot;
  * </pre>
  *
  * <p>Without {@code --config} the configuration is {@code tv.json} in the
- * platform data directory. Runs until the process is stopped.
+ * platform data directory. Runs until the process is stopped; a change saved
+ * on the settings page restarts the server, within the same process, with
+ * the saved file.
  */
 public final class ServerMain {
+
+    /** How long the page that saved a change has to get its answer before the server restarts. */
+    private static final long RESTART_DELAY_MILLIS = 500;
 
     private ServerMain() {
     }
@@ -57,19 +69,84 @@ public final class ServerMain {
             log.log(Level.INFO, () -> "Media root \"" + root.displayName() + "\": " + root.path());
         }
 
-        TvServer server;
+        Path file = configFile;
+        BlockingQueue<Boolean> restarts = new LinkedBlockingQueue<>();
+        AtomicReference<TvServer> running = new AtomicReference<>();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            TvServer server = running.get();
+            if (server != null) {
+                server.close();
+            }
+        }, "tv-server-shutdown"));
+        boolean first = true;
+        while (true) {
+            Optional<TvServer> server = start(file, first ? settings : null, restarts, log);
+            if (server.isEmpty()) {
+                if (first) {
+                    System.exit(1);
+                    return;
+                }
+                // The change the settings page saved does not start: the file
+                // as it was before goes back, and the server with it.
+                Path backup = file.resolveSibling(file.getFileName() + ".bak");
+                log.log(Level.SEVERE, () -> "The new settings do not start; going back to " + backup);
+                try {
+                    Files.copy(backup, file, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException e) {
+                    log.log(Level.SEVERE, "Could not put the previous settings back", e);
+                    System.exit(1);
+                    return;
+                }
+                server = start(file, null, restarts, log);
+                if (server.isEmpty()) {
+                    System.exit(1);
+                    return;
+                }
+            }
+            first = false;
+            running.set(server.get());
+            restarts.take();
+            log.info("Restarting with the saved settings");
+            server.get().close();
+        }
+    }
+
+    /**
+     * Starts a server for the settings given, or for those in the file when
+     * none are given.
+     *
+     * @return empty when the file cannot be read or the server cannot listen
+     */
+    private static Optional<TvServer> start(Path file, TvSettings given, BlockingQueue<Boolean> restarts,
+            Logger log) {
+        TvSettings settings = given;
+        if (settings == null) {
+            try {
+                settings = TvSettings.read(file);
+            } catch (IOException | JsonException e) {
+                log.log(Level.SEVERE, "Cannot use the configuration " + file, e);
+                return Optional.empty();
+            }
+        }
+        // A moment's grace, so the page that saved the change gets its answer
+        // before the server it is talking to goes.
+        Runnable restartSoon = () -> Thread.ofVirtual().start(() -> {
+            try {
+                Thread.sleep(RESTART_DELAY_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            restarts.offer(true);
+        });
+        SettingsPage page = new SettingsPage(file, settings, DataDirectories.defaultDirectory(), restartSoon);
         try {
-            server = new TvServer(settings);
+            TvServer server = new TvServer(settings, Optional.of(page));
+            server.start();
+            return Optional.of(server);
         } catch (IOException e) {
             log.log(Level.SEVERE, "Could not listen on " + settings.server().bindAddress()
                     + ":" + settings.server().port(), e);
-            System.exit(1);
-            return;
+            return Optional.empty();
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(server::close, "tv-server-shutdown"));
-        server.start();
-        // The HTTP server's own threads are daemons under a virtual-thread
-        // executor; this one keeps the process alive until it is stopped.
-        Thread.currentThread().join();
     }
 }

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -31,10 +32,10 @@ import mediacenter.media.MediaRootType;
  * particular house is compiled in: every path, port and endpoint comes from
  * this file, and what the file leaves out takes the defaults spelled out here.
  *
- * <p>Unlike {@code config.json} this file is written by hand and never by the
- * program, so a broken one is reported and left exactly where it is rather
- * than moved aside for defaults: a server with no library to show has nothing
- * to fall back to.
+ * <p>The file is written by hand or by the server's settings page, which
+ * writes every setting out with its value ({@link #toJson()}). A broken file
+ * is reported and left exactly where it is rather than moved aside for
+ * defaults: a server with no library to show has nothing to fall back to.
  *
  * @param mediaRoots        the folders the server shows, as they are on disk
  * @param hiddenFolderNames folder names never shown, compared without regard
@@ -274,6 +275,94 @@ public record TvSettings(
                 readServer(object(document, "server")),
                 ingest,
                 readConversion(object(document, "conversion"), ingest));
+    }
+
+    /**
+     * Every setting, in the shape {@link #fromJson} reads, defaults written out:
+     * reading the result back gives these settings again.
+     */
+    public JsonObject toJson() {
+        Map<String, JsonValue> document = new LinkedHashMap<>();
+        List<JsonValue> roots = new ArrayList<>();
+        for (MediaRoot root : mediaRoots) {
+            Map<String, JsonValue> item = new LinkedHashMap<>();
+            item.put("name", new JsonString(root.displayName()));
+            item.put("path", new JsonString(root.path().toString()));
+            item.put("type", new JsonString(root.type().name().toLowerCase(Locale.ROOT)));
+            roots.add(new JsonObject(item));
+        }
+        document.put("mediaRoots", new JsonArray(roots));
+        document.put("hiddenFolderNames", strings(hiddenFolderNames.stream().sorted().toList()));
+        document.put("stateDirectory", new JsonString(stateDirectory.toString()));
+
+        Map<String, JsonValue> serverMembers = new LinkedHashMap<>();
+        serverMembers.put("bindAddress", new JsonString(server.bindAddress()));
+        serverMembers.put("port", new JsonNumber(server.port()));
+        serverMembers.put("listingTimeoutSeconds", seconds(server.listingTimeout()));
+        serverMembers.put("listingMaxAgeSeconds", seconds(server.listingMaxAge()));
+        document.put("server", new JsonObject(serverMembers));
+
+        Map<String, JsonValue> ingestMembers = new LinkedHashMap<>();
+        ingestMembers.put("watchedFolders", strings(ingest.watchedFolders().stream().map(Path::toString).toList()));
+        ingestMembers.put("ingestedFolder", new JsonString(ingest.ingestedFolder()));
+        ingestMembers.put("libraryRoot", new JsonString(ingest.libraryRoot().toString()));
+        ingestMembers.put("seriesFolder", new JsonString(ingest.seriesFolder()));
+        ingestMembers.put("moviesFolder", new JsonString(ingest.moviesFolder()));
+        ingestMembers.put("excludedFolders", strings(ingest.excludedFolders()));
+        ingestMembers.put("inboxFolder", new JsonString(ingest.inboxFolder()));
+        ingestMembers.put("originalsFolder", new JsonString(ingest.originalsFolder()));
+        ingestMembers.put("workDirectory", new JsonString(ingest.workDirectory().toString()));
+        ingestMembers.put("ffmpegPath", path(ingest.ffmpeg()));
+        ingestMembers.put("ffprobePath", path(ingest.ffprobe()));
+        ingestMembers.put("ledgerFile", new JsonString(ingest.ledgerFile().toString()));
+        ingestMembers.put("stableMinutes", minutes(ingest.stableFor()));
+        ingestMembers.put("pollSeconds", seconds(ingest.pollInterval()));
+        ingestMembers.put("ffmpegTimeoutMinutes", minutes(ingest.ffmpegTimeout()));
+        ingestMembers.put("confidenceThreshold", new JsonNumber(ingest.confidenceThreshold()));
+        ingestMembers.put("subtitleCharset", new JsonString(ingest.subtitleCharset()));
+        ingestMembers.put("ollamaEndpoint", new JsonString(ingest.scraper().ollamaEndpoint()));
+        ingestMembers.put("ollamaModel", new JsonString(ingest.scraper().ollamaModel()));
+        ingestMembers.put("ollamaApiKey", new JsonString(ingest.scraper().ollamaApiKey().orElse("")));
+        ingestMembers.put("tvdbApiKey", new JsonString(ingest.scraper().tvdbApiKey().orElse("")));
+        ingestMembers.put("tmdbApiKey", new JsonString(ingest.scraper().tmdbApiKey().orElse("")));
+        document.put("ingest", new JsonObject(ingestMembers));
+
+        Map<String, JsonValue> conversionMembers = new LinkedHashMap<>();
+        conversionMembers.put("enabled", new JsonBoolean(conversion.enabled()));
+        conversionMembers.put("excludedFolders", strings(conversion.excludedFolders()));
+        conversionMembers.put("streamOnlyFolders", strings(conversion.streamOnlyFolders()));
+        conversionMembers.put("workDirectory", new JsonString(conversion.workDirectory().toString()));
+        // Blank while it is the ingest tool's, so that changing that one keeps
+        // changing both.
+        boolean ownTools = !conversion.ffmpeg().equals(ingest.ffmpeg())
+                || !conversion.ffprobe().equals(ingest.ffprobe());
+        conversionMembers.put("ffmpegPath", ownTools ? path(conversion.ffmpeg()) : new JsonString(""));
+        conversionMembers.put("ffprobePath", ownTools ? path(conversion.ffprobe()) : new JsonString(""));
+        conversionMembers.put("minimumFreeSpaceGb",
+                new JsonNumber(conversion.minimumFreeSpace() / 1024.0 / 1024.0 / 1024.0));
+        conversionMembers.put("timeoutMinutes", minutes(conversion.timeout()));
+        conversionMembers.put("verifyDecode", new JsonBoolean(conversion.verifyDecode()));
+        conversionMembers.put("subtitleCharset", new JsonString(conversion.subtitleCharset()));
+        conversionMembers.put("downloadFfmpeg", new JsonBoolean(conversion.downloadFfmpeg()));
+        conversionMembers.put("ffmpegDownloadUrl", new JsonString(conversion.ffmpegDownloadUrl()));
+        document.put("conversion", new JsonObject(conversionMembers));
+        return new JsonObject(document);
+    }
+
+    private static JsonArray strings(List<String> values) {
+        return new JsonArray(values.stream().<JsonValue>map(JsonString::new).toList());
+    }
+
+    private static JsonString path(Optional<Path> path) {
+        return new JsonString(path.map(Path::toString).orElse(""));
+    }
+
+    private static JsonNumber seconds(Duration duration) {
+        return new JsonNumber(duration.toMillis() / 1000.0);
+    }
+
+    private static JsonNumber minutes(Duration duration) {
+        return new JsonNumber(duration.toMillis() / 60_000.0);
     }
 
     private static Conversion readConversion(JsonObject document, Ingest ingest) {

@@ -853,12 +853,36 @@ a page.
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
 | `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
+| `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
 
 Folders whose names start with `_`, and the names under `hiddenFolderNames`,
 are not listed. Watched marks live in the same `watched.json` the JavaFX
 application uses; resume positions are stored in `history.json`, which the
 application reads and preserves. There is no authentication: it is meant for
 a home network.
+
+#### Settings page
+
+Every setting in `tv.json` can also be changed at
+`http://<this machine>:8642/settings`, from a phone or a computer (the
+library page links to it). Saving does the following:
+
+- **Checks** the change as the server checks the file at start, and refuses
+  values it would otherwise quietly replace, such as a port above 65535.
+- **Backs up** the previous file as `tv.json.bak`.
+- **Writes only what differs from the defaults.**
+- **Restarts** the server inside the same process. If the new settings do not
+  start, for example because the port is taken, the backup goes back and the
+  server starts as it was.
+
+API keys are shown only as `********`. Leave the mask to keep a key, type a
+new one to replace it, or empty the field to remove it.
+
+Anyone on the network can change settings. Changing the ffmpeg path or
+download address decides what the server runs, and the conversion settings
+decide which originals get replaced, so keep it to a network you trust. A
+page from another website cannot change settings behind your back: a save has
+to come from the server's own page.
 
 #### Converting on demand
 

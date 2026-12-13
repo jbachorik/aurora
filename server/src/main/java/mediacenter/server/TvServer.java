@@ -75,6 +75,9 @@ public final class TvServer implements AutoCloseable {
 
     private static final int MAX_REQUEST_BYTES = 16 * 1024;
 
+    /** A whole configuration, which is larger than any other request. */
+    private static final int MAX_SETTINGS_BYTES = 256 * 1024;
+
     /** Where the conversions' swaps under way are written down, in the state directory. */
     static final String CONVERSION_JOURNAL = "tv-conversions.json";
 
@@ -87,7 +90,9 @@ public final class TvServer implements AutoCloseable {
             "/", "index.html",
             "/index.html", "index.html",
             "/app.js", "app.js",
-            "/style.css", "style.css");
+            "/style.css", "style.css",
+            "/settings", "settings.html",
+            "/settings.js", "settings.js");
 
     private static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
             Map.entry("html", "text/html; charset=utf-8"),
@@ -122,12 +127,23 @@ public final class TvServer implements AutoCloseable {
     private final Conversions conversions;
     /** Kept to be closed with the server; tests hand in their own and have none. */
     private Optional<ConversionTools> tools = Optional.empty();
+    private Optional<SettingsPage> settingsPage = Optional.empty();
+    private final TvSettings settings;
 
     public TvServer(TvSettings settings) throws IOException {
+        this(settings, Optional.empty());
+    }
+
+    /**
+     * @param settingsPage reads and changes the configuration file from the
+     *                     settings page; without one the page can only look
+     */
+    public TvServer(TvSettings settings, Optional<SettingsPage> settingsPage) throws IOException {
         this(settings,
                 new Listings(settings::isHidden, settings.server().listingTimeout(), settings.server().listingMaxAge()),
                 new MediaFacts(settings.stateDirectory().resolve("tv-media-facts.json")),
                 ConversionTools.forSettings(settings));
+        this.settingsPage = settingsPage;
     }
 
     private TvServer(TvSettings settings, Listings listings, MediaFacts facts, ConversionTools tools)
@@ -143,6 +159,7 @@ public final class TvServer implements AutoCloseable {
      */
     TvServer(TvSettings settings, Listings listings, MediaFacts facts,
             Function<BiConsumer<Path, Path>, Conversions> conversions) throws IOException {
+        this.settings = settings;
         this.library = new Library(settings);
         this.listings = listings;
         this.facts = facts;
@@ -161,6 +178,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/art", guarded(this::handleArtwork));
         server.createContext("/api/convert", guarded(this::handleConvert));
         server.createContext("/live/", guarded(this::handleLive));
+        server.createContext("/api/settings", guarded(this::handleSettings));
     }
 
     public void start() {
@@ -378,6 +396,70 @@ public final class TvServer implements AutoCloseable {
         body.put("ok", new JsonBoolean(true));
         body.put("watched", new JsonBoolean(watched));
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    // -- settings ------------------------------------------------------------------
+
+    /**
+     * {@code GET} answers every setting; {@code POST} with the same shape saves
+     * a change and restarts the server with it.
+     *
+     * <p>Anyone on the network may change settings. A change is accepted only
+     * from the server's own page, though: it has to carry a header no other
+     * site's page can send without the server's leave, so a page open on some
+     * other site cannot change settings behind the viewer's back.
+     */
+    private void handleSettings(HttpExchange exchange) throws IOException {
+        if (isRead(exchange)) {
+            Map<String, JsonValue> body = new LinkedHashMap<>();
+            body.put("file", settingsPage.<JsonValue>map(page -> new JsonString(page.file().toString()))
+                    .orElse(JsonNull.INSTANCE));
+            body.put("editable", new JsonBoolean(settingsPage.isPresent()));
+            body.put("settings", settingsPage.map(SettingsPage::shown).orElseGet(settings::toJson));
+            respondJson(exchange, 200, new JsonObject(body));
+            return;
+        }
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use GET or POST"));
+            return;
+        }
+        if (!fromOwnPage(exchange)) {
+            respondJson(exchange, 403, error("Settings are changed from the server's own settings page"));
+            return;
+        }
+        if (settingsPage.isEmpty()) {
+            respondJson(exchange, 409, error("This server was not started from a configuration file it can change"));
+            return;
+        }
+        JsonObject submitted;
+        try {
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_SETTINGS_BYTES);
+            submitted = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("The settings could not be read: " + e.getMessage()));
+            return;
+        }
+        TvSettings saved;
+        try {
+            saved = settingsPage.get().save(submitted);
+        } catch (SettingsPage.Refused e) {
+            respondJson(exchange, 400, error(e.getMessage()));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("ok", new JsonBoolean(true));
+        body.put("port", new JsonNumber(saved.server().port()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** The custom header a page from another site cannot send, and an origin that is this server's. */
+    private static boolean fromOwnPage(HttpExchange exchange) {
+        if (!"1".equals(exchange.getRequestHeaders().getFirst("X-Aurora-Settings"))) {
+            return false;
+        }
+        String origin = exchange.getRequestHeaders().getFirst("Origin");
+        String host = exchange.getRequestHeaders().getFirst("Host");
+        return origin == null || (host != null && (origin.equals("http://" + host) || origin.equals("https://" + host)));
     }
 
     // -- conversion ----------------------------------------------------------------

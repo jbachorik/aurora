@@ -18,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import mediacenter.json.Json;
 import mediacenter.json.JsonException;
+import mediacenter.json.JsonValue.JsonObject;
 
 class TvSettingsTest {
 
@@ -88,6 +89,33 @@ class TvSettingsTest {
         assertFalse(conversion.allows("movies/kids/Film.avi"));
         assertTrue(conversion.allows("cameraman/Film.avi"));
         assertTrue(conversion.allows("Movies/Action/Film.avi"));
+    }
+
+    @Test
+    @DisplayName("written out and read back, every setting is what it was")
+    void writingOutAndReadingBackChangesNothing() throws Exception {
+        TvSettings settings = TvSettings.fromJson(Json.parseObject("""
+                {
+                  "mediaRoots": [{"name": "Films", "path": "a", "type": "movies"}, {"name": "Shows", "path": "b"}],
+                  "hiddenFolderNames": ["@eaDir", "#recycle"],
+                  "server": {"bindAddress": "127.0.0.1", "port": 9000, "listingTimeoutSeconds": 1.5},
+                  "ingest": {"watchedFolders": ["downloads"], "excludedFolders": ["camera"],
+                             "ffmpegPath": "tools/ffmpeg.exe", "stableMinutes": 0.5, "confidenceThreshold": 0.5,
+                             "ollamaModel": "llama3.2", "tmdbApiKey": "secret"},
+                  "conversion": {"enabled": true, "streamOnlyFolders": ["camera"], "minimumFreeSpaceGb": 1.5,
+                                 "verifyDecode": false, "downloadFfmpeg": false}
+                }
+                """), STATE);
+        TvSettings own = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "a"}], "ingest": {"ffmpegPath": "x/ffmpeg"},
+                 "conversion": {"ffmpegPath": "y/ffmpeg"}}
+                """), STATE);
+
+        assertEquals(settings, TvSettings.fromJson(Json.parseObject(Json.write(settings.toJson())), STATE));
+        assertEquals(own, TvSettings.fromJson(Json.parseObject(Json.write(own.toJson())), STATE));
+        // The conversion borrows the ingest tool's ffmpeg rather than copying it.
+        assertEquals(Optional.of(""), settings.toJson().get("conversion")
+                .map(value -> ((JsonObject) value).string("ffmpegPath").orElseThrow()));
     }
 
     @Test
