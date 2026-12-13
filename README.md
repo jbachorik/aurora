@@ -973,8 +973,11 @@ BMP, and through ffmpeg HEIC, HEIF, WebP, AVIF and TIFF) after their folders.
 OK on one shows it full screen, the arrows step through the folder's, and
 OK, Play or Pause starts and stops them moving on by themselves. Every folder
 starts with a "Slideshow" row, also in a folder's menu, that shows every
-photograph in it and in its folders, in the order they are listed, starting
-as soon as the first folder is read.
+photograph in it and in its folders in the order they were taken: the date
+taken in a JPEG's EXIF header, else the file's time. The slideshow starts once
+every photograph is found and dated; the dates are kept beside the small copies
+(`dates.json`), so the next time only new photographs are read. In the
+television app the screen saver stays off while a slideshow moves on by itself.
 
 The television gets each photograph made for its screen: turned the right way
 up, no larger than the screen (4K at most), as a JPEG of a few hundred

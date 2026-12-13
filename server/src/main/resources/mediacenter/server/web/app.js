@@ -711,6 +711,7 @@
         };
         el.photos.hidden = false;
         openLayer();
+        keepAwake(playing);
         if (photos.length) { showPhoto(); } else { caption('Gathering the photographs…', true); }
     }
 
@@ -719,6 +720,7 @@
         if (!viewing) { return; }
         clearTimeout(viewing.timer);
         clearTimeout(viewing.captionTimer);
+        keepAwake(false);
         state.viewing = null;
         el.photos.hidden = true;
         ['photo-a', 'photo-b'].forEach(function (id) {
@@ -750,6 +752,10 @@
                 source.next = page.next;
                 source.complete = !!page.complete;
                 if (first && viewing.photos.length) { showPhoto(); }
+                if (!viewing.photos.length && !source.complete) {
+                    // Put in the order they were taken only once all are found.
+                    caption('Gathering the photographs… ' + (page.found || 0) + ' found', true);
+                }
                 if (!source.complete) {
                     // More are being found: ask again soon, at once while they keep coming.
                     setTimeout(morePhotos, page.photos && page.photos.length ? 0 : PHOTO_RETRY_MS);
@@ -812,7 +818,19 @@
         if (viewing.source && viewing.index > viewing.photos.length - 50) { morePhotos(); }
     }
 
+    /**
+     * Asks the television app to keep the screen saver off while a slideshow
+     * moves on by itself; a paused or closed one lets it come back.
+     */
+    var screenSaverOn = true;
+    function keepAwake(awake) {
+        if (!IN_APP || screenSaverOn === !awake) { return; }
+        screenSaverOn = !awake;
+        window.parent.postMessage({ aurora: 'screensaver', on: screenSaverOn }, '*');
+    }
+
     function schedule(viewing) {
+        keepAwake(viewing.playing);
         clearTimeout(viewing.timer);
         if (viewing.playing) {
             viewing.timer = setTimeout(function () { stepPhoto(1); }, viewing.seconds * 1000);

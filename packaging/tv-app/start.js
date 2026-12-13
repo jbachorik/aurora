@@ -73,9 +73,23 @@
         frame.focus();
     }
 
-    // Only the server's own page may close the app.
+    // The television's screen saver, off while the page shows a slideshow:
+    // nobody presses a key, and the pictures are what is being watched.
+    function screenSaver(on) {
+        try {
+            var common = window.webapis && webapis.appcommon;
+            if (!common) { return; }
+            var states = common.AppCommonScreenSaverState;
+            common.setScreenSaver(on ? states.SCREEN_SAVER_ON : states.SCREEN_SAVER_OFF,
+                function () { }, function () { });
+        } catch (ignored) { /* not on a Samsung television */ }
+    }
+
+    // Only the server's own page may close the app or keep the screen awake.
     window.addEventListener('message', function (event) {
-        if (event.origin === serverOrigin && event.data && event.data.aurora === 'exit') { exit(); }
+        if (event.origin !== serverOrigin || !event.data) { return; }
+        if (event.data.aurora === 'exit') { screenSaver(true); exit(); }
+        if (event.data.aurora === 'screensaver') { screenSaver(event.data.on !== false); }
     });
 
     retry.addEventListener('click', connect);
