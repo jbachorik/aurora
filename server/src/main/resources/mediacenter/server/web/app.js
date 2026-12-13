@@ -230,6 +230,7 @@
             folder.entries = folder.entries.concat([{ type: 'settings', name: 'Settings', title: 'Settings' }]);
         }
         state.folder = folder;
+        setTimeout(updateScrollers, 0);
         el.title.textContent = folder.name || 'Aurora';
         el.crumbs.textContent = folder.path.split('/').slice(0, -1).join('  ›  ');
         el.list.innerHTML = '';
@@ -328,7 +329,11 @@
 
         // Pointing at a row is choosing it, and one click opens or plays it.
         node.addEventListener('mousemove', function (event) {
-            if (pointerMoved(event) && state.focus !== index) { focus(index, false); }
+            if (!pointerMoved(event)) { return; }
+            if (state.focus !== index) { focus(index, false); }
+            // A list inside the page does not scroll for a pointer pushed
+            // against the screen's edge: the rows either side come into view.
+            revealNeighbours(index);
         });
         node.addEventListener('click', function () {
             focus(index, false);
@@ -715,6 +720,49 @@
     el.player.addEventListener('click', function () {
         if (state.playing) { togglePause(); }
     });
+
+    // -- scrolling the list with a pointer ------------------------------------------
+
+    function revealNeighbours(index) {
+        var rows = el.list.children;
+        [index - 1, index + 1].forEach(function (i) {
+            if (rows[i]) { rows[i].scrollIntoView({ block: 'nearest' }); }
+        });
+    }
+
+    var scrolling = null;
+    var SCROLL_STEP_PIXELS = 12;
+
+    function updateScrollers() {
+        var list = el.list;
+        document.getElementById('scroll-up').hidden = list.scrollTop <= 0;
+        document.getElementById('scroll-down').hidden = list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+    }
+
+    function stopScrolling() {
+        clearInterval(scrolling);
+        scrolling = null;
+    }
+
+    [['scroll-up', -1], ['scroll-down', 1]].forEach(function (pair) {
+        var node = document.getElementById(pair[0]);
+        // Pointing keeps it moving; a click turns a page.
+        node.addEventListener('mouseenter', function () {
+            stopScrolling();
+            scrolling = setInterval(function () {
+                el.list.scrollTop += pair[1] * SCROLL_STEP_PIXELS;
+                updateScrollers();
+                if (node.hidden) { stopScrolling(); }
+            }, 30);
+        });
+        node.addEventListener('mouseleave', stopScrolling);
+        node.addEventListener('click', function () {
+            el.list.scrollTop += pair[1] * el.list.clientHeight * 0.8;
+            updateScrollers();
+        });
+    });
+    el.list.addEventListener('scroll', updateScrollers);
+    window.addEventListener('resize', updateScrollers);
 
     function flash() {
         el.overlay.classList.add('visible');
