@@ -111,8 +111,8 @@ class ScrapedTitlesTest {
                 .filter(row -> row.string("type").orElseThrow().equals("dir")).findFirst().orElseThrow();
         // A folder inside keeps its whole name, the parent's echo and all.
         assertEquals("interny 2", subfolder.string("title").orElseThrow());
-        // The series' story comes with its folder, for the page to show beside each episode.
-        assertEquals("Young doctors and their mentor.", folder.string("overview").orElseThrow());
+        // The series' story is the series' row's, not every episode's.
+        assertTrue(folder.get("overview").isEmpty());
         assertEquals("Interny.(01.serija).avi", episode.string("name").orElseThrow());
         // An episode TMDB knows shows its name and its own story…
         assertEquals("S01E01 · First Day", episode.string("title").orElseThrow());

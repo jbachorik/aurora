@@ -418,10 +418,9 @@
         return parts.join('  ·  ');
     }
 
-    /** What a file is about: its own story, or the series' it is an episode of. */
+    /** What a file is about: its own story, the episode's or the film's; never the whole series'. */
     function description(entry) {
-        if (entry.type !== 'video') { return ''; }
-        return entry.overview || (state.folder && state.folder.overview) || '';
+        return entry.type === 'video' ? entry.overview || '' : '';
     }
 
     function poster(entry) {
