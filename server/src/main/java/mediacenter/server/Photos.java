@@ -265,6 +265,12 @@ final class Photos {
         return slideshowSeconds;
     }
 
+    /**
+     * Told apart from copies made before: some phones' photographs once came out with green last rows,
+     * and those copies are made again.
+     */
+    private static final String COPIES_VERSION = "|2";
+
     /** A copy of the photograph fitting the size, from the room or made now; empty when unreadable. */
     Optional<Path> copy(Path photo, int width, int height) {
         int[] size = fitted(width, height);
@@ -278,7 +284,7 @@ final class Photos {
             return Optional.empty();
         }
         String key = photo + "|" + attributes.size() + "|" + attributes.lastModifiedTime().toMillis()
-                + "|" + size[0] + "x" + size[1];
+                + "|" + size[0] + "x" + size[1] + COPIES_VERSION;
         return cache.copy(key, () -> resizer.resize(photo, size[0], size[1]));
     }
 

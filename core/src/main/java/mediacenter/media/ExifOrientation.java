@@ -46,7 +46,8 @@ public final class ExifOrientation {
         }
     }
 
-    private static boolean isJpeg(Path photo) {
+    /** Whether the file is named as a JPEG. */
+    public static boolean isJpeg(Path photo) {
         String extension = photo.getFileName() == null
                 ? "" : VideoFiles.extensionOf(photo.getFileName().toString());
         return extension.equals("jpg") || extension.equals("jpeg");

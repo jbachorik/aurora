@@ -10,7 +10,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -171,10 +173,19 @@ final class PhotoResizer {
                 // Only ever smaller, as the Java way: a small picture keeps its size.
                 "scale=w='min(iw,%d)':h='min(ih,%d)':force_original_aspect_ratio=decrease:force_divisible_by=2",
                 maxWidth, maxHeight);
-        ProcessBuilder command = new ProcessBuilder(tool.get().toString(), "-v", "error", "-nostdin",
-                "-i", photo.toString(), "-frames:v", "1", "-vf", scale, "-q:v", "3",
-                "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
-                .redirectError(ProcessBuilder.Redirect.DISCARD);
+        List<String> arguments = new ArrayList<>(List.of(tool.get().toString(), "-v", "error", "-nostdin"));
+        if (ExifOrientation.isJpeg(photo)) {
+            // Read whole, as one picture: left to itself ffmpeg reads a JPEG as a stream, cut at the markers of
+            // the pictures inside it (a thumbnail, a phone's HDR gain map), and the photograph's last rows,
+            // cut off, come out green.
+            arguments.addAll(List.of("-f", "image2"));
+        }
+        // A filter graph, not -vf: a HEIF photograph's tiles are put together (and turned upright) by a graph
+        // of ffmpeg's own, which takes no simple filter after it; unlabelled, this one follows it, and any
+        // other picture.
+        arguments.addAll(List.of("-i", photo.toString(), "-frames:v", "1", "-filter_complex", scale, "-q:v", "3",
+                "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"));
+        ProcessBuilder command = new ProcessBuilder(arguments).redirectError(ProcessBuilder.Redirect.DISCARD);
         Process process;
         try {
             process = command.start();
