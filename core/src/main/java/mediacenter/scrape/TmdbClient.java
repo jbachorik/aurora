@@ -19,6 +19,8 @@ import java.util.logging.Logger;
 
 import mediacenter.json.Json;
 import mediacenter.json.JsonException;
+import mediacenter.json.JsonValue.JsonArray;
+import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 
 /**
@@ -146,7 +148,8 @@ public final class TmdbClient implements MetadataProvider {
                     // The search knows no status; the matcher never asks.
                     Optional.empty(),
                     result.nonBlankString("poster_path").map(path -> IMAGE_BASE_URL + path),
-                    original));
+                    original,
+                    animated(result)));
         }
         return List.copyOf(candidates);
     }
@@ -165,6 +168,21 @@ public final class TmdbClient implements MetadataProvider {
             }
         }
         return counts.isEmpty() ? Optional.empty() : Optional.of(counts);
+    }
+
+    /** TMDB's genre for animation, the same number for films and series. */
+    static final long ANIMATION_GENRE = 16;
+
+    /** Whether a search result is animated, as its genres say; empty when it names none. */
+    static Optional<Boolean> animated(JsonObject result) {
+        List<Long> genres = result.get("genre_ids")
+                .filter(value -> value instanceof JsonArray)
+                .map(value -> ((JsonArray) value).elements().stream()
+                        .filter(item -> item instanceof JsonNumber)
+                        .map(item -> (long) ((JsonNumber) item).value())
+                        .toList())
+                .orElse(List.of());
+        return genres.isEmpty() ? Optional.empty() : Optional.of(genres.contains(ANIMATION_GENRE));
     }
 
     /** Reads a season's record: each episode with a number and a name. Static and pure. */

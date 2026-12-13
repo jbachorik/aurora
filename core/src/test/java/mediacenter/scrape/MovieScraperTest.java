@@ -100,4 +100,32 @@ class MovieScraperTest {
 
         assertEquals(Optional.of("Shrek 2"), store.load(film).map(ScrapedMetadata::title));
     }
+
+    @Test
+    @DisplayName("a cartoon and a live-action film of one name: the look at the file decides")
+    void theLookDecidesBetweenKinds(@TempDir Path temp) throws IOException {
+        Path folder = Files.createDirectories(temp.resolve("Herkules"));
+        Files.write(folder.resolve("Herkules DVDRip.CZ-Wardog.mp4"), new byte[1]);
+        MetadataProvider herculeses = new MetadataProvider() {
+            @Override public String name() { return "TMDB"; }
+            @Override public List<TitleCandidate> searchSeries(String query) { return List.of(); }
+            @Override public List<TitleCandidate> searchMovies(String query) {
+                return List.of(
+                        new TitleCandidate(184315, "Hercules", List.of(), Optional.of(2014), Optional.empty(),
+                                Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(false)),
+                        new TitleCandidate(11970, "Hercules", List.of(), Optional.of(1997), Optional.empty(),
+                                Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(true)));
+            }
+            @Override public Optional<Map<Integer, Integer>> episodesPerSeason(long id) { return Optional.empty(); }
+            @Override public Optional<Integer> movieRuntimeMinutes(long id) { return Optional.empty(); }
+        };
+        ScrapedMetadataStore store = ScrapedMetadataStore.movies(ScrapeLocations.inFolder(temp.resolve("state")));
+        MovieScraper scraper = new MovieScraper(new MovieEvidenceCollector(MediaDurationProbe.none()),
+                Optional.empty(), herculeses, store, new PosterDownloader(ScrapeLocations.inFolder(temp.resolve("state"))),
+                Optional.empty(), Optional.of(video -> Optional.of(true)));
+
+        scraper.scrape(folder);
+
+        assertEquals(Optional.of(11970L), store.load(folder).map(ScrapedMetadata::providerId));
+    }
 }

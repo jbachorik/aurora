@@ -51,6 +51,7 @@ public final class MovieScraper {
     private final ScrapedMetadataStore store;
     private final PosterDownloader posters;
     private final Optional<MatchReferee> referee;
+    private final Optional<AnimationCheck> animation;
 
     /**
      * One identified film, paired with exactly what it was identified for —
@@ -77,12 +78,28 @@ public final class MovieScraper {
             ScrapedMetadataStore store,
             PosterDownloader posters,
             Optional<MatchReferee> referee) {
+        this(evidenceCollector, titleService, provider, store, posters, referee, Optional.empty());
+    }
+
+    /**
+     * @param animation looks at the video when the title names both a cartoon
+     *                  and a live-action film
+     */
+    public MovieScraper(
+            MovieEvidenceCollector evidenceCollector,
+            Optional<OllamaTitleService> titleService,
+            MetadataProvider provider,
+            ScrapedMetadataStore store,
+            PosterDownloader posters,
+            Optional<MatchReferee> referee,
+            Optional<AnimationCheck> animation) {
         this.evidenceCollector = evidenceCollector;
         this.titleService = titleService;
         this.provider = provider;
         this.store = store;
         this.posters = posters;
         this.referee = referee;
+        this.animation = animation;
     }
 
     /**
@@ -182,6 +199,19 @@ public final class MovieScraper {
             return Optional.empty();
         }
 
+        // Nor may the box title vouch for a film: "Shrek the Halls" in a folder
+        // named "Shrek" is not Shrek, though the folder's name matches it
+        // perfectly. In a shared folder each film is judged by its own name.
+        MovieEvidence judged = sharedFolder
+                ? new MovieEvidence(DisplayNames.forFileName(evidence.videoFileName()), evidence.videoFileName(),
+                        evidence.yearHint(), evidence.duration())
+                : evidence;
+        // A cartoon and a live-action film of the same name: a look at the file
+        // says which kind it is, and the other kind is out of the running.
+        found = AnimationCheck.narrow(found,
+                candidate -> MovieMatcher.titleScore(judged, guess, candidate) >= MovieMatcher.MINIMUM_TITLE_SCORE,
+                () -> animation.flatMap(check -> check.isAnimated(videoFile)));
+
         // The runtime cross-check, where there is a file duration to check it
         // against; without one the per-film records would answer a question
         // nobody is asking, so they are not fetched at all.
@@ -195,13 +225,6 @@ public final class MovieScraper {
                             : Optional.empty()));
         }
 
-        // Nor may the box title vouch for a film: "Shrek the Halls" in a folder
-        // named "Shrek" is not Shrek, though the folder's name matches it
-        // perfectly. In a shared folder each film is judged by its own name.
-        MovieEvidence judged = sharedFolder
-                ? new MovieEvidence(DisplayNames.forFileName(evidence.videoFileName()), evidence.videoFileName(),
-                        evidence.yearHint(), evidence.duration())
-                : evidence;
         Optional<TitleCandidate> match = MovieMatcher.pick(judged, guess, candidates);
         if (match.isEmpty() && referee.isPresent()) {
             match = referee.get().choose("film", describe(evidence, guess), found);

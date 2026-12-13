@@ -16,7 +16,8 @@ public record TitleCandidate(
         Optional<String> overview,
         Optional<String> status,
         Optional<String> posterUrl,
-        Optional<String> originalName) {
+        Optional<String> originalName,
+        Optional<Boolean> animated) {
 
     public TitleCandidate {
         if (name == null || name.isBlank()) {
@@ -30,6 +31,14 @@ public record TitleCandidate(
         // Kept only where it says something the name does not.
         originalName = originalName == null ? Optional.empty()
                 : originalName.filter(original -> !original.isBlank() && !original.equals(name));
+        animated = animated == null ? Optional.empty() : animated;
+    }
+
+    /** A candidate whose database does not say whether it is animated. */
+    public TitleCandidate(long id, String name, List<String> aliases, Optional<Integer> year,
+            Optional<String> overview, Optional<String> status, Optional<String> posterUrl,
+            Optional<String> originalName) {
+        this(id, name, aliases, year, overview, status, posterUrl, originalName, Optional.empty());
     }
 
     /** A candidate whose database gives no title in its original language. */

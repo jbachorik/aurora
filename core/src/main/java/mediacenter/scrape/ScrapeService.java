@@ -58,6 +58,7 @@ public final class ScrapeService {
     private final ScrapedMetadataStore movieStore;
     private final PosterDownloader posters;
     private final Supplier<Optional<MatchReferee>> referee;
+    private final Supplier<Optional<AnimationCheck>> animation;
     private final LooseMovieOrganizer organizer = new LooseMovieOrganizer();
 
     /** One scrape at a time; the queue is the executor's. */
@@ -117,6 +118,24 @@ public final class ScrapeService {
             BiConsumer<Path, Path> onFileMoved,
             ScrapeLocations locations,
             Supplier<Optional<MatchReferee>> referee) {
+        this(settings, backgroundExecutor, notificationExecutor, durationProbe, onFileMoved, locations, referee,
+                Optional::empty);
+    }
+
+    /**
+     * @param animation looks at a video when its title names both a cartoon
+     *                  and a live-action film; looked up for each title, as
+     *                  the referee is
+     */
+    public ScrapeService(
+            Supplier<ScraperSettings> settings,
+            Executor backgroundExecutor,
+            Executor notificationExecutor,
+            MediaDurationProbe durationProbe,
+            BiConsumer<Path, Path> onFileMoved,
+            ScrapeLocations locations,
+            Supplier<Optional<MatchReferee>> referee,
+            Supplier<Optional<AnimationCheck>> animation) {
         this.settings = settings;
         this.backgroundExecutor = backgroundExecutor;
         this.notificationExecutor = notificationExecutor;
@@ -126,6 +145,7 @@ public final class ScrapeService {
         this.movieStore = ScrapedMetadataStore.movies(locations);
         this.posters = new PosterDownloader(locations);
         this.referee = referee;
+        this.animation = animation;
     }
 
     /** Where series metadata is kept, for reading what was learned. */
@@ -321,15 +341,17 @@ public final class ScrapeService {
                 : Optional.empty();
         MetadataProvider provider = buildProvider(current);
         Optional<MatchReferee> secondOpinion = referee.get();
+        Optional<AnimationCheck> look = animation.get();
         return switch (kind) {
             case SERIES -> new SeriesScraper(
-                    new SeriesEvidenceCollector(), ollama, provider, seriesStore, posters, secondOpinion)
+                    new SeriesEvidenceCollector(), ollama, provider, seriesStore, posters, secondOpinion, look)
                     .scrape(folder)
                     .map(metadata -> new Scraped(folder, metadata))
                     .map(List::of)
                     .orElse(List.of());
             case MOVIE -> new MovieScraper(
-                    new MovieEvidenceCollector(durationProbe), ollama, provider, movieStore, posters, secondOpinion)
+                    new MovieEvidenceCollector(durationProbe), ollama, provider, movieStore, posters, secondOpinion,
+                    look)
                     .scrape(folder).stream()
                     .map(identified -> new Scraped(identified.subject(), identified.metadata()))
                     .toList();

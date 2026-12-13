@@ -212,7 +212,7 @@ public final class OllamaTitleService {
      * fence is decoration, not disobedience, so it is peeled off rather than
      * failing the guess.
      */
-    private static String withoutCodeFence(String content) {
+    static String withoutCodeFence(String content) {
         String trimmed = content.trim();
         if (!trimmed.startsWith("```")) {
             return trimmed;

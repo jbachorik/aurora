@@ -118,4 +118,18 @@ class TmdbClientTest {
                         Optional.of("Rachel leaves her fiance at the altar.")),
                 new EpisodeDetails(1, 2, "The One with the Sonogram at the End", Optional.empty())), episodes);
     }
+
+    @Test
+    @DisplayName("a search result's genres say whether it is animated")
+    void readsWhetherAnimated() throws Exception {
+        List<TitleCandidate> candidates = TmdbClient.parseMovieSearch(Json.parseObject("""
+                {"results": [
+                  {"id": 11970, "title": "Hercules", "genre_ids": [16, 10751]},
+                  {"id": 184315, "title": "Hercules", "genre_ids": [28, 12]},
+                  {"id": 3, "title": "Hercules"}
+                ]}
+                """));
+        assertEquals(List.of(Optional.of(true), Optional.of(false), Optional.empty()),
+                candidates.stream().map(TitleCandidate::animated).toList());
+    }
 }

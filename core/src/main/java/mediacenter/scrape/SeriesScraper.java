@@ -1,5 +1,7 @@
 package mediacenter.scrape;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -7,8 +9,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 import mediacenter.media.DisplayNames;
+import mediacenter.media.VideoFiles;
 
 /**
  * One series folder, start to finish: read the evidence, guess the title, ask
@@ -45,6 +49,7 @@ public final class SeriesScraper {
     private final ScrapedMetadataStore store;
     private final PosterDownloader posters;
     private final Optional<MatchReferee> referee;
+    private final Optional<AnimationCheck> animation;
 
     public SeriesScraper(
             SeriesEvidenceCollector evidenceCollector,
@@ -63,12 +68,28 @@ public final class SeriesScraper {
             ScrapedMetadataStore store,
             PosterDownloader posters,
             Optional<MatchReferee> referee) {
+        this(evidenceCollector, titleService, provider, store, posters, referee, Optional.empty());
+    }
+
+    /**
+     * @param animation looks at the video when the title names both a cartoon
+     *                  and a live-action film
+     */
+    public SeriesScraper(
+            SeriesEvidenceCollector evidenceCollector,
+            Optional<OllamaTitleService> titleService,
+            MetadataProvider provider,
+            ScrapedMetadataStore store,
+            PosterDownloader posters,
+            Optional<MatchReferee> referee,
+            Optional<AnimationCheck> animation) {
         this.evidenceCollector = evidenceCollector;
         this.titleService = titleService;
         this.provider = provider;
         this.store = store;
         this.posters = posters;
         this.referee = referee;
+        this.animation = animation;
     }
 
     /**
@@ -100,6 +121,13 @@ public final class SeriesScraper {
             LOG.log(Level.INFO, () -> provider.name() + " has nothing for \"" + evidence.folderName() + "\"");
             return Optional.empty();
         }
+
+        // A cartoon and a live-action series of the same name: a look at an
+        // episode says which kind it is.
+        found = AnimationCheck.narrow(found,
+                candidate -> SeriesMatcher.titleScore(candidate, guess, evidence.folderName())
+                        >= SeriesMatcher.MINIMUM_TITLE_SCORE,
+                () -> animation.flatMap(check -> anEpisode(seriesFolder).flatMap(check::isAnimated)));
 
         // The cross-check the whole feature is named for: each leading candidate's
         // aired episodes per season, so a same-named series of the wrong shape loses.
@@ -143,6 +171,18 @@ public final class SeriesScraper {
         LOG.log(Level.INFO, () -> "Identified \"" + evidence.folderName() + "\" as \""
                 + series.name() + "\" (" + provider.name() + " " + series.id() + ")");
         return Optional.of(metadata);
+    }
+
+    /** The first video in the folder or one of its season folders, for a look at it. */
+    private static Optional<Path> anEpisode(Path seriesFolder) {
+        try (Stream<Path> files = Files.walk(seriesFolder, 2)) {
+            return files.filter(path -> VideoFiles.isVideoFileName(path.getFileName().toString()))
+                    .filter(Files::isRegularFile)
+                    .sorted()
+                    .findFirst();
+        } catch (IOException | RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     /** What the folder shows, for the referee. */
