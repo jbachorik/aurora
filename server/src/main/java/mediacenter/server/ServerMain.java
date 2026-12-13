@@ -61,6 +61,7 @@ public final class ServerMain {
         }
 
         Logging.configure(settings.stateDirectory().resolve("logs"), "tv-server.log");
+        Optional<WindowsEventLog> events = WindowsEventLog.attach();
         Logger log = Logger.getLogger(ServerMain.class.getName());
         Path usedConfig = configFile;
         log.log(Level.INFO, () -> "Configuration: " + usedConfig.toAbsolutePath());
@@ -77,6 +78,7 @@ public final class ServerMain {
             if (server != null) {
                 server.close();
             }
+            events.ifPresent(handler -> handler.note("The Aurora TV server stopped."));
         }, "tv-server-shutdown"));
         boolean first = true;
         while (true) {
@@ -102,6 +104,10 @@ public final class ServerMain {
                     System.exit(1);
                     return;
                 }
+            }
+            if (first) {
+                events.ifPresent(handler -> handler.note("The Aurora TV server started, with " + usedConfig.toAbsolutePath()
+                        + "; its log is in " + settings.stateDirectory().resolve("logs")));
             }
             first = false;
             running.set(server.get());
