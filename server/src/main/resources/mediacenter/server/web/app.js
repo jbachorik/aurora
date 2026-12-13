@@ -1613,7 +1613,10 @@
             tvLog('slideshow mix failed: ' + (audio.error ? 'code ' + audio.error.code : 'no error'));
             stopMusic(viewing);
         });
-        audio.addEventListener('playing', function () { musicArrived(viewing); });
+        audio.addEventListener('playing', function () {
+            tvLog('slideshow mix playing at ' + audio.currentTime.toFixed(1) + ' s');
+            musicArrived(viewing);
+        });
         if (!viewing.playing) { musicArrived(viewing); }
         // The track the mix has reached, named as it comes.
         music.poll = setInterval(function () {
@@ -1703,12 +1706,14 @@
         var music = viewing.music;
         if (!music) { return; }
         if (viewing.playing && !viewing.musicHeld && music.audio.paused && music.audio.src) {
+            tvLog('slideshow music on again at ' + music.audio.currentTime.toFixed(1) + ' s');
             var playing = music.audio.play();
             if (playing && playing.catch) { playing.catch(function () { }); }
             clockRuns(music.timing, true);
             refreshAwake();
             fadeMusic(viewing, MUSIC_VOLUME);
         } else if ((!viewing.playing || viewing.musicHeld) && !music.audio.paused) {
+            tvLog('slideshow music held at ' + music.audio.currentTime.toFixed(1) + ' s');
             clockRuns(music.timing, false);
             fadeMusic(viewing, 0, function () { music.audio.pause(); refreshAwake(); });
         }
@@ -1836,8 +1841,11 @@
         var next = el[viewing.front === 'a' ? 'photo-b' : 'photo-a'];
         var token = ++viewing.token;
         clearTimeout(viewing.timer);
+        var url = photoUrl(path);
+        var shown = false;
         next.onload = function () {
-            if (state.viewing !== viewing || token !== viewing.token) { return; }
+            if (shown || state.viewing !== viewing || token !== viewing.token) { return; }
+            shown = true;
             next.classList.add('shown');
             current.classList.remove('shown');
             viewing.front = next === el['photo-a'] ? 'a' : 'b';
@@ -1858,9 +1866,13 @@
             schedule(viewing);
         };
         el['photo-about'].classList.remove('visible');
-        // Asked for afresh even when it is the same picture, so that it loads.
-        next.removeAttribute('src');
-        next.src = photoUrl(path);
+        if (next.getAttribute('src') === url && next.complete && next.naturalWidth > 0) {
+            // Already there, as the one before is when stepping back: it does not load again.
+            setTimeout(next.onload, 0);
+            return;
+        }
+        // The same address again, after it failed, would not be asked for afresh.
+        next.src = next.getAttribute('src') === url ? url + '&again=' + token : url;
     }
 
     /** How often, and how many times, a line still being written is asked for again. */
@@ -1984,7 +1996,14 @@
             endSlideshow(viewing);
             return;
         }
-        viewing.index = (viewing.index + delta + count) % count;
+        var index = viewing.index + delta;
+        if (index < 0 || index >= count) {
+            // No going round: back from the first would be at the last, where the slideshow ends.
+            caption((index < 0 ? 'The first photograph' : 'The last photograph') + '   ·   ' + photoCaption(viewing), false);
+            schedule(viewing);
+            return;
+        }
+        viewing.index = index;
         showPhoto();
     }
 
@@ -2023,13 +2042,27 @@
         }
     }
 
-    function photoKey(code) {
+    /** The arrows' names, for the television's report of what was pressed. */
+    var ARROWS = { 37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down' };
+
+    /**
+     * The photographs' keys: Left and Right step through them, Up pauses and plays
+     * the slideshow, Down the music alone.
+     * @param repeated a key held down, sent again: the pauses are not toggled back by it
+     */
+    function photoKey(code, repeated) {
         var viewing = state.viewing;
+        if (ARROWS[code]) {
+            tvLog('photos: ' + ARROWS[code] + (repeated ? ' (held)' : '') + (viewing.ending ? ' while ending' : ''));
+        }
         if (viewing.ending) {
             // Ending: only leaving, at once, is left to do.
             if (code === KEY.STOP || isBack(code)) { closePhotos(); }
             return;
         }
+        var toggles = code === KEY.ENTER || code === KEY.SPACE || code === KEY.UP || code === KEY.DOWN
+            || code === KEY.PLAY_PAUSE;
+        if (repeated && toggles) { return; }
         switch (code) {
             case KEY.RIGHT: case KEY.FAST_FORWARD: case KEY.PAGE_DOWN: stepPhoto(1); break;
             case KEY.LEFT: case KEY.REWIND: case KEY.PAGE_UP: stepPhoto(-1); break;
@@ -2532,7 +2565,7 @@
             if (state.waiting && (isBack(code) || code === KEY.LEFT)) { stopWaiting(); } else { dialogKey(code); }
         }
         else if (state.playing) { playerKey(code); }
-        else if (state.viewing) { photoKey(code); }
+        else if (state.viewing) { photoKey(code, event.repeat); }
         else if (state.musicView) { musicViewKey(code); }
         else { listKey(code); }
     });

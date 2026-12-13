@@ -970,8 +970,9 @@ a home network.
 
 A root of the kind `photos` shows its folders' photographs (JPEG, PNG, GIF,
 BMP, and through ffmpeg HEIC, HEIF, WebP, AVIF and TIFF) after their folders.
-OK on one shows it full screen, the arrows step through the folder's, and
-OK, Play or Pause starts and stops them moving on by themselves. Every folder
+OK on one shows it full screen, Left and Right step through the folder's,
+stopping at the first and the last, and OK, Play or Pause starts and stops
+them moving on by themselves. Every folder
 starts with a "Slideshow" row, also in a folder's menu, that shows every
 photograph in it and in its folders in the order they were taken: the date
 taken in a JPEG's EXIF header, else the file's time. The slideshow starts once
@@ -980,7 +981,8 @@ every photograph is found and dated; the dates are kept beside the small copies
 television app the screen saver stays off while a slideshow moves on by itself.
 
 In a corner beside each photograph are a line about it, where it was taken
-and when. The line is written by Ollama's vision model (`scraping.ollamaVisionModel`)
+and when; one whose GPS position names its place has that and no line. The
+line is written by Ollama's vision model (`scraping.ollamaVisionModel`)
 from the 640-pixel copy when the photograph is first shown or is next in line,
 two at a time, and kept in `descriptions.json` beside the small copies; its
 tokens count under model usage. `photos.describe` turns it off; without Ollama
