@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aurora</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1117; color: #e8eaf0; font: 2vw sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vw; }
+  #message { max-width: 70vw; text-align: center; line-height: 1.4; }
+  #address { color: #9aa3b5; font-size: 1.4vw; }
+  #retry { font: inherit; padding: 1vw 3vw; border-radius: 0.6vw; border: 0.2vw solid #f5b041;
+           background: #f5b041; color: #111; }
+  #retry[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="message">Connecting to Aurora…</div>
+<div id="address"></div>
+<button id="retry" hidden>Try again</button>
+<!-- Written by build.ps1: the address of the Aurora server. -->
+<script src="server.js"></script>
+<script>
+(function () {
+    'use strict';
+
+    var CHECK_TIMEOUT_MILLIS = 8000;
+    var TIZEN_BACK = 10009;
+
+    var server = String(window.AURORA_SERVER || '').replace(/\/+$/, '');
+    var message = document.getElementById('message');
+    var retry = document.getElementById('retry');
+    document.getElementById('address').textContent = server;
+
+    // The media keys come to an app only once it asks for them; the arrows,
+    // OK and Back always do. Asked here, they stay asked for the server's page.
+    try {
+        ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaRewind', 'MediaFastForward']
+            .forEach(function (name) { tizen.tvinputdevice.registerKey(name); });
+    } catch (ignored) { /* not on a television: nothing to ask for */ }
+
+    function exit() {
+        try { tizen.application.getCurrentApplication().exit(); } catch (ignored) { window.close(); }
+    }
+
+    function failed(why) {
+        message.textContent = 'The Aurora server cannot be reached (' + why + '). '
+            + 'Is the computer running it switched on?';
+        retry.hidden = false;
+        retry.focus();
+    }
+
+    function connect() {
+        retry.hidden = true;
+        message.textContent = 'Connecting to Aurora…';
+        if (!server) { failed('no address was built into this app'); return; }
+        var done = false;
+        var timer = setTimeout(function () { done = true; failed('no answer'); }, CHECK_TIMEOUT_MILLIS);
+        var request = new XMLHttpRequest();
+        request.open('GET', server + '/api/ls?path=');
+        request.onload = function () {
+            if (done) { return; }
+            clearTimeout(timer);
+            if (request.status === 200) {
+                location.replace(server + '/');
+            } else {
+                failed('it answered ' + request.status);
+            }
+        };
+        request.onerror = function () {
+            if (done) { return; }
+            done = true;
+            clearTimeout(timer);
+            failed('no connection');
+        };
+        request.send();
+    }
+
+    retry.addEventListener('click', connect);
+    document.addEventListener('keydown', function (event) {
+        if (event.keyCode === TIZEN_BACK) { exit(); }
+    });
+    connect();
+})();
+</script>
+</body>
+</html>
