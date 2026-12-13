@@ -23,6 +23,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
@@ -93,8 +95,10 @@ final class MusicMix {
      * Plans a mix of the tracks and makes its first; its id, empty if it could not be.
      *
      * @param moods what a track's album was labelled with, where it was
+     * @param found told how many of how many tracks' tempos are found, as they are
      */
-    Optional<String> start(List<Track> tracks, Function<Track, Optional<SmartSoundtrack.Mood>> moods) {
+    Optional<String> start(List<Track> tracks, Function<Track, Optional<SmartSoundtrack.Mood>> moods,
+            BiConsumer<Integer, Integer> found) {
         if (tracks.isEmpty() || ffmpeg.get().isEmpty()) {
             return Optional.empty();
         }
@@ -103,12 +107,16 @@ final class MusicMix {
         chosen = chosen.subList(0, Math.min(MOST_TRACKS, chosen.size()));
         Map<Track, Optional<Double>> tempo = new ConcurrentHashMap<>();
         Map<Track, Double> length = new ConcurrentHashMap<>();
+        AtomicInteger done = new AtomicInteger();
+        int total = chosen.size();
+        found.accept(0, total);
         // Each track's tempo and length, a few at a time: read once, kept for the next mix.
         try (ExecutorService pool = Executors.newFixedThreadPool(4, Thread.ofVirtual().factory())) {
             for (Track track : chosen) {
                 pool.submit(() -> {
-                    lengths.apply(track.file()).ifPresent(found -> length.put(track, found.toMillis() / 1000.0));
+                    lengths.apply(track.file()).ifPresent(measured -> length.put(track, measured.toMillis() / 1000.0));
                     tempo.put(track, tempos.tempo(track.file()));
+                    found.accept(done.incrementAndGet(), total);
                 });
             }
         }

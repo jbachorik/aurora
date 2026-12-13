@@ -23,6 +23,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -181,6 +182,7 @@ public final class TvServer implements AutoCloseable {
     private final PhotoSearch photoSearch;
     private final MusicPlaylist playlists;
     private final MusicMix mixes;
+    private final Progress progress = new Progress();
     private final Map<Path, Soundtrack> musicTracks = new ConcurrentHashMap<>();
     private final Optional<MusicCovers> covers;
     private final Optional<MusicLyrics> lyrics;
@@ -274,6 +276,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/playlist", guarded(this::handlePlaylist));
         server.createContext("/mix/", guarded(this::handleMix));
         server.createContext("/api/mix", guarded(this::handleFolderMix));
+        server.createContext("/api/progress-of", guarded(this::handleProgressOf));
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
@@ -536,18 +539,22 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         Path folder = root.get().path().toAbsolutePath().normalize();
+        String job = query.getOrDefault("job", "");
+        long began = System.nanoTime();
         // The slideshows' music, where it is this root, is already looked through and labelled.
         boolean labelledHere = soundtrackFolder.filter(folder::equals).isPresent();
         Soundtrack.Tracks tracks = labelledHere ? soundtrack.tracks()
                 : musicTracks.computeIfAbsent(folder, path -> new Soundtrack(Optional.of(path), Clock.systemUTC()))
                         .tracks();
         if (!tracks.complete()) {
+            progress.at(job, "scanning", tracks.tracks().size(), 0);
             respondJson(exchange, 503, error("Still looking through the music; ask again shortly"));
             return;
         }
         if (labelledHere) {
             smartSoundtrack.ifPresent(smart -> smart.label(folder, tracks.tracks()));
         }
+        progress.at(job, "choosing");
         MusicPlaylist.Playlist playlist = playlists.make(words, tracks.tracks(),
                 album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)));
         String base = root.get().relative();
@@ -558,13 +565,75 @@ public final class TvServer implements AutoCloseable {
         Map<String, JsonValue> body = new LinkedHashMap<>();
         body.put("title", new JsonString(playlist.title()));
         body.put("tracks", new JsonArray(items));
+        if (!playlist.chosenByModel()) {
+            // Said so the page need not claim nothing suits when the model could not be asked.
+            body.put("modelUnavailable", new JsonBoolean(true));
+        }
         // Asked for as a mix: one stream, each track running into the next.
         if (query.containsKey("mix") && !playlist.tracks().isEmpty()) {
             List<MusicMix.Track> tracksToMix = playlist.tracks().stream()
                     .map(track -> new MusicMix.Track(base.isEmpty() ? track : base + "/" + track, folder.resolve(track)))
                     .toList();
-            mixes.start(tracksToMix, track -> albumMood(track.file())).ifPresent(id -> body.put("mix", new JsonString(id)));
+            mixes.start(tracksToMix, track -> albumMood(track.file()),
+                    (done, total) -> progress.at(job, "tempos", done, total))
+                    .ifPresent(id -> body.put("mix", new JsonString(id)));
         }
+        mixed(body);
+        progress.at(job, "done");
+        long took = (System.nanoTime() - began) / 1_000_000;
+        LOG.info(() -> "Playlist for \"" + words + "\": " + playlist.tracks().size() + " tracks"
+                + (playlist.chosenByModel() ? "" : ", the model not answering")
+                + (body.containsKey("mix") ? ", mixed" : "") + ", in " + took + " ms");
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** Starts looking up the covers of a playlist's mix, where it was mixed. */
+    private void mixed(Map<String, JsonValue> body) {
+        if (body.get("mix") instanceof JsonString id) {
+            lookUpCovers(id.value());
+        }
+    }
+
+    /**
+     * Starts looking up the covers of every album in a mix, in the
+     * background: they are mostly albums not opened before, whose covers are
+     * otherwise first looked for when their track is already playing.
+     */
+    private void lookUpCovers(String id) {
+        mixes.mix(id).ifPresent(mix -> Thread.ofVirtual().name("mix-covers").start(() -> {
+            Set<String> albums = new LinkedHashSet<>();
+            for (MusicMix.Part part : mix.parts()) {
+                String path = part.track().path();
+                int slash = path.lastIndexOf('/');
+                if (slash > 0) {
+                    albums.add(path.substring(0, slash));
+                }
+            }
+            for (String album : albums) {
+                Optional<Location> location = library.resolve(album);
+                // Empty while the folder is still being read: asked again shortly.
+                for (int tries = 0; location.isPresent() && tries < 10 && artwork(location.get()).isEmpty(); tries++) {
+                    try {
+                        Thread.sleep(1000);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }
+        }));
+    }
+
+    /** How far a long request has got: {@code id} the page gave it. */
+    private void handleProgressOf(HttpExchange exchange) throws IOException {
+        Optional<Progress.Step> step = progress.of(query(exchange).getOrDefault("id", ""));
+        if (step.isEmpty()) {
+            respondJson(exchange, 404, error("Not known"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("stage", new JsonString(step.get().stage()));
+        body.put("done", new JsonNumber(step.get().done()));
+        body.put("total", new JsonNumber(step.get().total()));
         respondJson(exchange, 200, new JsonObject(body));
     }
 
@@ -596,12 +665,21 @@ public final class TvServer implements AutoCloseable {
             respondJson(exchange, 404, error("There is no such folder"));
             return;
         }
+        String job = query(exchange).getOrDefault("job", "");
+        long began = System.nanoTime();
+        progress.at(job, "listing");
         String base = location.get().relative();
         List<MusicMix.Track> tracks = new ArrayList<>();
         for (String track : MusicFiles.below(location.get().path(), TRACKS_DEPTH, MOST_TRACKS, settings::isHidden)) {
             tracks.add(new MusicMix.Track(base.isEmpty() ? track : base + "/" + track, location.get().path().resolve(track)));
         }
-        Optional<String> id = mixes.start(tracks, track -> albumMood(track.file()));
+        Optional<String> id = mixes.start(tracks, track -> albumMood(track.file()),
+                (done, total) -> progress.at(job, "tempos", done, total));
+        id.ifPresent(made -> lookUpCovers(made));
+        progress.at(job, "done");
+        long took = (System.nanoTime() - began) / 1_000_000;
+        LOG.info(() -> "Mix of " + location.get().relative() + ": " + (id.isPresent() ? "made" : "nothing to mix")
+                + ", in " + took + " ms");
         if (id.isEmpty()) {
             respondJson(exchange, 404, error("There is no music here to mix"));
             return;

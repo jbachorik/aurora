@@ -793,26 +793,37 @@
     }
 
     /** Music chosen by the text model for what the words ask, shuffled. */
-    function playlist(words, again) {
+    function playlist(words, again, job) {
         var root = state.folder.path;
-        if (!again) { toast('Choosing music for "' + words + '"…'); }
+        if (!again) { job = working('Making a playlist: ' + words); }
+        if (!stillWorking(job)) { return; }
         fetch('/api/playlist?q=' + encodeURIComponent(words) + '&path=' + encodeURIComponent(root)
-            + (mixesPlay() ? '&mix=1' : ''))
+            + (mixesPlay() ? '&mix=1' : '') + '&job=' + job)
             .then(function (response) {
                 if (response.status === 503) {
                     // The music is still being looked through.
-                    setTimeout(function () { playlist(words, true); }, 3000);
+                    setTimeout(function () { playlist(words, true, job); }, 3000);
                     return null;
                 }
                 return response.json();
             })
             .then(function (made) {
-                if (!made) { return; }
-                if (!made.tracks || !made.tracks.length) { toast('No music suits "' + words + '"'); return; }
+                if (!made || !stillWorking(job)) { return; }
+                doneWorking();
+                if (!made.tracks || !made.tracks.length) {
+                    toast(made.modelUnavailable
+                        ? 'The model could not be asked, and no album is named "' + words + '": check the model in Settings'
+                        : 'No music suits "' + words + '"');
+                    return;
+                }
                 if (made.mix) { playMix(made); } else { playTracks(made.tracks, 0); }
                 toast((made.title || words) + ' · ' + made.tracks.length + ' tracks' + (made.mix ? ', mixed' : ''));
             })
-            .catch(function () { toast('The playlist could not be made'); });
+            .catch(function () {
+                if (!stillWorking(job)) { return; }
+                doneWorking();
+                toast('The playlist could not be made');
+            });
     }
 
     /** A slideshow of the photographs the words ask for. */
@@ -1037,15 +1048,69 @@
 
     /** Every track in a folder and the folders inside, mixed by the server as a DJ would. */
     function mixFolder(entry) {
-        toast('Mixing "' + shownName(entry) + '": finding the tempos…');
-        fetch('/api/mix?path=' + encodeURIComponent(entry.path))
+        var job = working('Mixing ' + shownName(entry));
+        fetch('/api/mix?path=' + encodeURIComponent(entry.path) + '&job=' + job)
             .then(function (response) { return response.ok ? response.json() : null; })
             .then(function (made) {
+                if (!stillWorking(job)) { return; }
+                doneWorking();
                 if (!made || !made.mix) { toast('This music could not be mixed'); return; }
                 playMix(made);
                 toast(made.title + ' · ' + made.tracks.length + ' tracks, mixed');
             })
-            .catch(function () { toast('This music could not be mixed'); });
+            .catch(function () {
+                if (!stillWorking(job)) { return; }
+                doneWorking();
+                toast('This music could not be mixed');
+            });
+    }
+
+    /** What the server says it is doing for a long request, in words. */
+    var WORKING_STAGES = {
+        scanning: function (step) { return 'Looking through the music library' + (step.done ? ' (' + step.done + ' tracks so far)' : '') + '…'; },
+        choosing: function () { return 'Choosing the music…'; },
+        listing: function () { return 'Gathering the tracks…'; },
+        tempos: function (step) { return 'Finding the tempos: ' + step.done + ' of ' + step.total; },
+        done: function () { return 'Starting…'; }
+    };
+
+    /**
+     * Says, until the answer comes, that a long request is being worked on
+     * and how far it has got; Back stops waiting, and its answer is let go.
+     * The id the request is to carry.
+     */
+    function working(title) {
+        stopWaiting();
+        var job = 'j' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+        var began = Date.now();
+        state.waiting = { path: 'job:' + job, timer: null };
+        ask(title, [{ label: 'Stop waiting', run: stopWaiting }]);
+        el['dialog-title'].textContent = title + ' — starting…';
+        function poll() {
+            if (!stillWorking(job)) { return; }
+            fetch('/api/progress-of?id=' + job)
+                .then(function (response) { return response.ok ? response.json() : null; })
+                .then(function (step) {
+                    if (!stillWorking(job)) { return; }
+                    var seconds = Math.round((Date.now() - began) / 1000);
+                    var words = step && WORKING_STAGES[step.stage] ? WORKING_STAGES[step.stage](step) : 'Working…';
+                    el['dialog-title'].textContent = title + ' — ' + words + ' (' + seconds + ' s)';
+                })
+                .catch(function () {})
+                .then(function () {
+                    if (stillWorking(job)) { state.waiting.timer = setTimeout(poll, 1000); }
+                });
+        }
+        state.waiting.timer = setTimeout(poll, 500);
+        return job;
+    }
+
+    function stillWorking(job) {
+        return !!state.waiting && state.waiting.path === 'job:' + job;
+    }
+
+    function doneWorking() {
+        stopWaiting();
     }
 
     /** In a mix, the next or previous track is a place in the stream. */
@@ -1149,6 +1214,28 @@
         setTimeout(updateScrollers, 0);
     }
 
+    var ART_RETRY_MS = 4000;
+    var ART_TRIES = 6;
+
+    /**
+     * An album's picture, hidden until it is there. A cover not there yet may
+     * be being looked up, so it is asked for again a few times while it is
+     * still the one to show.
+     */
+    function showArt(image, art) {
+        image.dataset.art = art;
+        image.style.visibility = 'hidden';
+        image.onload = function () { image.style.visibility = ''; };
+        var tries = 0;
+        image.onerror = function () {
+            if (++tries >= ART_TRIES) { return; }
+            setTimeout(function () {
+                if (image.dataset.art === art) { image.src = art + (art.indexOf('?') < 0 ? '?' : '&') + 'again=' + tries; }
+            }, ART_RETRY_MS);
+        };
+        image.src = art;
+    }
+
     function nowPlaying() {
         if (!music) { return; }
         var track = music.tracks[music.index];
@@ -1159,11 +1246,7 @@
         el['now-where'].textContent = track.folder.split('/').slice(1).join('  ›  ')
             + ((music.total || music.tracks.length) > 1
                 ? '   ·   ' + (music.index + 1) + ' of ' + (music.total || music.tracks.length) : '');
-        if (el['now-art'].getAttribute('src') !== track.art) {
-            el['now-art'].style.visibility = 'hidden';
-            el['now-art'].onload = function () { el['now-art'].style.visibility = ''; };
-            el['now-art'].src = track.art;
-        }
+        if (el['now-art'].dataset.art !== track.art) { showArt(el['now-art'], track.art); }
         nowTime();
         if (wasHidden) { setTimeout(updateScrollers, 0); }
     }
@@ -1214,9 +1297,7 @@
 
     function showMusicView() {
         var track = music.tracks[music.index];
-        el['mv-art'].style.visibility = 'hidden';
-        el['mv-art'].onload = function () { el['mv-art'].style.visibility = ''; };
-        el['mv-art'].src = track.art;
+        showArt(el['mv-art'], track.art);
         el['mv-title'].textContent = track.title;
         el['mv-where'].textContent = track.folder.split('/').slice(1).join('  ›  ');
         // Words follow the music: the screen stays on while they do.
@@ -1228,7 +1309,8 @@
     function lyricsFor(playing, index, tries) {
         var track = playing.tracks[index];
         if (tries === 0) { lyricsNote('Looking for the words…'); }
-        var duration = isFinite(playing.audio.duration) ? Math.round(playing.audio.duration) : 0;
+        // The track's own length: in a mix the player's is the whole stream's.
+        var duration = Math.round(trackLength(playing.audio, playing.timing) || 0);
         fetch('/api/lyrics?path=' + encodeURIComponent(track.path) + '&duration=' + duration)
             .then(function (response) { return response.ok ? response.json() : { looking: false }; })
             .then(function (found) {
@@ -1240,7 +1322,7 @@
                 playing.lyrics = found;
                 drawLyrics(found);
                 tvLog('lyrics: ' + (found.synced ? found.synced.length : 0) + ' timed lines, plain ' + !!found.plain
-                    + ', at ' + Math.round(playing.audio.currentTime || 0) + ' s of ' + Math.round(playing.audio.duration || 0));
+                    + ', at ' + Math.round(trackTime(playing.audio, playing.timing)) + ' s of ' + duration);
                 setTimeout(function () {
                     if (music !== playing || playing.lyrics !== found) { return; }
                     tvLog('lyrics 15 s on: player at ' + Math.round(playing.audio.currentTime || 0) + ' s, own clock at '

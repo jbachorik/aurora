@@ -38,8 +38,12 @@ final class MusicPlaylist {
         Optional<JsonObject> answer(String prompt, String subject);
     }
 
-    /** The playlist: its tracks, relative to the music's folder, and a few words naming it. */
-    record Playlist(List<String> tracks, String title) {
+    /**
+     * The playlist: its tracks, relative to the music's folder, a few words
+     * naming it, and whether the model chose it (else the words were only
+     * looked for in the albums' names).
+     */
+    record Playlist(List<String> tracks, String title, boolean chosenByModel) {
     }
 
     private final Optional<Model> model;
@@ -81,7 +85,8 @@ final class MusicPlaylist {
             playlist.addAll(albums.get(album));
         }
         Collections.shuffle(playlist, random);
-        return new Playlist(List.copyOf(playlist.subList(0, Math.min(MOST_TRACKS, playlist.size()))), title);
+        return new Playlist(List.copyOf(playlist.subList(0, Math.min(MOST_TRACKS, playlist.size()))), title,
+                answer.isPresent());
     }
 
     /** The albums shown to the model: all, or an even spread of them when there are too many. */
