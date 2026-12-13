@@ -25,7 +25,7 @@
     var el = {};
     ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
-        'bar-fill', 'overlay-time', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption',
+        'bar-fill', 'overlay-time', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
         'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
         'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics'].forEach(function (id) {
@@ -917,7 +917,46 @@
         openPhotos([], 0, true, { path: path, next: 0, complete: false, fetching: false });
         morePhotos();
         // Music already playing from the library plays on; otherwise the soundtrack.
-        if (state.folder && state.folder.soundtrack && !musicPlaying()) { startMusic(state.viewing); }
+        if (state.folder && state.folder.soundtrack && !musicPlaying()) {
+            musicWaiting(state.viewing);
+            startMusic(state.viewing);
+        }
+    }
+
+    /** What is said while a slideshow's music is got ready, one line after another. */
+    var MUSIC_WAITING = [
+        'Warming up the turntables…', 'Asking the records how they feel today…',
+        'Counting beats per minute, on fingers…', 'Looking for a song that suits these faces…',
+        'Dusting off the vinyl…', 'Finding a tempo everyone can agree on…',
+        'Untangling the headphone cable…', 'The DJ is choosing an opening song…',
+        'Tuning the strings…', 'Checking which songs go together…'
+    ];
+    var MUSIC_WAITING_MS = 3500;
+
+    /** Says, until the music starts, that it is coming. */
+    function musicWaiting(viewing) {
+        var box = el['photo-music-wait'];
+        var lines = MUSIC_WAITING.slice().sort(function () { return Math.random() - 0.5; });
+        var at = 0;
+        function say() {
+            box.textContent = '♪  ' + lines[at++ % lines.length];
+            box.classList.add('visible');
+        }
+        clearInterval(viewing.musicWait);
+        say();
+        viewing.musicWait = setInterval(function () {
+            if (state.viewing !== viewing) { musicArrived(viewing); return; }
+            box.classList.remove('visible');
+            setTimeout(function () { if (viewing.musicWait) { say(); } }, 500);
+        }, MUSIC_WAITING_MS);
+    }
+
+    /** The music is playing, or will not: the waiting line goes. */
+    function musicArrived(viewing) {
+        if (!viewing || !viewing.musicWait) { return; }
+        clearInterval(viewing.musicWait);
+        viewing.musicWait = null;
+        el['photo-music-wait'].classList.remove('visible');
     }
 
     // -- music from a music root, playing on while the library is browsed ------------
@@ -1514,7 +1553,7 @@
                 var tracks = (list.tracks || []).slice();
                 if (!tracks.length) {
                     // Still being looked through the first time: ask again shortly.
-                    if (!list.complete) { setTimeout(function () { startMusic(viewing); }, 2000); }
+                    if (!list.complete) { setTimeout(function () { startMusic(viewing); }, 2000); } else { musicArrived(viewing); }
                     return;
                 }
                 for (var i = tracks.length - 1; i > 0; i--) {
@@ -1543,10 +1582,14 @@
                     // One that will not play is skipped; a run of them stops the music.
                     if (viewing.music && ++viewing.music.failures < 5) { nextTrack(viewing); }
                 });
-                audio.addEventListener('playing', function () { if (viewing.music) { viewing.music.failures = 0; } });
+                audio.addEventListener('playing', function () {
+                    musicArrived(viewing);
+                    if (viewing.music) { viewing.music.failures = 0; }
+                });
+                if (!viewing.playing) { musicArrived(viewing); }
                 nextTrack(viewing);
             })
-            .catch(function () { /* no music, then */ });
+            .catch(function () { musicArrived(viewing); });
     }
 
     /**
@@ -1570,6 +1613,8 @@
             tvLog('slideshow mix failed: ' + (audio.error ? 'code ' + audio.error.code : 'no error'));
             stopMusic(viewing);
         });
+        audio.addEventListener('playing', function () { musicArrived(viewing); });
+        if (!viewing.playing) { musicArrived(viewing); }
         // The track the mix has reached, named as it comes.
         music.poll = setInterval(function () {
             if (viewing.music !== music) { return; }
@@ -1659,6 +1704,7 @@
 
     /** @param fadeMs how long the music takes to fade out; the usual when not given */
     function stopMusic(viewing, fadeMs) {
+        musicArrived(viewing);
         var music = viewing.music;
         if (!music) { return; }
         var fading = fadeMs || MUSIC_FADE_MS;
