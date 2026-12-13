@@ -73,6 +73,24 @@ public final class PlaybackHistory {
     }
 
     /**
+     * Forgets where the last viewing of a file stopped, keeping it in the list
+     * where it was: being told to start over is not a fresh viewing.
+     *
+     * @return whether there was a position to forget
+     */
+    public synchronized boolean forgetResume(Path mediaPath) {
+        for (int i = 0; i < entries.size(); i++) {
+            PlaybackHistoryEntry entry = entries.get(i);
+            if (entry.mediaPath().equals(mediaPath) && entry.resume().isPresent()) {
+                entries.set(i, new PlaybackHistoryEntry(
+                        mediaPath, entry.displayTitle(), entry.lastPlayed(), Optional.empty()));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Follows a file the library has moved, keeping its place in the list and
      * its timestamp — a reorganised shelf is not a fresh viewing.
      *

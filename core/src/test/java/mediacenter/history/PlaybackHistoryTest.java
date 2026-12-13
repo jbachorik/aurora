@@ -31,6 +31,24 @@ class PlaybackHistoryTest {
     }
 
     @Test
+    @DisplayName("forgetting where a video stopped keeps its place and its timestamp")
+    void forgettingAResumePointKeepsTheEntry() {
+        PlaybackHistory history = new PlaybackHistory();
+        Path film = Path.of("film.mkv");
+        Path other = Path.of("other.mkv");
+        history.recordProgress(film, "Film", Instant.ofEpochSecond(10), Optional.of(ResumePoint.ofSeconds(300, 1200)));
+        history.recordProgress(other, "Other", Instant.ofEpochSecond(20), Optional.empty());
+
+        assertTrue(history.forgetResume(film));
+
+        assertEquals(Optional.empty(), history.resume(film));
+        assertEquals(List.of(other, film), history.entries().stream().map(PlaybackHistoryEntry::mediaPath).toList());
+        assertEquals(Instant.ofEpochSecond(10), history.entries().get(1).lastPlayed());
+        assertFalse(history.forgetResume(film));
+        assertFalse(history.forgetResume(Path.of("never.mkv")));
+    }
+
+    @Test
     @DisplayName("a moved file keeps its place and its timestamp in the history")
     void aMovedFileKeepsItsEntry() {
         PlaybackHistory history = new PlaybackHistory();

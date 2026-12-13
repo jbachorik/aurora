@@ -482,6 +482,71 @@ class TvServerTest {
         return (JsonObject) resume;
     }
 
+    @Test
+    @DisplayName("a video is marked watched and not watched, and where it stopped can be forgotten")
+    void marksAVideo() throws Exception {
+        String season = "Series/The Simpsons/Season 01";
+        progress(EPISODE_PATH, 600, 1320);
+
+        assertEquals(200, mark("{\"path\": \"" + EPISODE_PATH + "\", \"forgetResume\": true}").statusCode());
+        assertEquals(JsonNull.INSTANCE, entry(list(season), "The.Simpsons.S01E01.mp4").get("resume").orElseThrow());
+
+        progress(EPISODE_PATH, 600, 1320);
+        assertEquals(200, mark("{\"path\": \"" + EPISODE_PATH + "\", \"watched\": true}").statusCode());
+        JsonObject watched = entry(list(season), "The.Simpsons.S01E01.mp4");
+        assertEquals(new JsonBoolean(true), watched.get("watched").orElseThrow());
+        // Marked watched as finishing it would: the next viewing starts over.
+        assertEquals(JsonNull.INSTANCE, watched.get("resume").orElseThrow());
+
+        assertEquals(200, mark("{\"path\": \"" + EPISODE_PATH + "\", \"watched\": false}").statusCode());
+        assertEquals(new JsonBoolean(false),
+                entry(list(season), "The.Simpsons.S01E01.mp4").get("watched").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("everything inside a folder is marked at once, hidden folders left alone")
+    void marksAFolder() throws Exception {
+        Path season = library.resolve("Series").resolve("The Simpsons").resolve("Season 01");
+        Files.createDirectories(season.resolve("_extras"));
+        Files.write(season.resolve("_extras").resolve("blooper.mp4"), new byte[8]);
+
+        HttpResponse<byte[]> answer = mark("{\"path\": \"Series/The Simpsons\", \"watched\": true}");
+
+        assertEquals(200, answer.statusCode());
+        assertEquals(new JsonNumber(3), Json.parseObject(new String(answer.body(), StandardCharsets.UTF_8))
+                .get("changed").orElseThrow());
+        JsonObject folder = list("Series/The Simpsons/Season 01");
+        for (String name : List.of("The.Simpsons.S01E01.mp4", "The.Simpsons.S01E02.mkv", "The.Simpsons.S01E03.mp4")) {
+            assertEquals(new JsonBoolean(true), entry(folder, name).get("watched").orElseThrow(), name);
+        }
+
+        assertEquals(200, mark("{\"path\": \"Series\", \"watched\": false}").statusCode());
+        assertEquals(new JsonBoolean(false), entry(list("Series/The Simpsons/Season 01"), "The.Simpsons.S01E03.mp4")
+                .get("watched").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("the whole library, hidden folders and paths outside it cannot be marked")
+    void refusesWhatCannotBeMarked() throws Exception {
+        assertEquals(404, mark("{\"path\": \"\", \"watched\": true}").statusCode());
+        assertEquals(404, mark("{\"path\": \"_originals\", \"watched\": true}").statusCode());
+        assertEquals(404, mark("{\"path\": \"../outside\", \"watched\": true}").statusCode());
+        assertEquals(404, mark("{\"path\": \"Series/The Simpsons/Season 01/poster.jpg\", \"watched\": true}")
+                .statusCode());
+        assertEquals(400, mark("{\"path\": \"" + EPISODE_PATH + "\"}").statusCode());
+        assertEquals(405, get("/api/watched").statusCode());
+    }
+
+    private HttpResponse<byte[]> mark(String body) throws Exception {
+        return post("/api/watched", body);
+    }
+
+    private static JsonObject entry(JsonObject folder, String name) {
+        return folder.objectArray("entries").stream()
+                .filter(entry -> entry.string("name").orElse("").equals(name))
+                .findFirst().orElseThrow(() -> new AssertionError("no " + name + " in " + names(folder)));
+    }
+
     private JsonObject list(String path) throws Exception {
         HttpResponse<byte[]> response = get("/api/ls?path=" + encode(path));
         assertEquals(200, response.statusCode());

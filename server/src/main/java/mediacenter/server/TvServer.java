@@ -9,9 +9,12 @@ import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,6 +77,9 @@ public final class TvServer implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(TvServer.class.getName());
 
     private static final int MAX_REQUEST_BYTES = 16 * 1024;
+
+    /** More videos than any one folder of films or a series holds. */
+    private static final int MAX_MARKED_AT_ONCE = 20_000;
 
     /** A whole configuration, which is larger than any other request. */
     private static final int MAX_SETTINGS_BYTES = 256 * 1024;
@@ -174,6 +180,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/", guarded(this::handlePage));
         server.createContext("/api/ls", guarded(this::handleList));
         server.createContext("/api/progress", guarded(this::handleProgress));
+        server.createContext("/api/watched", guarded(this::handleWatched));
         server.createContext("/media", guarded(this::handleMedia));
         server.createContext("/art", guarded(this::handleArtwork));
         server.createContext("/api/convert", guarded(this::handleConvert));
@@ -396,6 +403,86 @@ public final class TvServer implements AutoCloseable {
         body.put("ok", new JsonBoolean(true));
         body.put("watched", new JsonBoolean(watched));
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * Marks a video, or everything inside a folder, watched or not watched; or
+     * forgets where a video stopped. {@code {path, watched: true|false}} or
+     * {@code {path, forgetResume: true}}.
+     */
+    private void handleWatched(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use POST"));
+            return;
+        }
+        JsonObject request;
+        try {
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+            request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("Send {\"path\": …, \"watched\": true or false}"));
+            return;
+        }
+        Optional<Location> location = request.string("path").flatMap(library::resolve);
+        // The whole of a media root is too much to mark by mistake.
+        if (location.isEmpty() || location.get().root() || !Files.exists(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such file or folder"));
+            return;
+        }
+        Path target = location.get().path();
+        boolean folder = Files.isDirectory(target);
+        if (!folder && !VideoFiles.isVideoFileName(location.get().name())) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        Optional<Boolean> watched = request.get("watched").flatMap(value -> value instanceof JsonBoolean(boolean on)
+                ? Optional.of(on)
+                : Optional.empty());
+        boolean forget = request.get("forgetResume").map(value -> value instanceof JsonBoolean(boolean on) && on)
+                .orElse(false);
+        int changed;
+        if (forget && !folder) {
+            changed = viewing.forgetResume(target) ? 1 : 0;
+        } else if (watched.isPresent() && watched.get()) {
+            changed = viewing.markWatched(folder ? videosIn(target) : List.of(target));
+        } else if (watched.isPresent()) {
+            changed = viewing.markUnwatched(target) ? 1 : 0;
+        } else {
+            respondJson(exchange, 400, error("Say \"watched\": true or false, or \"forgetResume\": true for a video"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("ok", new JsonBoolean(true));
+        body.put("changed", new JsonNumber(changed));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** The videos inside a folder and its subfolders, as the page would list them: hidden folders left out. */
+    private List<Path> videosIn(Path folder) throws IOException {
+        List<Path> videos = new ArrayList<>();
+        Files.walkFileTree(folder, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+                if (!directory.equals(folder) && library.isHidden(directory.getFileName().toString())) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                if (attributes.isRegularFile() && VideoFiles.isVideoFileName(file.getFileName().toString())) {
+                    videos.add(file);
+                }
+                return videos.size() >= MAX_MARKED_AT_ONCE ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException e) {
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        return videos;
     }
 
     // -- settings ------------------------------------------------------------------

@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import mediacenter.history.HistoryStore;
@@ -73,6 +74,67 @@ final class ViewingState {
             watchedStamp = stamp(watchedStore.file());
         }
         return watched.isWatched(video);
+    }
+
+    /**
+     * Marks videos watched, as finishing them would: the mark is set and where
+     * a viewing stopped is forgotten.
+     *
+     * @return how many of them changed
+     */
+    synchronized int markWatched(List<Path> videos) {
+        refresh();
+        int changed = 0;
+        boolean historyChanged = false;
+        for (Path video : videos) {
+            boolean marked = watched.mark(video);
+            boolean forgot = history.forgetResume(video);
+            historyChanged |= forgot;
+            if (marked || forgot) {
+                changed++;
+            }
+        }
+        if (historyChanged) {
+            historyStore.save(history);
+            historyStamp = stamp(historyStore.file());
+        }
+        if (changed > 0) {
+            watchedStore.save(watched);
+            watchedStamp = stamp(watchedStore.file());
+        }
+        return changed;
+    }
+
+    /**
+     * Clears the watched mark from a video, or from everything inside a
+     * folder. Where a viewing stopped is kept: that is a separate question.
+     *
+     * @return whether any mark was cleared
+     */
+    synchronized boolean markUnwatched(Path videoOrFolder) {
+        refresh();
+        boolean changed = watched.reset(videoOrFolder) | watched.resetBelow(videoOrFolder);
+        if (changed) {
+            watchedStore.save(watched);
+            watchedStamp = stamp(watchedStore.file());
+        }
+        return changed;
+    }
+
+    /**
+     * Forgets where the last viewing of a video stopped: the next one starts
+     * at the beginning.
+     *
+     * @return whether there was a position to forget
+     */
+    synchronized boolean forgetResume(Path video) {
+        refresh();
+        boolean changed = history.forgetResume(video);
+        if (changed) {
+            historyStore.save(history);
+            historyStamp = stamp(historyStore.file());
+        }
+        return changed;
     }
 
     /**

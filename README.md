@@ -838,6 +838,16 @@ folders are on disk and lets a television's browser play the files directly.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up.
 
+Holding OK on a row opens a menu (a right click does the same on a computer):
+
+- **On a video:** mark it watched or not watched. If it stopped part-way,
+  you can also play it from the beginning or forget where it stopped.
+- **On a folder:** mark everything inside it, subfolders included, as watched
+  or not watched. Hidden folders are left alone.
+
+Marking a video watched forgets where it stopped, as finishing it would. The
+marks are the JavaFX application's own, in the shared `watched.json`.
+
 The television's browser passes the remote's keys, Back included, to the page
 only in full screen, so on a television the page goes full screen at the first
 key press. That browser spends a Back on leaving full screen without telling
@@ -859,6 +869,7 @@ a page.
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
 | `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
+| `POST /api/watched` `{path, watched}` / `{path, forgetResume: true}` | marks a video, or everything inside a folder, watched or not; forgets where a video stopped |
 | `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 | `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
