@@ -140,11 +140,11 @@ footer b { color: var(--mc-text); font-weight: 600; margin-right: 0.4vw; }
 
 /* Now playing, full screen: the cover, and the words in time with the music. */
 #music-view {
-    position: fixed; inset: 0; z-index: 15; display: flex; gap: 4vw; padding: 5vw 5vw 4vw;
+    position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 15; display: flex; padding: 5vw 5vw 4vw;
     background: var(--mc-page);
 }
 #music-view[hidden] { display: none; }
-#mv-side { width: 34vw; flex: none; display: flex; flex-direction: column; }
+#mv-side { width: 34vw; flex: none; display: flex; flex-direction: column; margin-right: 4vw; }
 #mv-art { width: 34vw; height: 34vw; object-fit: cover; border-radius: 0.8vw; background: var(--mc-surface); }
 #mv-title { margin-top: 2vw; font-size: 2.4vw; font-weight: 600; }
 #mv-where { margin-top: 0.5vw; font-size: 1.4vw; color: var(--mc-text-dim); }

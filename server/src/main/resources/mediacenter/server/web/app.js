@@ -792,6 +792,8 @@
             audio.addEventListener('playing', function () { if (music) { music.failures = 0; } nowPlaying(); });
             audio.addEventListener('pause', nowPlaying);
             audio.addEventListener('timeupdate', nowTime);
+            // The television's player may not tell the time as it plays: it is looked at itself.
+            music.clock = setInterval(nowTime, 500);
         }
         var started = !music.tracks.length;
         music.tracks = tracks;
@@ -837,6 +839,7 @@
     function stopLibraryMusic() {
         if (!music) { return; }
         var audio = music.audio;
+        clearInterval(music.clock);
         music = null;
         audio.pause();
         audio.removeAttribute('src');
@@ -924,6 +927,14 @@
                 }
                 playing.lyrics = found;
                 drawLyrics(found);
+                tvLog('lyrics: ' + (found.synced ? found.synced.length : 0) + ' timed lines, plain ' + !!found.plain
+                    + ', at ' + Math.round(playing.audio.currentTime || 0) + ' s of ' + Math.round(playing.audio.duration || 0));
+                setTimeout(function () {
+                    if (music !== playing || playing.lyrics !== found) { return; }
+                    tvLog('lyrics 15 s on: at ' + Math.round(playing.audio.currentTime || 0) + ' s, line '
+                        + found.shown + ' lit, box ' + el['mv-lyrics'].clientHeight + ' px high, scrolled '
+                        + el['mv-lyrics'].scrollTop + ' of ' + el['mv-lyrics'].scrollHeight);
+                }, 15000);
             })
             .catch(function () { lyricsNote('The words could not be fetched'); });
     }
@@ -961,10 +972,18 @@
         followLyrics();
     }
 
-    /** The line being sung lit, and kept in the middle. */
+    /** The line being sung lit, and kept in the middle; words without times moved along with the music. */
     function followLyrics() {
         var found = music && music.lyrics;
-        if (!found || !found.synced || !found.synced.length) { return; }
+        if (!found) { return; }
+        var box = el['mv-lyrics'];
+        if (!found.synced || !found.synced.length) {
+            var audio = music.audio;
+            if (found.plain && isFinite(audio.duration) && audio.duration > 0) {
+                box.scrollTop = (box.scrollHeight - box.clientHeight) * Math.min(1, audio.currentTime / audio.duration);
+            }
+            return;
+        }
         var now = music.audio.currentTime || 0;
         var current = -1;
         for (var i = 0; i < found.synced.length && found.synced[i].t <= now + 0.2; i++) { current = i; }
@@ -974,7 +993,8 @@
         for (var j = 0; j < lines.length; j++) { lines[j].classList.toggle('now', j === current); }
         var line = lines[Math.max(0, current)];
         if (line) {
-            el['mv-lyrics'].scrollTop = line.offsetTop - el['mv-lyrics'].clientHeight / 2 + line.offsetHeight / 2;
+            // Measured from the box itself, whatever it sits in.
+            box.scrollTop = line.offsetTop - box.offsetTop - box.clientHeight / 2 + line.offsetHeight / 2;
         }
     }
 
