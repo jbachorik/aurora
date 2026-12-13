@@ -39,5 +39,17 @@
     "ollamaApiKey": "",
     "tvdbApiKey": "",
     "tmdbApiKey": ""
+  },
+
+  "conversion": {
+    "enabled": false,
+    "excludedFolders": ["camera"],
+    "workDirectory": "",
+    "ffmpegPath": "",
+    "ffprobePath": "",
+    "minimumFreeSpaceGb": 20,
+    "timeoutMinutes": 240,
+    "verifyDecode": true,
+    "subtitleCharset": ""
   }
 }

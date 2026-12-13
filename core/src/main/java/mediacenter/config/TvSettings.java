@@ -15,6 +15,7 @@ import mediacenter.json.JsonException;
 import mediacenter.json.JsonFiles;
 import mediacenter.json.JsonValue;
 import mediacenter.json.JsonValue.JsonArray;
+import mediacenter.json.JsonValue.JsonBoolean;
 import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
@@ -40,13 +41,16 @@ import mediacenter.media.MediaRootType;
  *                          to case; names starting with an underscore are
  *                          hidden whether listed or not
  * @param stateDirectory    where watched marks, history and caches are kept
+ * @param conversion        whether and how the server converts a video the
+ *                          television cannot play when it is asked to
  */
 public record TvSettings(
         List<MediaRoot> mediaRoots,
         Set<String> hiddenFolderNames,
         Path stateDirectory,
         Server server,
-        Ingest ingest) {
+        Ingest ingest,
+        Conversion conversion) {
 
     public static final String FILE_NAME = "tv.json";
 
@@ -114,6 +118,72 @@ public record TvSettings(
             ScraperSettings scraper) {
     }
 
+    /**
+     * Converting on demand: a video the television cannot play is converted
+     * when someone asks to watch it, streamed while that happens, and then put
+     * in place of the original, which is deleted once the result has passed
+     * every check.
+     *
+     * @param enabled          off unless the file turns it on, because it
+     *                         replaces files in the library
+     * @param excludedFolders  folders never converted, relative to a media root
+     *                         ({@code camera}, {@code Movies/Kids}) and compared
+     *                         without regard to case
+     * @param workDirectory    local space the live stream and the result are
+     *                         written to before the result goes to the library
+     * @param ffmpeg           the ffmpeg executable; the ingest tool's when not
+     *                         given here
+     * @param ffprobe          the ffprobe executable; beside ffmpeg when not given
+     * @param minimumFreeSpace bytes the library's disk must keep free beyond the
+     *                         converted file, or nothing is put there
+     * @param timeout          the longest one conversion may take
+     * @param verifyDecode     whether the result is decoded once from end to end
+     *                         and refused on any error before the original goes
+     * @param subtitleCharset  the encoding assumed for a subtitle file beside
+     *                         the original that is not valid UTF-8
+     */
+    public record Conversion(
+            boolean enabled,
+            List<String> excludedFolders,
+            Path workDirectory,
+            Optional<Path> ffmpeg,
+            Optional<Path> ffprobe,
+            long minimumFreeSpace,
+            Duration timeout,
+            boolean verifyDecode,
+            String subtitleCharset) {
+
+        public Conversion {
+            excludedFolders = List.copyOf(excludedFolders);
+        }
+
+        /** Whether ffmpeg and ffprobe are known, without which nothing can be converted. */
+        public boolean possible() {
+            return ffmpeg.isPresent() && ffprobe.isPresent();
+        }
+
+        /**
+         * Whether a file at this path, relative to its media root with
+         * {@code /} between folders, may be converted.
+         */
+        public boolean allows(String relativePath) {
+            String path = relativePath.replace('\\', '/').toLowerCase(Locale.ROOT);
+            for (String excluded : excludedFolders) {
+                String folder = excluded.replace('\\', '/').toLowerCase(Locale.ROOT);
+                while (folder.endsWith("/")) {
+                    folder = folder.substring(0, folder.length() - 1);
+                }
+                while (folder.startsWith("/")) {
+                    folder = folder.substring(1);
+                }
+                if (!folder.isEmpty() && (path.equals(folder) || path.startsWith(folder + "/"))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
     public TvSettings {
         mediaRoots = List.copyOf(mediaRoots);
         Set<String> normalized = new LinkedHashSet<>();
@@ -168,12 +238,34 @@ public record TvSettings(
         Path stateDirectory = document.nonBlankString("stateDirectory")
                 .map(Path::of)
                 .orElse(defaultStateDirectory);
+        Ingest ingest = readIngest(object(document, "ingest"), roots.getFirst().path(), stateDirectory);
         return new TvSettings(
                 roots,
                 new LinkedHashSet<>(strings(document, "hiddenFolderNames")),
                 stateDirectory,
                 readServer(object(document, "server")),
-                readIngest(object(document, "ingest"), roots.getFirst().path(), stateDirectory));
+                ingest,
+                readConversion(object(document, "conversion"), ingest));
+    }
+
+    private static Conversion readConversion(JsonObject document, Ingest ingest) {
+        Optional<Path> ownFfmpeg = document.nonBlankString("ffmpegPath").map(Path::of);
+        Optional<Path> ffmpeg = ownFfmpeg.or(ingest::ffmpeg);
+        Optional<Path> ffprobe = document.nonBlankString("ffprobePath").map(Path::of)
+                .or(() -> ownFfmpeg.isPresent() ? ownFfmpeg.map(TvSettings::probeBeside) : ingest.ffprobe());
+        return new Conversion(
+                document.get("enabled").map(value -> value instanceof JsonBoolean(boolean on) && on).orElse(false),
+                strings(document, "excludedFolders"),
+                document.nonBlankString("workDirectory").map(Path::of)
+                        .orElseGet(() -> Path.of(System.getProperty("java.io.tmpdir"), "aurora-tv-convert")),
+                ffmpeg,
+                ffprobe,
+                Math.round(number(document, "minimumFreeSpaceGb").filter(value -> value >= 0).orElse(20.0)
+                        * 1024 * 1024 * 1024),
+                minutes(document, "timeoutMinutes", Duration.ofHours(4)),
+                document.get("verifyDecode").map(value -> !(value instanceof JsonBoolean(boolean on)) || on)
+                        .orElse(true),
+                document.nonBlankString("subtitleCharset").orElse(ingest.subtitleCharset()));
     }
 
     private static Server readServer(JsonObject document) {

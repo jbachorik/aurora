@@ -41,6 +41,48 @@ class TvSettingsTest {
         assertEquals(ScraperSettings.DEFAULT_OLLAMA_ENDPOINT, settings.ingest().scraper().ollamaEndpoint());
         assertEquals(ScraperSettings.DEFAULT_OLLAMA_MODEL, settings.ingest().scraper().ollamaModel());
         assertTrue(settings.ingest().ffmpeg().isEmpty());
+        assertFalse(settings.conversion().enabled());
+        assertFalse(settings.conversion().possible());
+        assertTrue(settings.conversion().verifyDecode());
+        assertEquals(20L * 1024 * 1024 * 1024, settings.conversion().minimumFreeSpace());
+    }
+
+    @Test
+    void conversionUsesTheIngestToolsFfmpegUnlessToldOtherwise() throws JsonException {
+        TvSettings borrowed = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "a"}],
+                 "ingest": {"ffmpegPath": "tools/ffmpeg.exe", "subtitleCharset": "windows-1251"},
+                 "conversion": {"enabled": true, "excludedFolders": ["camera", "Movies/Kids/"],
+                                "minimumFreeSpaceGb": 1, "verifyDecode": false}}
+                """), STATE);
+        TvSettings own = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "a"}],
+                 "ingest": {"ffmpegPath": "tools/ffmpeg.exe"},
+                 "conversion": {"ffmpegPath": "other/ffmpeg"}}
+                """), STATE);
+
+        TvSettings.Conversion conversion = borrowed.conversion();
+        assertTrue(conversion.enabled());
+        assertEquals(Optional.of(Path.of("tools/ffprobe.exe")), conversion.ffprobe());
+        assertEquals(1024L * 1024 * 1024, conversion.minimumFreeSpace());
+        assertFalse(conversion.verifyDecode());
+        assertEquals("windows-1251", conversion.subtitleCharset());
+        assertEquals(Optional.of(Path.of("other/ffprobe")), own.conversion().ffprobe());
+        assertFalse(own.conversion().enabled());
+    }
+
+    @Test
+    void excludedFoldersAreWholeFoldersAndIgnoreCase() throws JsonException {
+        TvSettings.Conversion conversion = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots": [{"path": "a"}],
+                 "conversion": {"excludedFolders": ["camera", "Movies/Kids/"]}}
+                """), STATE).conversion();
+
+        assertFalse(conversion.allows("camera/2019/clip.mts"));
+        assertFalse(conversion.allows("Camera/clip.mov"));
+        assertFalse(conversion.allows("movies/kids/Film.avi"));
+        assertTrue(conversion.allows("cameraman/Film.avi"));
+        assertTrue(conversion.allows("Movies/Action/Film.avi"));
     }
 
     @Test
