@@ -3,6 +3,7 @@ package mediacenter.scrape;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.DisplayName;
@@ -12,6 +13,19 @@ class VisionPhotoDescriberTest {
 
     private static String reply(String content) {
         return "{\"message\": {\"role\": \"assistant\", \"content\": " + content + "}, \"prompt_eval_count\": 300}";
+    }
+
+    @Test
+    @DisplayName("a label gives the line, the tags in lower case without repeats, and the people seen")
+    void parseLabel() {
+        String body = reply("\"{\\\"description\\\": \\\"palm trees on an empty beach.\\\", "
+                + "\\\"tags\\\": [\\\"Beach\\\", \\\"palm  trees\\\", \\\"beach\\\", \\\"sea\\\"], "
+                + "\\\"people\\\": 0}\"");
+        assertEquals(Optional.of(new VisionPhotoDescriber.Label("Palm trees on an empty beach",
+                List.of("beach", "palm trees", "sea"), 0)), VisionPhotoDescriber.parseLabel(body));
+        assertEquals(2, VisionPhotoDescriber.parseLabel(reply(
+                "\"{\\\"description\\\": \\\"Two hikers\\\", \\\"people\\\": 2}\"")).orElseThrow().people());
+        assertEquals(Optional.empty(), VisionPhotoDescriber.parseLabel(reply("\"{\\\"tags\\\": []}\"")));
     }
 
     @Test

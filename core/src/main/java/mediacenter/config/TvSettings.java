@@ -100,9 +100,17 @@ public record TvSettings(
      * @param placesUrl        where that list is downloaded from, once
      * @param soundtrack       a folder of music played, shuffled, during
      *                         slideshows; blank for none
+     * @param labelAll         whether every photograph in the photo roots is
+     *                         labelled in the background, for finding them by
+     *                         what they show; needs {@code describe}
+     * @param labellingMegabits how much of the network that labelling may take
+     *                         reading photographs, in megabits a second
      */
     public record Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds,
-            boolean describe, boolean places, String placesUrl, String soundtrack) {
+            boolean describe, boolean places, String placesUrl, String soundtrack, boolean labelAll,
+            int labellingMegabits) {
+
+        public static final int DEFAULT_LABELLING_MEGABITS = 20;
 
         public static final long DEFAULT_CACHE_MEGABYTES = 2048;
         public static final int DEFAULT_SLIDESHOW_SECONDS = 8;
@@ -115,6 +123,7 @@ public record TvSettings(
             slideshowSeconds = Math.clamp(slideshowSeconds, 2, 120);
             placesUrl = placesUrl == null || placesUrl.isBlank() ? DEFAULT_PLACES_URL : placesUrl;
             soundtrack = soundtrack == null ? "" : soundtrack.strip();
+            labellingMegabits = Math.clamp(labellingMegabits, 1, 1000);
         }
 
         /** The soundtrack's folder, if one is set. */
@@ -124,7 +133,8 @@ public record TvSettings(
 
         /** Descriptions and places on, from GeoNames. */
         public Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds) {
-            this(cacheDirectory, cacheMegabytes, slideshowSeconds, true, true, DEFAULT_PLACES_URL, "");
+            this(cacheDirectory, cacheMegabytes, slideshowSeconds, true, true, DEFAULT_PLACES_URL, "", true,
+                    DEFAULT_LABELLING_MEGABITS);
         }
     }
 
@@ -445,7 +455,10 @@ public record TvSettings(
                 flag(document, "describe").orElse(true),
                 flag(document, "places").orElse(true),
                 document.nonBlankString("placesUrl").orElse(Photos.DEFAULT_PLACES_URL),
-                document.nonBlankString("soundtrack").orElse(""));
+                document.nonBlankString("soundtrack").orElse(""),
+                flag(document, "labelAll").orElse(true),
+                (int) Math.round(number(document, "labellingMegabits").filter(value -> value > 0)
+                        .orElse((double) Photos.DEFAULT_LABELLING_MEGABITS)));
     }
 
     /**
@@ -539,6 +552,8 @@ public record TvSettings(
         photoMembers.put("places", new JsonBoolean(photos.places()));
         photoMembers.put("placesUrl", new JsonString(photos.placesUrl()));
         photoMembers.put("soundtrack", new JsonString(photos.soundtrack()));
+        photoMembers.put("labelAll", new JsonBoolean(photos.labelAll()));
+        photoMembers.put("labellingMegabits", new JsonNumber(photos.labellingMegabits()));
         document.put("photos", new JsonObject(photoMembers));
         Map<String, JsonValue> musicMembers = new LinkedHashMap<>();
         musicMembers.put("coverArt", new JsonBoolean(music.coverArt()));

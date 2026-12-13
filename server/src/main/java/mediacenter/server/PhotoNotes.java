@@ -5,7 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -18,6 +20,8 @@ import java.util.logging.Logger;
 import mediacenter.json.Json;
 import mediacenter.json.JsonException;
 import mediacenter.json.JsonValue;
+import mediacenter.json.JsonValue.JsonArray;
+import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
 import mediacenter.media.ExifFacts;
@@ -48,6 +52,21 @@ final class PhotoNotes {
         Optional<String> describe(byte[] jpeg);
     }
 
+    /**
+     * What is kept about a photograph labelled for finding it: the model's
+     * line, tags and count of people, and where and when it was taken.
+     */
+    record Labelled(String description, List<String> tags, int people, Optional<String> place, long taken) {
+        Labelled {
+            tags = List.copyOf(tags);
+        }
+    }
+
+    /** Labels kept on disk after so many more. */
+    static final int LABELS_SAVED_EVERY = 25;
+
+    static final String LABELS_FILE = "photo-labels.json";
+
     /** A photograph's line: written, or being written. */
     record Description(Optional<String> text, boolean describing) {
     }
@@ -57,6 +76,9 @@ final class PhotoNotes {
     private final Optional<Places> places;
     private final Function<Path, Optional<Path>> smallCopy;
     private final Map<String, String> lines = new ConcurrentHashMap<>();
+    private final Path labelsFile;
+    private final Map<String, Labelled> labels = new ConcurrentHashMap<>();
+    private int unsavedLabels;
     private final Set<String> failed = ConcurrentHashMap.newKeySet();
     private final Set<String> pending = ConcurrentHashMap.newKeySet();
     private final Semaphore describing = new Semaphore(DESCRIBING_AT_ONCE);
@@ -77,7 +99,9 @@ final class PhotoNotes {
         this.describer = describer;
         this.places = places;
         this.smallCopy = smallCopy;
+        this.labelsFile = file.resolveSibling(LABELS_FILE);
         read();
+        readLabels();
     }
 
     /** Where the photograph was taken, named; empty without a position, a list of towns, or a town near. */
@@ -100,7 +124,88 @@ final class PhotoNotes {
 
     /** The photograph's line if it was written already; nothing is set to be written. */
     Optional<String> written(String key) {
-        return Optional.ofNullable(lines.get(key));
+        return Optional.ofNullable(lines.get(key)).or(() -> Optional.ofNullable(labels.get(key)).map(Labelled::description));
+    }
+
+    // -- labels, for finding photographs ---------------------------------------------
+
+    boolean labelled(String key) {
+        return labels.containsKey(key);
+    }
+
+    int labelledCount() {
+        return labels.size();
+    }
+
+    /** Every photograph labelled, by its key: its path, size and time. */
+    Map<String, Labelled> labels() {
+        return Map.copyOf(labels);
+    }
+
+    /** Keeps a photograph's label, on disk with the next few. */
+    void remember(String key, Labelled label) {
+        labels.put(key, label);
+        boolean due;
+        synchronized (this) {
+            due = ++unsavedLabels >= LABELS_SAVED_EVERY;
+        }
+        if (due) {
+            saveLabels();
+        }
+    }
+
+    synchronized void saveLabels() {
+        if (unsavedLabels == 0) {
+            return;
+        }
+        unsavedLabels = 0;
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        labels.forEach((key, label) -> {
+            Map<String, JsonValue> entry = new LinkedHashMap<>();
+            entry.put("d", new JsonString(label.description()));
+            entry.put("t", new JsonArray(label.tags().stream().<JsonValue>map(JsonString::new).toList()));
+            entry.put("p", new JsonNumber(label.people()));
+            label.place().ifPresent(place -> entry.put("w", new JsonString(place)));
+            entry.put("at", new JsonNumber(label.taken()));
+            members.put(key, new JsonObject(entry));
+        });
+        try {
+            Files.createDirectories(labelsFile.getParent());
+            Path partial = labelsFile.resolveSibling(LABELS_FILE + ".partial");
+            Files.writeString(partial, Json.write(new JsonObject(members)), StandardCharsets.UTF_8);
+            Files.move(partial, labelsFile, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            LOG.log(Level.INFO, () -> "Could not keep the photographs' labels in " + labelsFile + ": " + e.getMessage());
+        }
+    }
+
+    private void readLabels() {
+        if (!Files.isRegularFile(labelsFile)) {
+            return;
+        }
+        try {
+            Json.parseObject(Files.readString(labelsFile, StandardCharsets.UTF_8)).members().forEach((key, value) -> {
+                if (value instanceof JsonObject entry) {
+                    entry.nonBlankString("d").ifPresent(description -> {
+                        List<String> tags = new ArrayList<>();
+                        entry.get("t").ifPresent(list -> {
+                            if (list instanceof JsonArray array) {
+                                array.elements().forEach(item -> {
+                                    if (item instanceof JsonString(String tag)) {
+                                        tags.add(tag);
+                                    }
+                                });
+                            }
+                        });
+                        int people = entry.get("p").map(n -> n instanceof JsonNumber(double d) ? (int) d : 0).orElse(0);
+                        long taken = entry.get("at").map(n -> n instanceof JsonNumber(double d) ? (long) d : 0L).orElse(0L);
+                        labels.put(key, new Labelled(description, tags, people, entry.nonBlankString("w"), taken));
+                    });
+                }
+            });
+        } catch (IOException | JsonException | RuntimeException e) {
+            LOG.log(Level.WARNING, "Could not read the photographs' labels in " + labelsFile, e);
+        }
     }
 
     /** The photograph's line, if written; else it is set to be written, unless it could not be before. */
@@ -110,6 +215,9 @@ final class PhotoNotes {
             return new Description(Optional.empty(), true);
         }
         String line = lines.get(key);
+        if (line == null && labels.containsKey(key)) {
+            line = labels.get(key).description();
+        }
         if (line != null) {
             return new Description(Optional.of(line), false);
         }

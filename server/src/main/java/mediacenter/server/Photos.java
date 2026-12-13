@@ -11,6 +11,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.concurrent.Semaphore;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -125,10 +126,66 @@ final class Photos {
         return Optional.of(new About(taken, notes.place(photo, key), description.text(), description.describing()));
     }
 
+    // -- labels, for finding photographs -----------------------------------------------
+
+    private static Optional<String> key(Path photo) {
+        try {
+            BasicFileAttributes attributes = Files.readAttributes(photo, BasicFileAttributes.class);
+            return attributes.isRegularFile()
+                    ? Optional.of(photo + "|" + attributes.size() + "|" + attributes.lastModifiedTime().toMillis())
+                    : Optional.empty();
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+    }
+
+    boolean labelled(Path photo) {
+        return key(photo).map(notes::labelled).orElse(true);
+    }
+
+    int labelledCount() {
+        return notes.labelledCount();
+    }
+
+    /** Every photograph labelled: its path, then its label. */
+    Map<Path, PhotoNotes.Labelled> labels() {
+        Map<Path, PhotoNotes.Labelled> labels = new HashMap<>();
+        notes.labels().forEach((key, label) -> {
+            int end = key.lastIndexOf('|', key.lastIndexOf('|') - 1);
+            if (end > 0) {
+                labels.put(Path.of(key.substring(0, end)), label);
+            }
+        });
+        return labels;
+    }
+
+    /** Labels the photograph, from a small copy, with where and when it was taken; whether that was done. */
+    boolean label(Path photo, PhotoLabeller.Labeller labeller) {
+        Optional<String> key = key(photo);
+        if (key.isEmpty()) {
+            return true;
+        }
+        // Made afresh, not kept: tens of thousands of copies would push the slideshows' out of the cache.
+        Optional<PhotoLabeller.Label> label = resizer.resize(photo, DESCRIBED_SIZE, DESCRIBED_SIZE)
+                .flatMap(labeller::label);
+        if (label.isEmpty()) {
+            return false;
+        }
+        Optional<About> about = known(photo);
+        notes.remember(key.get(), new PhotoNotes.Labelled(label.get().description(), label.get().tags(),
+                label.get().people(), about.flatMap(About::place), about.map(About::taken).orElse(0L)));
+        return true;
+    }
+
+    void saveLabels() {
+        notes.saveLabels();
+    }
+
     /** Keeps what was learned. */
     void close() {
         dates.save();
         notes.save();
+        notes.saveLabels();
     }
 
     int slideshowSeconds() {
