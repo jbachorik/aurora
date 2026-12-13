@@ -18,6 +18,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -63,6 +64,7 @@ import mediacenter.media.VideoFiles;
 import mediacenter.scrape.EpisodeDetails;
 import mediacenter.scrape.EpisodeTags;
 import mediacenter.scrape.ScrapedMetadata;
+import mediacenter.scrape.OllamaTitleService;
 import mediacenter.scrape.VisionPhotoDescriber;
 import mediacenter.server.ByteRange.Request;
 import mediacenter.server.Library.Location;
@@ -168,6 +170,8 @@ public final class TvServer implements AutoCloseable {
     private final Conversions conversions;
     private final Photos photos;
     private final Soundtrack soundtrack;
+    private final Optional<Path> soundtrackFolder;
+    private final Optional<SmartSoundtrack> smartSoundtrack;
     private final Optional<MusicCovers> covers;
     private final Optional<MusicLyrics> lyrics;
     /** Kept to be closed with the server; tests hand in their own and have none. */
@@ -214,6 +218,8 @@ public final class TvServer implements AutoCloseable {
         this.photos = new Photos(settings.photos(), () -> tools.flatMap(ConversionTools::ffmpeg),
                 settings::isHidden, executor, Clock.systemUTC(), describer(settings), places(settings));
         this.soundtrack = new Soundtrack(settings.photos().soundtrackFolder(), Clock.systemUTC());
+        this.soundtrackFolder = settings.photos().soundtrackFolder().map(path -> path.toAbsolutePath().normalize());
+        this.smartSoundtrack = smartSoundtrack(settings);
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
                         URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
@@ -286,6 +292,54 @@ public final class TvServer implements AutoCloseable {
         VisionPhotoDescriber describer = new VisionPhotoDescriber(settings.scraping().services().ollamaEndpoint(),
                 settings.scraping().services().ollamaApiKey(), settings.scraping().ollamaVisionModel(), scraping.usage());
         return Optional.of(describer::describe);
+    }
+
+    /** Ollama's text model choosing slideshows' music, where it is set up, wanted, and there is music to choose. */
+    private Optional<SmartSoundtrack> smartSoundtrack(TvSettings settings) {
+        if (!settings.music().smartSoundtrack() || settings.photos().soundtrackFolder().isEmpty()
+                || !settings.scraping().services().ollamaConfigured()) {
+            return Optional.empty();
+        }
+        OllamaTitleService model = new OllamaTitleService(settings.scraping().services().ollamaEndpoint(),
+                settings.scraping().services().ollamaApiKey(), settings.scraping().services().ollamaModel(),
+                scraping.usage());
+        return Optional.of(new SmartSoundtrack(settings.stateDirectory(),
+                (prompt, subject) -> model.answer(prompt, subject, MODEL_ANSWER_AT_MOST), Clock.systemUTC()));
+    }
+
+    /** How long the text model may take over one answer about music. */
+    private static final Duration MODEL_ANSWER_AT_MOST = Duration.ofSeconds(60);
+
+    /** How many of a slideshow's photographs are looked at to tell the model about them. */
+    private static final int PHOTOS_TOLD = 60;
+
+    /** What the model is told about the photographs below a folder, once they are all found. */
+    private SmartSoundtrack.Photographs photographs(Location location) {
+        Instant until = Instant.now().plus(SmartSoundtrack.CHOOSING_AT_MOST);
+        Photos.Page page = photos.page(location.path(), 0, Integer.MAX_VALUE);
+        while (!page.complete() && Instant.now().isBefore(until)) {
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            page = photos.page(location.path(), 0, Integer.MAX_VALUE);
+        }
+        List<String> all = page.photos();
+        List<Long> taken = new ArrayList<>();
+        List<String> places = new ArrayList<>();
+        List<String> lines = new ArrayList<>();
+        int step = Math.max(1, all.size() / PHOTOS_TOLD);
+        for (int i = 0; i < all.size(); i += step) {
+            photos.known(location.path().resolve(all.get(i))).ifPresent(about -> {
+                taken.add(about.taken());
+                about.place().ifPresent(places::add);
+                about.description().filter(line -> lines.size() < SmartSoundtrack.LINES_TOLD).ifPresent(lines::add);
+            });
+        }
+        return new SmartSoundtrack.Photographs(location.relative(), Math.max(all.size(), page.found()), taken,
+                SmartSoundtrack.commonest(places), lines);
     }
 
     /** The list of towns photographs are placed by, kept in the state folder, where wanted. */
@@ -412,13 +466,31 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         Soundtrack.Tracks tracks = soundtrack.tracks();
+        List<String> played = tracks.tracks();
+        boolean complete = tracks.complete();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        if (smartSoundtrack.isPresent() && complete && !played.isEmpty()) {
+            SmartSoundtrack smart = smartSoundtrack.get();
+            smart.label(soundtrackFolder.orElseThrow(), played);
+            Optional<Location> slideshow = Optional.ofNullable(query(exchange).get("for")).flatMap(library::resolve);
+            if (slideshow.isPresent()) {
+                List<String> all = played;
+                SmartSoundtrack.Choice choice = smart.choose(slideshow.get().relative(), soundtrackFolder.orElseThrow(),
+                        all, () -> photographs(slideshow.get()));
+                played = choice.tracks();
+                complete = !choice.choosing();
+                choice.mood().ifPresent(mood -> {
+                    body.put("mood", new JsonString(mood.text()));
+                    body.put("energy", new JsonNumber(mood.energy()));
+                });
+            }
+        }
         List<JsonValue> items = new ArrayList<>();
-        for (String track : tracks.tracks()) {
+        for (String track : played) {
             items.add(new JsonString(track));
         }
-        Map<String, JsonValue> body = new LinkedHashMap<>();
         body.put("tracks", new JsonArray(items));
-        body.put("complete", new JsonBoolean(tracks.complete()));
+        body.put("complete", new JsonBoolean(complete));
         respondJson(exchange, 200, new JsonObject(body));
     }
 

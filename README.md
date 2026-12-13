@@ -996,6 +996,20 @@ A slideshow can have music: `photos.soundtrack` names a folder whose tracks
 while it runs, fading in and out, pausing with it. Down skips a track, Up
 shows the one playing. Only that folder's files are served.
 
+With Ollama set up, the music is chosen to suit the photographs
+(`music.smartSoundtrack`, on by default). Ollama's text model labels each
+album in the soundtrack folder once, in the background, with up to three
+moods (calm, cheerful, romantic, nostalgic, melancholic, epic, energetic,
+dark, festive, dreamy, playful, solemn) and how lively it is, from its
+artist, album, genre and track names; the labels are kept in
+`music-labels.json` in the state folder. When a slideshow starts, the model is
+told the folder's name, when and where its photographs were taken and the
+lines already written about them, and says which moods suit them. The albums
+sharing those moods, with none that clash and near in liveliness, are played;
+the first track's caption names the moods. If nothing suits, or the model
+takes more than 25 seconds, the whole folder plays shuffled as before. Both
+questions are counted in the model usage.
+
 The television gets each photograph made for its screen: turned the right way
 up, no larger than the screen (4K at most), as a JPEG of a few hundred
 kilobytes, made when it is first asked for. The next two are made while one is

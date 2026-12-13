@@ -994,9 +994,15 @@
     var MUSIC_VOLUME = 0.8;
     var MUSIC_FADE_MS = 1500;
 
-    /** The soundtrack's tracks, shuffled, played one after another while the slideshow runs. */
+    /**
+     * The soundtrack's tracks, shuffled, played one after another while the
+     * slideshow runs: those chosen to suit its photographs, where the server
+     * chooses, which may take it a little while.
+     */
     function startMusic(viewing) {
-        fetch('/api/soundtrack')
+        var forSlideshow = viewing.source && viewing.source.path
+            ? '?for=' + encodeURIComponent(viewing.source.path) : '';
+        fetch('/api/soundtrack' + forSlideshow)
             .then(function (response) { return response.json(); })
             .then(function (list) {
                 if (state.viewing !== viewing) { return; }
@@ -1012,7 +1018,7 @@
                 }
                 var audio = new Audio();
                 audio.preload = 'auto';
-                viewing.music = { audio: audio, tracks: tracks, index: -1, failures: 0 };
+                viewing.music = { audio: audio, tracks: tracks, index: -1, failures: 0, mood: list.mood };
                 audio.addEventListener('ended', function () { nextTrack(viewing); });
                 audio.addEventListener('error', function () {
                     // One that will not play is skipped; a run of them stops the music.
@@ -1036,7 +1042,8 @@
             if (playing && playing.catch) { playing.catch(function () { }); }
         }
         fadeMusic(viewing, MUSIC_VOLUME);
-        caption('♪  ' + trackName(track), false);
+        // The first says what the music was chosen for.
+        caption('♪  ' + trackName(track) + (music.index === 0 && music.mood ? '   ·   ' + music.mood : ''), false);
     }
 
     /** "Song — Artist" from "Artist/Album/03 - Song.mp3". */

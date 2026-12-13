@@ -97,8 +97,17 @@ final class Photos {
     record About(long taken, Optional<String> place, Optional<String> description, boolean describing) {
     }
 
-    /** What is known about the photograph; empty when it is not one. */
+    /** What is known about the photograph; empty when it is not one. Its line is set to be written. */
     Optional<About> about(Path photo) {
+        return about(photo, true);
+    }
+
+    /** What is known about the photograph already, nothing set to be written. */
+    Optional<About> known(Path photo) {
+        return about(photo, false);
+    }
+
+    private Optional<About> about(Path photo, boolean describe) {
         BasicFileAttributes attributes;
         try {
             attributes = Files.readAttributes(photo, BasicFileAttributes.class);
@@ -111,7 +120,8 @@ final class Photos {
         long modified = attributes.lastModifiedTime().toMillis();
         String key = photo + "|" + attributes.size() + "|" + modified;
         long taken = dates.taken(photo, attributes.size(), modified);
-        PhotoNotes.Description description = notes.description(photo, key);
+        PhotoNotes.Description description = describe ? notes.description(photo, key)
+                : new PhotoNotes.Description(notes.written(key), false);
         return Optional.of(new About(taken, notes.place(photo, key), description.text(), description.describing()));
     }
 

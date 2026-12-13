@@ -98,6 +98,11 @@ final class PhotoNotes {
         return position.flatMap(places.get()::name);
     }
 
+    /** The photograph's line if it was written already; nothing is set to be written. */
+    Optional<String> written(String key) {
+        return Optional.ofNullable(lines.get(key));
+    }
+
     /** The photograph's line, if written; else it is set to be written, unless it could not be before. */
     Description description(Path photo, String key) {
         // Still being written, or not yet kept on disk.
