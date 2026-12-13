@@ -245,6 +245,22 @@ class TvServerTest {
     }
 
     @Test
+    @DisplayName("a near miss of the settings address leads there; other addresses offer the way back")
+    void forgivesMistypedAddresses() throws Exception {
+        for (String typed : List.of("/setting", "/settings/", "/Settings", "/SETTING/")) {
+            HttpResponse<byte[]> response = get(typed);
+            assertEquals(302, response.statusCode(), typed);
+            assertEquals(Optional.of("/settings"), response.headers().firstValue("Location"), typed);
+        }
+
+        HttpResponse<byte[]> missing = get("/nowhere");
+        assertEquals(404, missing.statusCode());
+        String page = new String(missing.body(), StandardCharsets.UTF_8);
+        assertTrue(page.contains("href=\"/\""), page);
+        assertTrue(page.contains("href=\"/settings\""), page);
+    }
+
+    @Test
     @DisplayName("subtitles are found under the video's name, with or without a language")
     void findsSubtitlesWithALanguageInTheName() {
         assertEquals(Optional.of("Film.vtt"),
