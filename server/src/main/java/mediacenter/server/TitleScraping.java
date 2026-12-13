@@ -7,13 +7,18 @@ import java.util.concurrent.Executors;
 
 import mediacenter.config.TvSettings;
 import mediacenter.config.TvSettings.Scraping;
+import mediacenter.media.EpisodeOrder;
 import mediacenter.media.MediaRootType;
+import mediacenter.scrape.EpisodeDetails;
+import mediacenter.scrape.EpisodeTags;
 import mediacenter.scrape.JevMatchReferee;
 import mediacenter.scrape.MatchReferee;
 import mediacenter.scrape.MediaDurationProbe;
 import mediacenter.scrape.ScrapeLocations;
 import mediacenter.scrape.ScrapeService;
 import mediacenter.scrape.ScrapedMetadata;
+import mediacenter.scrape.SeriesEvidenceCollector;
+import mediacenter.scrape.TmdbClient;
 
 /**
  * Titles and posters for the folders of TV and movie roots, found the way the
@@ -28,10 +33,17 @@ final class TitleScraping implements AutoCloseable {
     /** Under the state folder: one small folder per title. */
     static final String FOLDER_NAME = "scraped";
 
+    /** Where seasons' episodes are kept, inside the scraped folder. */
+    static final String EPISODES_FOLDER = "episodes";
+
+    /** The database whose series ids the episode guide can look up. */
+    private static final String TMDB = "TMDB";
+
     private final Scraping settings;
     private final ScrapeLocations.InFolder locations;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ScrapeService service;
+    private final EpisodeGuide episodes;
 
     /**
      * @param durations how long a film runs, which tells a film from its
@@ -49,6 +61,38 @@ final class TitleScraping implements AutoCloseable {
                 (from, to) -> { },
                 locations,
                 this::referee);
+        Optional<TmdbClient> tmdb = this.settings.services().tmdbApiKey().map(TmdbClient::new);
+        this.episodes = new EpisodeGuide(settings.stateDirectory().resolve(FOLDER_NAME).resolve(EPISODES_FOLDER),
+                (series, season) -> tmdb.flatMap(client -> client.seasonEpisodes(series, season)), executor);
+    }
+
+    /**
+     * An episode's name and story, for a video in a series TMDB identified:
+     * the series is its folder, or for a season folder, the folder above.
+     */
+    Optional<EpisodeDetails> episode(MediaRootType rootType, Path video) {
+        Path folder = video.getParent();
+        if (rootType != MediaRootType.TV || folder == null || folder.getFileName() == null) {
+            return Optional.empty();
+        }
+        String name = video.getFileName().toString();
+        Optional<EpisodeOrder.Position> position = EpisodeOrder.position(name);
+        if (position.isEmpty()) {
+            return Optional.empty();
+        }
+        int season = position.get().season();
+        Optional<ScrapedMetadata> series = folder(rootType, folder);
+        if (series.isEmpty() && folder.getParent() != null) {
+            series = folder(rootType, folder.getParent());
+            // In "Season 3", a file that names only its episode is in the third.
+            Optional<Integer> folderSeason = SeriesEvidenceCollector.seasonWithin(folder.getFileName().toString());
+            if (folderSeason.isPresent() && EpisodeTags.parse(name).isEmpty() && season == 1) {
+                season = folderSeason.get();
+            }
+        }
+        int inSeason = season;
+        return series.filter(known -> known.provider().equals(TMDB))
+                .flatMap(known -> episodes.episode(known.providerId(), inSeason, position.get().episode()));
     }
 
     /** Offers a folder of a root to be identified, if the root says what its folders hold. */

@@ -57,6 +57,8 @@ import mediacenter.media.MediaRoot;
 import mediacenter.media.MediaRootType;
 import mediacenter.media.ParentPrefixes;
 import mediacenter.media.VideoFiles;
+import mediacenter.scrape.EpisodeDetails;
+import mediacenter.scrape.EpisodeTags;
 import mediacenter.scrape.ScrapedMetadata;
 import mediacenter.server.ByteRange.Request;
 import mediacenter.server.Library.Location;
@@ -347,8 +349,10 @@ public final class TvServer implements AutoCloseable {
                     JsonObject row = folderEntry(entry.name(), childPath, DisplayNames.forDirectory(child));
                     entries.add(withScraped(row, scraping.folder(rootType, child)));
                 } else {
-                    entries.add(withScraped(videoEntry(entry, childPath, location, listing.get(), parents),
-                            scraping.video(rootType, location.path().resolve(entry.name()))));
+                    Path video = location.path().resolve(entry.name());
+                    JsonObject row = withScraped(videoEntry(entry, childPath, location, listing.get(), parents),
+                            scraping.video(rootType, video));
+                    entries.add(withEpisode(row, entry.name(), scraping.episode(rootType, video)));
                 }
             }
         }
@@ -378,6 +382,38 @@ public final class TvServer implements AutoCloseable {
      */
     private static String presentable(String displayName, List<String> parents) {
         return DisplayNames.withoutLeadingEpisodeTag(ParentPrefixes.withoutParentPrefix(displayName, parents));
+    }
+
+    /** An episode's row with its name, as "S01E02 · The One with the Sonogram", and its story. */
+    private static JsonObject withEpisode(JsonObject row, String fileName, Optional<EpisodeDetails> episode) {
+        if (episode.isEmpty()) {
+            return withEpisodeTag(row, fileName);
+        }
+        EpisodeDetails details = episode.get();
+        Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
+        members.put("title", new JsonString(String.format(Locale.ROOT, "S%02dE%02d · %s",
+                details.season(), details.episode(), details.name())));
+        details.overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
+        return new JsonObject(members);
+    }
+
+    /**
+     * A row whose episode tag the tidying took off keeps it in front, so that
+     * "friends_s01e01_720p" does not read like every other episode.
+     */
+    private static JsonObject withEpisodeTag(JsonObject row, String fileName) {
+        Optional<EpisodeTags.SeasonEpisode> tag = EpisodeTags.parse(fileName);
+        String title = row.string("title").orElse("");
+        if (tag.isEmpty()) {
+            return row;
+        }
+        String shown = String.format(Locale.ROOT, "S%02dE%02d", tag.get().season(), tag.get().episode());
+        if (title.toUpperCase(Locale.ROOT).contains(shown)) {
+            return row;
+        }
+        Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
+        members.put("title", new JsonString(shown + " · " + title));
+        return new JsonObject(members);
     }
 
     private static JsonObject folderEntry(String name, String childPath, String title) {
