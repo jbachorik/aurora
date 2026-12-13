@@ -143,7 +143,14 @@ public final class MovieScraper {
                             : Optional.empty()));
         }
 
-        Optional<TitleCandidate> match = MovieMatcher.pick(evidence, guess, candidates);
+        // Nor may the box title vouch for a film: "Shrek the Halls" in a folder
+        // named "Shrek" is not Shrek, though the folder's name matches it
+        // perfectly. In a shared folder each film is judged by its own name.
+        MovieEvidence judged = sharedFolder
+                ? new MovieEvidence(DisplayNames.forFileName(evidence.videoFileName()), evidence.videoFileName(),
+                        evidence.yearHint(), evidence.duration())
+                : evidence;
+        Optional<TitleCandidate> match = MovieMatcher.pick(judged, guess, candidates);
         if (match.isEmpty() && referee.isPresent()) {
             match = referee.get().choose("film", describe(evidence, guess), found);
             match.ifPresent(chosen -> LOG.log(Level.INFO, () -> "The decision model settled \""

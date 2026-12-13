@@ -1,0 +1,69 @@
+package mediacenter.scrape;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class MovieScraperTest {
+
+    private static TitleCandidate movie(long id, String name, int year) {
+        return new TitleCandidate(id, name, List.of(), Optional.of(year), Optional.empty(), Optional.empty(),
+                Optional.empty());
+    }
+
+    /** TMDB as it answers for the Shrek films: the first film always among the results. */
+    private static final MetadataProvider TMDB = new MetadataProvider() {
+        @Override
+        public String name() {
+            return "TMDB";
+        }
+
+        @Override
+        public List<TitleCandidate> searchSeries(String query) {
+            return List.of();
+        }
+
+        @Override
+        public List<TitleCandidate> searchMovies(String query) {
+            return query.toLowerCase().contains("halls")
+                    ? List.of(movie(13190, "Shrek the Halls", 2007), movie(808, "Shrek", 2001))
+                    : List.of(movie(808, "Shrek", 2001), movie(809, "Shrek 2", 2004));
+        }
+
+        @Override
+        public Optional<Map<Integer, Integer>> episodesPerSeason(long seriesId) {
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<Integer> movieRuntimeMinutes(long movieId) {
+            return Optional.empty();
+        }
+    };
+
+    @Test
+    @DisplayName("in a folder shared by several films, each is judged by its own name, not the folder's")
+    void theBoxTitleDoesNotVouchForAFilm(@TempDir Path temp) throws IOException {
+        Path shrek = Files.createDirectories(temp.resolve("Shrek"));
+        Files.write(shrek.resolve("Shrek the Halls.mp4"), new byte[1]);
+        Files.write(shrek.resolve("Shrek 2.mp4"), new byte[1]);
+        ScrapedMetadataStore store = ScrapedMetadataStore.movies(ScrapeLocations.inFolder(temp.resolve("state")));
+        MovieScraper scraper = new MovieScraper(new MovieEvidenceCollector(MediaDurationProbe.none()),
+                Optional.empty(), TMDB, store, new PosterDownloader(ScrapeLocations.inFolder(temp.resolve("state"))));
+
+        scraper.scrape(shrek);
+
+        assertEquals(Optional.of("Shrek the Halls"),
+                store.loadForVideo(shrek.resolve("Shrek the Halls.mp4")).map(ScrapedMetadata::title));
+        assertEquals(Optional.of("Shrek 2"), store.loadForVideo(shrek.resolve("Shrek 2.mp4")).map(ScrapedMetadata::title));
+    }
+}
