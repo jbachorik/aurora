@@ -842,7 +842,7 @@ The television's browser passes the remote's keys, Back included, to the page
 only in full screen, so on a television the page goes full screen at the first
 key press. That browser spends a Back on leaving full screen without telling
 the page, so leaving full screen counts as Back: it stops the film, closes the
-dialog or goes up a folder, and the next key goes full screen again. Back also works if full screen is left: playing a film or opening a
+dialog or goes up a folder, and the page goes straight back to full screen. Back also works if full screen is left: playing a film or opening a
 dialog adds an entry to the browser's history, and the browser's own Back
 closes it.
 

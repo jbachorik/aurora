@@ -123,6 +123,10 @@
         } else {
             up();
         }
+        // The Back that left full screen still counts as a key press the page
+        // answers, which is all that asking again needs: the television goes
+        // straight back to full screen. Elsewhere the next key does it.
+        fullScreen();
     }
     document.addEventListener('fullscreenchange', fullScreenChanged);
     document.addEventListener('webkitfullscreenchange', fullScreenChanged);

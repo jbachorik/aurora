@@ -97,6 +97,7 @@
         document.body.classList.add('tv');
     }
 
+
     // A television's browser hands the remote's keys to the page only while
     // it is full screen, which a page may ask for only in answer to a key or
     // a click: the first one does it, as on the library page.
@@ -126,6 +127,7 @@
             return;
         }
         if (editing) { closeTyping(false); } else { leave(); }
+        fullScreen();
     }
     document.addEventListener('fullscreenchange', fullScreenChanged);
     document.addEventListener('webkitfullscreenchange', fullScreenChanged);
