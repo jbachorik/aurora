@@ -100,4 +100,22 @@ class TmdbClientTest {
         assertEquals(Optional.empty(), TmdbClient.yearOf(Optional.of("n/a")));
         assertEquals(Optional.empty(), TmdbClient.yearOf(Optional.empty()));
     }
+
+    @Test
+    @DisplayName("a season reads as its episodes, each with its number, name and story")
+    void readsASeason() throws Exception {
+        List<EpisodeDetails> episodes = TmdbClient.parseSeasonEpisodes(Json.parseObject("""
+                {"season_number": 1, "episodes": [
+                  {"episode_number": 1, "name": "The One Where Monica Gets a Roommate",
+                   "overview": "Rachel leaves her fiance at the altar."},
+                  {"episode_number": 2, "name": "The One with the Sonogram at the End", "overview": ""},
+                  {"name": "No number, skipped"}
+                ]}
+                """), 1);
+
+        assertEquals(List.of(
+                new EpisodeDetails(1, 1, "The One Where Monica Gets a Roommate",
+                        Optional.of("Rachel leaves her fiance at the altar.")),
+                new EpisodeDetails(1, 2, "The One with the Sonogram at the End", Optional.empty())), episodes);
+    }
 }

@@ -106,6 +106,11 @@ public final class TmdbClient implements MetadataProvider {
         return get("/movie/" + movieId).flatMap(TmdbClient::parseMovieRuntime);
     }
 
+    /** One season's episodes, with their names and stories; empty when the season cannot be read. */
+    public Optional<List<EpisodeDetails>> seasonEpisodes(long seriesId, int season) {
+        return get("/tv/" + seriesId + "/season/" + season).map(document -> parseSeasonEpisodes(document, season));
+    }
+
     // -- response shapes -----------------------------------------------------
 
     /** Reads a TV search response. Static and pure so the shape stays testable offline. */
@@ -160,6 +165,20 @@ public final class TmdbClient implements MetadataProvider {
             }
         }
         return counts.isEmpty() ? Optional.empty() : Optional.of(counts);
+    }
+
+    /** Reads a season's record: each episode with a number and a name. Static and pure. */
+    public static List<EpisodeDetails> parseSeasonEpisodes(JsonObject document, int season) {
+        List<EpisodeDetails> episodes = new ArrayList<>();
+        for (JsonObject episode : document.objectArray("episodes")) {
+            Optional<Long> number = episode.longValue("episode_number");
+            Optional<String> name = episode.nonBlankString("name");
+            if (number.isPresent() && name.isPresent()) {
+                episodes.add(new EpisodeDetails(season, number.get().intValue(), name.get(),
+                        episode.nonBlankString("overview")));
+            }
+        }
+        return List.copyOf(episodes);
     }
 
     /** Reads the runtime out of a movie's record. Static and pure. */
