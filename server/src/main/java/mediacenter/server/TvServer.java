@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -187,7 +188,7 @@ public final class TvServer implements AutoCloseable {
             Function<BiConsumer<Path, Path>, Conversions> conversions) throws IOException {
         this.settings = settings;
         this.library = new Library(settings);
-        this.scraping = new TitleScraping(settings);
+        this.scraping = new TitleScraping(settings, this::durationOf);
         this.listings = listings;
         this.facts = facts;
         this.viewing = new ViewingState(settings.stateDirectory());
@@ -208,6 +209,17 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/live/", guarded(this::handleLive));
         server.createContext("/api/settings", guarded(this::handleSettings));
         server.createContext("/api/browse", guarded(this::handleBrowse));
+    }
+
+    /** A film's running time as ffprobe reads it from the header, when ffmpeg is at hand. */
+    private Optional<Duration> durationOf(Path video) {
+        return tools.flatMap(available -> {
+            try {
+                return available.probe(video).duration();
+            } catch (IOException e) {
+                return Optional.empty();
+            }
+        });
     }
 
     public void start() {

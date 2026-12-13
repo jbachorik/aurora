@@ -33,14 +33,18 @@ final class TitleScraping implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ScrapeService service;
 
-    TitleScraping(TvSettings settings) {
+    /**
+     * @param durations how long a film runs, which tells a film from its
+     *                  remake, a short or a special of the same name
+     */
+    TitleScraping(TvSettings settings, MediaDurationProbe durations) {
         this.settings = settings.scraping();
         this.locations = ScrapeLocations.inFolder(settings.stateDirectory().resolve(FOLDER_NAME));
         this.service = new ScrapeService(
                 () -> this.settings.services().withEnabled(this.settings.enabled()),
                 executor,
                 Runnable::run,
-                MediaDurationProbe.none(),
+                durations,
                 // Never called: the server does not tidy loose films into folders.
                 (from, to) -> { },
                 locations,
