@@ -231,11 +231,13 @@ final class EpisodeGuide {
 
     /**
      * Whether a kept season was fetched with names in the series' own language
-     * where English has only placeholders; one kept before is fetched again.
+     * where English has only placeholders, and with each episode's length;
+     * one kept before is fetched again.
      */
     private static boolean isNamed(Path file) {
         try {
-            return Json.parseObject(Files.readString(file, StandardCharsets.UTF_8)).booleanValue("named", false);
+            JsonObject kept = Json.parseObject(Files.readString(file, StandardCharsets.UTF_8));
+            return kept.booleanValue("named", false) && kept.booleanValue("runtimes", false);
         } catch (IOException | JsonException | RuntimeException e) {
             return false;
         }
@@ -261,7 +263,8 @@ final class EpisodeGuide {
                 Optional<String> name = item.nonBlankString("name");
                 if (number.isPresent() && name.isPresent()) {
                     byNumber.put(number.get().intValue(), new EpisodeDetails(season, number.get().intValue(),
-                            name.get(), item.nonBlankString("overview")));
+                            name.get(), item.nonBlankString("overview"),
+                            item.longValue("runtime").map(Long::intValue).orElse(0)));
                 }
             }
             return Optional.of(byNumber);
@@ -277,9 +280,13 @@ final class EpisodeGuide {
             item.put("episode", new JsonNumber(details.episode()));
             item.put("name", new JsonString(details.name()));
             details.overview().ifPresent(overview -> item.put("overview", new JsonString(overview)));
+            if (details.runtimeMinutes() > 0) {
+                item.put("runtime", new JsonNumber(details.runtimeMinutes()));
+            }
             items.add(new JsonObject(item));
         }
-        keep(file, new JsonObject(Map.of("episodes", new JsonArray(items), "named", new JsonBoolean(true))));
+        keep(file, new JsonObject(Map.of("episodes", new JsonArray(items), "named", new JsonBoolean(true),
+                "runtimes", new JsonBoolean(true))));
     }
 
     /** One writer at a time: a season fetched in the background and on demand at once is kept once. */

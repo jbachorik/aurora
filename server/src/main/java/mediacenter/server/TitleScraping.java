@@ -153,7 +153,12 @@ final class TitleScraping implements AutoCloseable {
         // have found the disk numbering TMDB's seasons differently.
         Path inSeries = seriesFolder;
         Optional<EpisodeDetails> aligned = alignments.placed(inSeries, video)
-                .flatMap(place -> episodes.episode(id, place[0], place[1]));
+                .flatMap(place -> episodes.episode(id, place[0], place[1])
+                        // The second half of a double TMDB lists as one.
+                        .map(details -> place[2] == 2
+                                ? new EpisodeDetails(details.season(), details.episode(), details.name() + " (2)",
+                                        details.overview(), details.runtimeMinutes())
+                                : details));
         if (aligned.isPresent()) {
             return new EpisodeLookup(
                     Optional.of(new EpisodeOrder.Position(aligned.get().season(), aligned.get().episode())),

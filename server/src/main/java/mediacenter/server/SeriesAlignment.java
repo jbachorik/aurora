@@ -78,7 +78,10 @@ final class SeriesAlignment {
         this.judge = judge;
     }
 
-    /** Where a series' video stands, as season and episode, if the alignment placed it. */
+    /**
+     * Where a series' video stands, as season, episode and part (0 for a whole
+     * episode, 1 or 2 for a double's halves), if the alignment placed it.
+     */
     Optional<int[]> placed(Path seriesFolder, Path video) {
         Map<String, int[]> placed = known.computeIfAbsent(seriesFolder,
                 key -> read(fileFor(key)).map(Kept::placed).orElse(Map.of()));
@@ -125,20 +128,41 @@ final class SeriesAlignment {
                     + " by TMDB's seasons, which the disk numbers differently");
             return;
         }
+        // Seasons whose double episodes the disk holds as two files each are
+        // placed by their order alone, the files' own tags counting past the merge.
+        Map<String, int[]> placed = new LinkedHashMap<>();
+        List<Path> rest = new ArrayList<>(files);
+        Map<Integer, List<Path>> bySeason = new TreeMap<>();
+        for (Path video : files) {
+            diskSeason(seriesFolder, video).ifPresent(season ->
+                    bySeason.computeIfAbsent(season, key -> new ArrayList<>()).add(video));
+        }
+        bySeason.forEach((season, videos) -> {
+            List<Slot> ofSeason = slots.stream().filter(slot -> slot.season() == season).toList();
+            EpisodeAlignment.splitDoubles(ofSeason, videos.size()).ifPresent(split -> {
+                for (int i = 0; i < videos.size(); i++) {
+                    Slot slot = split.get(i);
+                    placed.put(relative(seriesFolder, videos.get(i)),
+                            new int[] {slot.season(), slot.episode(), slot.part()});
+                }
+                rest.removeAll(videos);
+            });
+        });
+        List<Slot> restSlots = slots.stream().filter(slot -> placed.values().stream()
+                .noneMatch(place -> place[0] == slot.season())).toList();
         Map<Long, Integer> index = new LinkedHashMap<>();
-        for (int i = 0; i < slots.size(); i++) {
-            index.put(key(slots.get(i).season(), slots.get(i).episode()), i);
+        for (int i = 0; i < restSlots.size(); i++) {
+            index.put(key(restSlots.get(i).season(), restSlots.get(i).episode()), i);
         }
         List<Video> videos = new ArrayList<>();
-        for (Path video : files) {
+        for (Path video : rest) {
             OptionalInt anchor = own.apply(video, folderSeason(seriesFolder, video))
                     .map(place -> index.get(key(place[0], place[1])))
                     .map(OptionalInt::of).orElse(OptionalInt.empty());
             videos.add(new Video(relative(seriesFolder, video), video.getFileName().toString(), anchor));
         }
-        Map<String, Slot> aligned = EpisodeAlignment.align(videos, slots, judge.get());
-        Map<String, int[]> placed = new LinkedHashMap<>();
-        aligned.forEach((path, slot) -> placed.put(path, new int[] {slot.season(), slot.episode()}));
+        Map<String, Slot> aligned = EpisodeAlignment.align(videos, restSlots, judge.get());
+        aligned.forEach((path, slot) -> placed.put(path, new int[] {slot.season(), slot.episode(), slot.part()}));
         write(file, seriesFolder, fingerprint, placed);
         known.put(seriesFolder, placed);
         LOG.info(() -> "Lined up " + placed.size() + " episodes of " + seriesFolder.getFileName()
@@ -153,9 +177,7 @@ final class SeriesAlignment {
     private static Optional<Map<String, int[]>> renumbered(Path seriesFolder, List<Path> files, List<Slot> slots) {
         List<Integer> diskSeasons = new ArrayList<>();
         for (Path video : files) {
-            Optional<Integer> season = EpisodeTags.parse(video.getFileName().toString())
-                    .map(EpisodeTags.SeasonEpisode::season)
-                    .or(() -> folderSeason(seriesFolder, video));
+            Optional<Integer> season = diskSeason(seriesFolder, video);
             if (season.isEmpty()) {
                 return Optional.empty();
             }
@@ -171,11 +193,18 @@ final class SeriesAlignment {
                 int episode = turn.merge(diskSeason, 1, Integer::sum);
                 int season = seasons.get(diskSeason);
                 if (season != diskSeason) {
-                    placed.put(relative(seriesFolder, files.get(i)), new int[] {season, episode});
+                    placed.put(relative(seriesFolder, files.get(i)), new int[] {season, episode, 0});
                 }
             }
             return placed;
         });
+    }
+
+    /** The season a video is in on disk: its tag's, or its folder's. */
+    private static Optional<Integer> diskSeason(Path seriesFolder, Path video) {
+        return EpisodeTags.parse(video.getFileName().toString())
+                .map(EpisodeTags.SeasonEpisode::season)
+                .or(() -> folderSeason(seriesFolder, video));
     }
 
     /** Every episode TMDB lists for the series, specials left out, in order. */
@@ -190,7 +219,8 @@ final class SeriesAlignment {
                 continue;
             }
             for (EpisodeDetails details : guide.seasonNow(seriesId, season).orElse(List.of())) {
-                slots.add(new Slot(details.season(), details.episode(), details.name()));
+                slots.add(new Slot(details.season(), details.episode(), details.name(),
+                        details.runtimeMinutes(), 0));
             }
         }
         slots.sort(Comparator.comparingInt(Slot::season).thenComparingInt(Slot::episode));
@@ -310,10 +340,12 @@ final class SeriesAlignment {
             Map<String, int[]> placed = new LinkedHashMap<>();
             document.get("episodes").filter(JsonObject.class::isInstance).map(JsonObject.class::cast)
                     .ifPresent(episodes -> episodes.members().forEach((path, value) -> {
-                if (value instanceof JsonArray pair && pair.elements().size() == 2
-                        && pair.elements().get(0) instanceof JsonNumber season
-                        && pair.elements().get(1) instanceof JsonNumber episode) {
-                    placed.put(path, new int[] {(int) season.value(), (int) episode.value()});
+                if (value instanceof JsonArray place && place.elements().size() >= 2
+                        && place.elements().get(0) instanceof JsonNumber season
+                        && place.elements().get(1) instanceof JsonNumber episode) {
+                    int part = place.elements().size() > 2 && place.elements().get(2) instanceof JsonNumber half
+                            ? (int) half.value() : 0;
+                    placed.put(path, new int[] {(int) season.value(), (int) episode.value(), part});
                 }
             }));
             return Optional.of(new Kept(document.nonBlankString("fingerprint").orElse(""), Map.copyOf(placed)));
@@ -324,8 +356,8 @@ final class SeriesAlignment {
 
     private static void write(Path file, Path seriesFolder, String fingerprint, Map<String, int[]> placed) {
         Map<String, JsonValue> episodes = new LinkedHashMap<>();
-        placed.forEach((path, place) -> episodes.put(path,
-                new JsonArray(List.of(new JsonNumber(place[0]), new JsonNumber(place[1])))));
+        placed.forEach((path, place) -> episodes.put(path, new JsonArray(List.of(
+                new JsonNumber(place[0]), new JsonNumber(place[1]), new JsonNumber(place.length > 2 ? place[2] : 0)))));
         Map<String, JsonValue> document = new LinkedHashMap<>();
         document.put("folder", new JsonString(seriesFolder.toString()));
         document.put("fingerprint", new JsonString(fingerprint));
@@ -344,7 +376,7 @@ final class SeriesAlignment {
         StringBuilder text = new StringBuilder().append(seriesId).append('\n');
         files.forEach(file -> text.append(relative(seriesFolder, file)).append('\n'));
         slots.forEach(slot -> text.append(slot.season()).append(':').append(slot.episode()).append(' ')
-                .append(slot.name()).append('\n'));
+                .append(slot.name()).append(' ').append(slot.runtime()).append('\n'));
         return digest(text.toString());
     }
 

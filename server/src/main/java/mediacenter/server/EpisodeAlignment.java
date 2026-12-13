@@ -25,9 +25,22 @@ final class EpisodeAlignment {
 
     private static final Logger LOG = Logger.getLogger(EpisodeAlignment.class.getName());
 
-    /** An episode as TMDB lists it. */
-    record Slot(int season, int episode, String name) {
+    /**
+     * An episode as TMDB lists it, or one part of a double episode TMDB lists
+     * as one.
+     *
+     * @param runtime its length in minutes, 0 where not known
+     * @param part    0 for a whole episode, 1 or 2 for a double's halves
+     */
+    record Slot(int season, int episode, String name, int runtime, int part) {
+
+        Slot(int season, int episode, String name) {
+            this(season, episode, name, 0, 0);
+        }
     }
+
+    /** How much longer than its season's usual an episode runs to be two. */
+    static final double DOUBLE_LENGTH = 1.6;
 
     /**
      * A video on disk.
@@ -154,6 +167,31 @@ final class EpisodeAlignment {
             differs |= diskSeason != tmdb.get(i).getKey();
         }
         return differs ? Optional.of(seasons) : Optional.empty();
+    }
+
+    /**
+     * A season's episodes with each double split into its halves, where the
+     * disk holds as many videos as that makes: TMDB lists a two-part episode
+     * as one, twice as long, where the disk has two files. Empty where the
+     * counts do not say so.
+     */
+    static Optional<List<Slot>> splitDoubles(List<Slot> season, int videos) {
+        List<Integer> runtimes = season.stream().map(Slot::runtime).filter(runtime -> runtime > 0).sorted().toList();
+        if (videos <= season.size() || runtimes.isEmpty()) {
+            return Optional.empty();
+        }
+        // The lower quarter: doubles never make up most of a season, but may half of a short one.
+        int usual = runtimes.get(runtimes.size() / 4);
+        List<Slot> split = new ArrayList<>();
+        for (Slot slot : season) {
+            if (slot.runtime() >= usual * DOUBLE_LENGTH) {
+                split.add(new Slot(slot.season(), slot.episode(), slot.name(), slot.runtime(), 1));
+                split.add(new Slot(slot.season(), slot.episode(), slot.name(), slot.runtime(), 2));
+            } else {
+                split.add(slot);
+            }
+        }
+        return split.size() == videos ? Optional.of(split) : Optional.empty();
     }
 
     /** Which videos anchor: the longest run whose found places rise in order. */

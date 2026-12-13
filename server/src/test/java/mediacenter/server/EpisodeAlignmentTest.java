@@ -122,4 +122,19 @@ class EpisodeAlignmentTest {
         assertEquals(Optional.empty(), EpisodeAlignment.renumbered(List.of(1, 5, 1, 5), Map.of(1, 2, 2, 2)),
                 "a season scattered");
     }
+
+    @Test
+    @DisplayName("a double TMDB lists as one, twice as long, is split where the disk holds it as two files")
+    void doubles() {
+        List<Slot> season = List.of(new Slot(6, 14, "a", 23, 0), new Slot(6, 15, "Could Have Been", 45, 0),
+                new Slot(6, 16, "Unagi", 22, 0), new Slot(6, 17, "Proposal", 44, 0));
+        List<Slot> split = EpisodeAlignment.splitDoubles(season, 6).orElseThrow();
+        assertEquals(List.of(new Slot(6, 14, "a", 23, 0), new Slot(6, 15, "Could Have Been", 45, 1),
+                new Slot(6, 15, "Could Have Been", 45, 2), new Slot(6, 16, "Unagi", 22, 0),
+                new Slot(6, 17, "Proposal", 44, 1), new Slot(6, 17, "Proposal", 44, 2)), split);
+        assertEquals(Optional.empty(), EpisodeAlignment.splitDoubles(season, 4), "the disk holds them whole");
+        assertEquals(Optional.empty(), EpisodeAlignment.splitDoubles(season, 5), "the counts do not say which");
+        assertEquals(Optional.empty(), EpisodeAlignment.splitDoubles(
+                List.of(new Slot(1, 1, "x"), new Slot(1, 2, "y")), 3), "lengths not known");
+    }
 }

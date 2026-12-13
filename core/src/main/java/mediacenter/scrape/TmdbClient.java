@@ -163,7 +163,8 @@ public final class TmdbClient implements MetadataProvider {
             }
             String name = isPlaceholder(details.name()) && !isPlaceholder(own.name()) ? own.name() : details.name();
             named.add(new EpisodeDetails(details.season(), details.episode(), name,
-                    details.overview().or(own::overview)));
+                    details.overview().or(own::overview),
+                    details.runtimeMinutes() > 0 ? details.runtimeMinutes() : own.runtimeMinutes()));
         }
         return List.copyOf(named);
     }
@@ -248,7 +249,8 @@ public final class TmdbClient implements MetadataProvider {
             Optional<String> name = episode.nonBlankString("name");
             if (number.isPresent() && name.isPresent()) {
                 episodes.add(new EpisodeDetails(season, number.get().intValue(), name.get(),
-                        episode.nonBlankString("overview")));
+                        episode.nonBlankString("overview"),
+                        episode.longValue("runtime").map(Long::intValue).orElse(0)));
             }
         }
         return List.copyOf(episodes);
