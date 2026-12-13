@@ -25,7 +25,7 @@
     var el = {};
     ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
-        'bar-fill', 'overlay-time', 'toast'].forEach(function (id) {
+        'bar-fill', 'overlay-time', 'toast', 'photos', 'photo-a', 'photo-b', 'photo-caption'].forEach(function (id) {
         el[id] = document.getElementById(id);
     });
 
@@ -39,7 +39,8 @@
         queue: [],             // what plays after it: the rest of a series' folder, or "Play all"
         lastReported: 0,
         dialog: null,          // { options: [...], focus: n }
-        waiting: null          // { path, timer }: a conversion being waited for
+        waiting: null,         // { path, timer }: a conversion being waited for
+        viewing: null          // photographs full screen: see openPhotos
     };
 
     var CONVERTING = { queued: true, converting: true, verifying: true, filing: true };
@@ -156,7 +157,7 @@
     /** Gives the entry back once neither the player nor a dialog is open; later, as one may follow another. */
     function releaseLayer() {
         setTimeout(function () {
-            if (!layer.open || state.playing || state.dialog) { return; }
+            if (!layer.open || state.playing || state.dialog || state.viewing) { return; }
             layer.open = false;
             if (history.state && history.state.auroraLayer) {
                 layer.skipPop = true;
@@ -174,8 +175,10 @@
             if (state.waiting) { stopWaiting(); } else { cancelDialog(); }
         } else if (state.playing) {
             stop(false);
+        } else if (state.viewing) {
+            closePhotos();
         }
-        if (state.playing || state.dialog) { openLayer(); }
+        if (state.playing || state.dialog || state.viewing) { openLayer(); }
     });
 
     // -- loading a folder ----------------------------------------------------------
@@ -233,6 +236,12 @@
             // The settings sit at the end of the top level, where the remote
             // reaches them like any folder, even while a slow share is read.
             folder.entries = folder.entries.concat([{ type: 'settings', name: 'Settings', title: 'Settings' }]);
+        }
+        // A folder of photographs, or of folders of them, starts with its slideshow.
+        if (folder.rootType === 'photos' && folder.entries.some(function (entry) {
+            return entry.type === 'photo' || entry.type === 'dir';
+        })) {
+            folder.entries = [{ type: 'slideshow', name: '\u0000slideshow', title: 'Slideshow' }].concat(folder.entries);
         }
         state.folder = folder;
         setTimeout(updateScrollers, 0);
@@ -331,12 +340,20 @@
 
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
-        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' ? '⚙' : '▶';
+        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' ? '⚙'
+            : entry.type === 'photo' ? '▣' : '▶';
         if (entry.art) {
+            // In the page from the start, hidden: a lazy picture outside the
+            // page is never fetched at all.
             var image = document.createElement('img');
             image.loading = 'lazy';
             image.alt = '';
-            image.onload = function () { thumb.textContent = ''; thumb.appendChild(image); };
+            image.style.display = 'none';
+            image.onload = function () {
+                if (thumb.firstChild && thumb.firstChild.nodeType === Node.TEXT_NODE) { thumb.removeChild(thumb.firstChild); }
+                image.style.display = '';
+            };
+            thumb.appendChild(image);
             image.src = entry.art;
         }
         node.appendChild(thumb);
@@ -349,6 +366,7 @@
 
         var meta = document.createElement('div');
         meta.className = 'meta';
+        if (entry.type === 'photo') { meta.textContent = day(entry.modified); }
         if (entry.type === 'video') {
             if (entry.tvReady === false) {
                 var tag = document.createElement('span');
@@ -466,6 +484,8 @@
         var onDisk = entry.title && entry.title !== entry.name ? entry.name : '';
         if (entry.type === 'dir') { return onDisk ? 'Folder  ·  ' + onDisk : 'Folder'; }
         if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
+        if (entry.type === 'slideshow') { return 'Every photograph here and in the folders inside, one after another'; }
+        if (entry.type === 'photo') { return ['Photograph', day(entry.modified), onDisk].filter(Boolean).join('  ·  '); }
         var parts = [megabytes(entry.size)];
         if (entry.episode) { parts.unshift('Season ' + entry.season + ', episode ' + entry.episode); }
         if (entry.duration) { parts.push(clock(entry.duration)); }
@@ -542,6 +562,8 @@
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
         if (entry.type === 'settings') { location.href = '/settings'; return; }
+        if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
+        if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         // In a TV root, or a folder of episodes anywhere, the next one follows.
         state.queue = state.folder.rootType === 'tv' || state.folder.episodes
             ? videosAfter(state.folder, state.focus) : [];
@@ -577,6 +599,9 @@
         if (!entry || (entry.type !== 'video' && entry.type !== 'dir')) { return; }
         var options = [];
         if (entry.type === 'dir') {
+            if (state.folder.rootType === 'photos') {
+                options.push({ label: 'Slideshow', run: function () { slideshow(entry.path); } });
+            }
             options.push({ label: 'Play all, in order', run: function () { playAll(entry, false); } });
             options.push({ label: 'Play all, from the first not watched', run: function () { playAll(entry, true); } });
             options.push({ label: 'Mark everything inside as watched', run: function () {
@@ -640,6 +665,209 @@
             window.parent.postMessage({ aurora: 'exit' }, '*');
         }
     }
+
+    // -- photographs ---------------------------------------------------------------------
+
+    var PHOTO_CAPTION_MS = 2500;
+    var PHOTOS_AHEAD = 2;
+    var PHOTO_RETRY_MS = 1500;
+
+    /** The date a photograph's file carries, as the television's language writes it. */
+    function day(millis) {
+        return millis ? new Date(millis).toLocaleDateString() : '';
+    }
+
+    /** A photograph made for this screen: its pixels, not its CSS size. */
+    function photoUrl(path) {
+        var ratio = window.devicePixelRatio || 1;
+        return '/photo?path=' + encodeURIComponent(path)
+            + '&w=' + Math.round(screen.width * ratio) + '&h=' + Math.round(screen.height * ratio);
+    }
+
+    /** The folder's photographs, from the one chosen; moving by hand, round and round. */
+    function viewFolderPhotos(entry) {
+        var photos = state.folder.entries.filter(function (item) { return item.type === 'photo'; })
+            .map(function (item) { return item.path; });
+        openPhotos(photos, Math.max(0, photos.indexOf(entry.path)), false, null);
+        state.viewing.folder = state.folder.path;
+    }
+
+    /** Every photograph below a folder, one after another, gathered while they are shown. */
+    function slideshow(path) {
+        openPhotos([], 0, true, { path: path, next: 0, complete: false, fetching: false });
+        morePhotos();
+    }
+
+    /**
+     * @param photos  paths of the photographs so far
+     * @param playing whether they move on by themselves
+     * @param source  where more come from, for a slideshow still being gathered
+     */
+    function openPhotos(photos, index, playing, source) {
+        state.viewing = {
+            photos: photos, index: index, playing: playing, source: source, front: 'a',
+            token: 0, timer: null, captionTimer: null, ahead: [],
+            seconds: (state.folder && state.folder.slideshowSeconds) || 8
+        };
+        el.photos.hidden = false;
+        openLayer();
+        if (photos.length) { showPhoto(); } else { caption('Gathering the photographs…', true); }
+    }
+
+    function closePhotos() {
+        var viewing = state.viewing;
+        if (!viewing) { return; }
+        clearTimeout(viewing.timer);
+        clearTimeout(viewing.captionTimer);
+        state.viewing = null;
+        el.photos.hidden = true;
+        ['photo-a', 'photo-b'].forEach(function (id) {
+            el[id].onload = el[id].onerror = null;
+            el[id].classList.remove('shown');
+            el[id].removeAttribute('src');
+        });
+        el['photo-caption'].classList.remove('visible');
+        releaseLayer();
+        // Back in the folder, on the photograph last looked at.
+        if (viewing.folder === (state.folder && state.folder.path) && viewing.photos.length) {
+            var shown = viewing.photos[viewing.index];
+            state.folder.entries.forEach(function (item, i) { if (item.path === shown) { focus(i, true); } });
+        }
+    }
+
+    function morePhotos() {
+        var viewing = state.viewing;
+        var source = viewing && viewing.source;
+        if (!source || source.complete || source.fetching) { return; }
+        source.fetching = true;
+        fetch('/api/photos?path=' + encodeURIComponent(source.path) + '&from=' + source.next)
+            .then(function (response) { return response.json(); })
+            .then(function (page) {
+                if (state.viewing !== viewing) { return; }
+                source.fetching = false;
+                var first = !viewing.photos.length;
+                viewing.photos = viewing.photos.concat(page.photos || []);
+                source.next = page.next;
+                source.complete = !!page.complete;
+                if (first && viewing.photos.length) { showPhoto(); }
+                if (!source.complete) {
+                    // More are being found: ask again soon, at once while they keep coming.
+                    setTimeout(morePhotos, page.photos && page.photos.length ? 0 : PHOTO_RETRY_MS);
+                } else if (!viewing.photos.length) {
+                    closePhotos();
+                    toast('There are no photographs here');
+                }
+            })
+            .catch(function () {
+                if (state.viewing !== viewing) { return; }
+                source.fetching = false;
+                setTimeout(morePhotos, PHOTO_RETRY_MS);
+            });
+    }
+
+    function showPhoto() {
+        var viewing = state.viewing;
+        if (!viewing || !viewing.photos.length) { return; }
+        var path = viewing.photos[viewing.index];
+        var current = el['photo-' + viewing.front];
+        var next = el[viewing.front === 'a' ? 'photo-b' : 'photo-a'];
+        var token = ++viewing.token;
+        clearTimeout(viewing.timer);
+        next.onload = function () {
+            if (state.viewing !== viewing || token !== viewing.token) { return; }
+            next.classList.add('shown');
+            current.classList.remove('shown');
+            viewing.front = next === el['photo-a'] ? 'a' : 'b';
+            caption(photoCaption(viewing), false);
+            fetchAhead(viewing);
+            schedule(viewing);
+        };
+        next.onerror = function () {
+            if (state.viewing !== viewing || token !== viewing.token) { return; }
+            caption(photoCaption(viewing) + ' — cannot be shown', false);
+            schedule(viewing);
+        };
+        // Asked for afresh even when it is the same picture, so that it loads.
+        next.removeAttribute('src');
+        next.src = photoUrl(path);
+    }
+
+    function photoCaption(viewing) {
+        var parts = viewing.photos[viewing.index].split('/');
+        var name = parts[parts.length - 1].replace(/\.[^.]+$/, '');
+        var where = parts.length > 1 ? parts[parts.length - 2] : '';
+        var count = viewing.source && !viewing.source.complete ? '' : '  ·  '
+            + (viewing.index + 1) + ' of ' + viewing.photos.length;
+        return (where ? where + '  ›  ' : '') + name + count;
+    }
+
+    /** The next ones, fetched while this one is on show so that each follows at once. */
+    function fetchAhead(viewing) {
+        viewing.ahead = [];
+        for (var k = 1; k <= PHOTOS_AHEAD && k < viewing.photos.length; k++) {
+            var image = new Image();
+            image.src = photoUrl(viewing.photos[(viewing.index + k) % viewing.photos.length]);
+            viewing.ahead.push(image);
+        }
+        if (viewing.source && viewing.index > viewing.photos.length - 50) { morePhotos(); }
+    }
+
+    function schedule(viewing) {
+        clearTimeout(viewing.timer);
+        if (viewing.playing) {
+            viewing.timer = setTimeout(function () { stepPhoto(1); }, viewing.seconds * 1000);
+        }
+    }
+
+    function stepPhoto(delta) {
+        var viewing = state.viewing;
+        if (!viewing || !viewing.photos.length) { return; }
+        var count = viewing.photos.length;
+        var gathering = viewing.source && !viewing.source.complete;
+        if (gathering && delta > 0 && viewing.index === count - 1) {
+            // At the end of what is found so far: wait for more rather than start over.
+            morePhotos();
+            schedule(viewing);
+            return;
+        }
+        viewing.index = (viewing.index + delta + count) % count;
+        showPhoto();
+    }
+
+    function caption(text, lasting) {
+        var viewing = state.viewing;
+        var box = el['photo-caption'];
+        box.textContent = text;
+        box.classList.add('visible');
+        if (!viewing) { return; }
+        clearTimeout(viewing.captionTimer);
+        if (!lasting) {
+            viewing.captionTimer = setTimeout(function () { box.classList.remove('visible'); }, PHOTO_CAPTION_MS);
+        }
+    }
+
+    function photoKey(code) {
+        var viewing = state.viewing;
+        switch (code) {
+            case KEY.RIGHT: case KEY.FAST_FORWARD: case KEY.PAGE_DOWN: stepPhoto(1); break;
+            case KEY.LEFT: case KEY.REWIND: case KEY.PAGE_UP: stepPhoto(-1); break;
+            case KEY.ENTER: case KEY.SPACE: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
+                viewing.playing = code === KEY.PLAY ? true : code === KEY.PAUSE ? false : !viewing.playing;
+                caption(viewing.playing ? 'Slideshow, every ' + viewing.seconds + ' s' : 'Paused', false);
+                schedule(viewing);
+                break;
+            case KEY.UP: case KEY.DOWN:
+                if (viewing.photos.length) { caption(photoCaption(viewing), false); }
+                break;
+            case KEY.STOP: closePhotos(); break;
+            default: if (isBack(code)) { closePhotos(); }
+        }
+    }
+
+    el.photos.addEventListener('click', function (event) {
+        event.stopPropagation();
+        stepPhoto(1);
+    });
 
     // -- one video after another ------------------------------------------------------
 
@@ -1105,6 +1333,7 @@
             if (state.waiting && (isBack(code) || code === KEY.LEFT)) { stopWaiting(); } else { dialogKey(code); }
         }
         else if (state.playing) { playerKey(code); }
+        else if (state.viewing) { photoKey(code); }
         else { listKey(code); }
     });
 

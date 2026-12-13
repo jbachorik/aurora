@@ -30,6 +30,13 @@
                   help: 'The folders the television shows, exactly as they are on disk.' },
                 { key: 'hiddenFolderNames', type: 'list', label: 'Hidden folders', item: 'folder name',
                   help: 'Folder names never shown. Names starting with _ are always hidden.' }
+            ] },
+            { key: 'photos', title: 'Photographs', fields: [
+                { key: 'slideshowSeconds', type: 'number', label: 'Slideshow: seconds per photograph' },
+                { key: 'cacheMegabytes', type: 'number', label: 'Room for small copies (MB)',
+                  help: 'Photographs are made small enough for the television when first shown, and kept on this computer; past this, the ones looked at longest ago go.' },
+                { key: 'cacheDirectory', type: 'text', label: 'Small copies folder', more: true, browse: true,
+                  help: 'On this computer\'s own disk.' }
             ] }
         ] },
         { id: 'converting', title: 'Converting', groups: [
@@ -125,7 +132,7 @@
         ] }
     ];
 
-    var ROOT_TYPES = ['general', 'movies', 'tv'];
+    var ROOT_TYPES = ['general', 'movies', 'tv', 'photos'];
 
     var loaded = null;   // the document as the server sent it
     var inputs = [];     // { section, field, read: function () -> value }

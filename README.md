@@ -966,6 +966,25 @@ application uses; resume positions are stored in `history.json`, which the
 application reads and preserves. There is no authentication: it is meant for
 a home network.
 
+#### Photographs
+
+A root of the kind `photos` shows its folders' photographs (JPEG, PNG, GIF,
+BMP, and through ffmpeg HEIC, HEIF, WebP, AVIF and TIFF) after their folders.
+OK on one shows it full screen, the arrows step through the folder's, and
+OK, Play or Pause starts and stops them moving on by themselves. Every folder
+starts with a "Slideshow" row, also in a folder's menu, that shows every
+photograph in it and in its folders, in the order they are listed, starting
+as soon as the first folder is read.
+
+The television gets each photograph made for its screen: turned the right way
+up, no larger than the screen (4K at most), as a JPEG of a few hundred
+kilobytes, made when it is first asked for. The next two are made while one is
+on show. The copies are kept on this computer's disk, in `photo-cache` in the
+state folder (`photos.cacheDirectory`), within `photos.cacheMegabytes` (2048 by
+default): past it, the copies looked at longest ago go. `photos.slideshowSeconds`
+(8 by default) sets the slideshow's pace. The photographs themselves are only
+read.
+
 #### Settings page
 
 Every setting in `tv.json` can also be changed at
