@@ -979,6 +979,18 @@ every photograph is found and dated; the dates are kept beside the small copies
 (`dates.json`), so the next time only new photographs are read. In the
 television app the screen saver stays off while a slideshow moves on by itself.
 
+In a corner beside each photograph are a line about it, where it was taken
+and when. The line is written by Ollama's vision model (`scraping.ollamaVisionModel`)
+from the 640-pixel copy when the photograph is first shown or is next in line,
+two at a time, and kept in `descriptions.json` beside the small copies; its
+tokens count under model usage. `photos.describe` turns it off; without Ollama
+there is none. The place is the nearest town to the photograph's GPS position,
+with its country, or the country alone farther than 25 km from any, from
+[GeoNames](https://www.geonames.org/)' list of places of a thousand people or
+more (CC BY 4.0), downloaded once to `places` in the state folder
+(`photos.placesUrl`): the positions never leave this computer. `photos.places`
+turns it off.
+
 The television gets each photograph made for its screen: turned the right way
 up, no larger than the screen (4K at most), as a JPEG of a few hundred
 kilobytes, made when it is first asked for. The next two are made while one is

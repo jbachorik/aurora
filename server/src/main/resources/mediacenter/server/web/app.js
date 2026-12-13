@@ -25,7 +25,8 @@
     var el = {};
     ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
-        'bar-fill', 'overlay-time', 'toast', 'photos', 'photo-a', 'photo-b', 'photo-caption'].forEach(function (id) {
+        'bar-fill', 'overlay-time', 'toast', 'photos', 'photo-a', 'photo-b', 'photo-caption',
+        'photo-about', 'photo-what', 'photo-where', 'photo-when'].forEach(function (id) {
         el[id] = document.getElementById(id);
     });
 
@@ -720,6 +721,7 @@
         if (!viewing) { return; }
         clearTimeout(viewing.timer);
         clearTimeout(viewing.captionTimer);
+        clearTimeout(viewing.aboutTimer);
         keepAwake(false);
         state.viewing = null;
         el.photos.hidden = true;
@@ -729,6 +731,7 @@
             el[id].removeAttribute('src');
         });
         el['photo-caption'].classList.remove('visible');
+        el['photo-about'].classList.remove('visible');
         releaseLayer();
         // Back in the folder, on the photograph last looked at.
         if (viewing.folder === (state.folder && state.folder.path) && viewing.photos.length) {
@@ -785,6 +788,7 @@
             current.classList.remove('shown');
             viewing.front = next === el['photo-a'] ? 'a' : 'b';
             caption(photoCaption(viewing), false);
+            about(viewing, path, token, 0);
             fetchAhead(viewing);
             schedule(viewing);
         };
@@ -793,9 +797,41 @@
             caption(photoCaption(viewing) + ' — cannot be shown', false);
             schedule(viewing);
         };
+        el['photo-about'].classList.remove('visible');
         // Asked for afresh even when it is the same picture, so that it loads.
         next.removeAttribute('src');
         next.src = photoUrl(path);
+    }
+
+    /** How often, and how many times, a line still being written is asked for again. */
+    var ABOUT_RETRY_MS = 3000;
+    var ABOUT_TRIES = 20;
+
+    /** When and where the photograph on show was taken, and a line about it, in the corner. */
+    function about(viewing, path, token, tries) {
+        fetch('/api/photo-info?path=' + encodeURIComponent(path))
+            .then(function (response) { return response.ok ? response.json() : null; })
+            .then(function (info) {
+                if (!info || state.viewing !== viewing || token !== viewing.token) { return; }
+                el['photo-what'].textContent = info.description || '';
+                el['photo-where'].textContent = info.place || '';
+                el['photo-when'].textContent = info.taken ? takenText(info.taken) : '';
+                el['photo-about'].classList.toggle('visible',
+                    !!(info.description || info.place || info.taken));
+                if (info.describing && tries < ABOUT_TRIES) {
+                    viewing.aboutTimer = setTimeout(function () {
+                        about(viewing, path, token, tries + 1);
+                    }, ABOUT_RETRY_MS);
+                }
+            })
+            .catch(function () { /* the corner stays empty */ });
+    }
+
+    function takenText(millis) {
+        var date = new Date(millis);
+        var day = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+        var time = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        return day + ', ' + time;
     }
 
     function photoCaption(viewing) {
@@ -812,8 +848,11 @@
         viewing.ahead = [];
         for (var k = 1; k <= PHOTOS_AHEAD && k < viewing.photos.length; k++) {
             var image = new Image();
-            image.src = photoUrl(viewing.photos[(viewing.index + k) % viewing.photos.length]);
+            var ahead = viewing.photos[(viewing.index + k) % viewing.photos.length];
+            image.src = photoUrl(ahead);
             viewing.ahead.push(image);
+            // Its line starts being written now, to be ready when it is shown.
+            fetch('/api/photo-info?path=' + encodeURIComponent(ahead)).catch(function () { });
         }
         if (viewing.source && viewing.index > viewing.photos.length - 50) { morePhotos(); }
     }

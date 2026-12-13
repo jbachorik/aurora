@@ -35,6 +35,12 @@
                 { key: 'slideshowSeconds', type: 'number', label: 'Slideshow: seconds per photograph' },
                 { key: 'cacheMegabytes', type: 'number', label: 'Room for small copies (MB)',
                   help: 'Photographs are made small enough for the television when first shown, and kept on this computer; past this, the ones looked at longest ago go.' },
+                { key: 'describe', type: 'bool', label: 'Describe each photograph',
+                  help: 'Ollama\'s vision model writes a line about each photograph when it is first shown; the photograph is sent to it, small. Counted under model usage.' },
+                { key: 'places', type: 'bool', label: 'Name where photographs were taken',
+                  help: 'From their GPS position and a list of towns downloaded once to this computer; the positions stay here.' },
+                { key: 'placesUrl', type: 'text', label: 'List of towns', more: true,
+                  help: 'GeoNames\' places of a thousand people or more (CC BY 4.0), or another file in its format.' },
                 { key: 'cacheDirectory', type: 'text', label: 'Small copies folder', more: true, browse: true,
                   help: 'On this computer\'s own disk.' }
             ] }
