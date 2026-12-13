@@ -11,8 +11,8 @@ import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 /**
- * Finds, in the background, the tempo of every track in the slideshows'
- * music, one track at a time with a rest between, so that mixes start at
+ * Finds, in the background, the tempo and sound of every track in the
+ * slideshows' music, one track at a time with a rest between, so that mixes start at
  * once rather than reading each tempo from the share first. Tracks whose
  * tempo is known are passed over; a pass is made again now and then for
  * the tracks added since.
@@ -68,10 +68,10 @@ final class TempoPass {
                 int done = 0;
                 for (String track : order) {
                     Optional<Path> file = files.apply(track);
-                    if (file.isEmpty() || tempos.known(file.get()).isPresent()) {
+                    if (file.isEmpty() || tempos.measured(file.get())) {
                         continue;
                     }
-                    tempos.tempo(file.get());
+                    tempos.measure(file.get());
                     done++;
                     Thread.sleep(REST);
                 }

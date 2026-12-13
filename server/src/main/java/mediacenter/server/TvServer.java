@@ -184,6 +184,7 @@ public final class TvServer implements AutoCloseable {
     private final MusicMix mixes;
     private final TrackTempo tempos;
     private final TempoPass tempoPass;
+    private final Optional<TrackMoods> trackMoods;
     private final Progress progress = new Progress();
     private final Map<Path, Soundtrack> musicTracks = new ConcurrentHashMap<>();
     private final Optional<MusicCovers> covers;
@@ -246,6 +247,7 @@ public final class TvServer implements AutoCloseable {
         this.mixes = new MusicMix(settings.stateDirectory().resolve(MusicMix.FOLDER),
                 () -> tools.flatMap(ConversionTools::ffmpeg), tempos, this::durationOf);
         this.tempoPass = new TempoPass(soundtrack::tracks, soundtrack::file, tempos);
+        this.trackMoods = trackMoods(settings);
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
                         URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
@@ -365,6 +367,16 @@ public final class TvServer implements AutoCloseable {
                 scraping.usage());
         return Optional.of(new SmartSoundtrack(settings.stateDirectory(),
                 (prompt, subject) -> model.answer(prompt, subject, MODEL_ANSWER_AT_MOST), Clock.systemUTC()));
+    }
+
+    /** Ollama's text model labelling each track of the slideshows' music, where both are set up. */
+    private Optional<TrackMoods> trackMoods(TvSettings settings) {
+        if (!settings.music().smartSoundtrack() || settings.photos().soundtrackFolder().isEmpty()) {
+            return Optional.empty();
+        }
+        return textModel(settings).map(model -> new TrackMoods(settings.stateDirectory(),
+                settings.photos().soundtrackFolder().get(),
+                (prompt, subject) -> model.answer(prompt, subject, MODEL_ANSWER_AT_MOST), soundtrack::tracks));
     }
 
     /** How long the text model may take over one answer about music. */
@@ -577,7 +589,7 @@ public final class TvServer implements AutoCloseable {
             List<MusicMix.Track> tracksToMix = playlist.tracks().stream()
                     .map(track -> new MusicMix.Track(base.isEmpty() ? track : base + "/" + track, folder.resolve(track)))
                     .toList();
-            mixes.start(tracksToMix, track -> albumMood(track.file()),
+            mixes.start(tracksToMix, track -> trackMood(track.file()),
                     (done, total) -> progress.at(job, "tempos", done, total))
                     .ifPresent(id -> body.put("mix", new JsonString(id)));
         }
@@ -653,6 +665,31 @@ public final class TvServer implements AutoCloseable {
         respondJson(exchange, 200, new JsonObject(body));
     }
 
+    /**
+     * What a track is like, for a mix: its own moods and energy where the
+     * model gave it some; else its album's, the energy put together with its
+     * sound as measured, a rougher guide (a quietly mastered record measures
+     * quiet, a busy drum busy) used only until the track has its own.
+     */
+    private Optional<SmartSoundtrack.Mood> trackMood(Path track) {
+        Optional<SmartSoundtrack.Mood> album = albumMood(track);
+        Optional<TrackMoods.Label> own = trackMoods.flatMap(labels -> labels.of(track));
+        List<Integer> energies = new ArrayList<>();
+        if (own.isPresent()) {
+            energies.add(own.get().energy());
+        } else {
+            tempos.energy(track).ifPresent(energies::add);
+            album.ifPresent(mood -> energies.add(mood.energy()));
+        }
+        if (energies.isEmpty()) {
+            return Optional.empty();
+        }
+        int energy = (int) Math.round(energies.stream().mapToInt(Integer::intValue).average().orElse(3));
+        List<String> moods = own.map(TrackMoods.Label::moods)
+                .or(() -> album.map(SmartSoundtrack.Mood::moods)).orElse(List.of());
+        return Optional.of(new SmartSoundtrack.Mood(moods, energy));
+    }
+
     /** What a track's album was labelled with, where it is in the slideshows' music folder. */
     private Optional<SmartSoundtrack.Mood> albumMood(Path track) {
         if (smartSoundtrack.isEmpty() || soundtrackFolder.isEmpty()) {
@@ -689,7 +726,7 @@ public final class TvServer implements AutoCloseable {
         for (String track : MusicFiles.below(location.get().path(), TRACKS_DEPTH, MOST_TRACKS, settings::isHidden)) {
             tracks.add(new MusicMix.Track(base.isEmpty() ? track : base + "/" + track, location.get().path().resolve(track)));
         }
-        Optional<String> id = mixes.start(tracks, track -> albumMood(track.file()),
+        Optional<String> id = mixes.start(tracks, track -> trackMood(track.file()),
                 (done, total) -> progress.at(job, "tempos", done, total));
         id.ifPresent(made -> lookUpCovers(made));
         progress.at(job, "done");
@@ -791,7 +828,7 @@ public final class TvServer implements AutoCloseable {
         // Asked for as a mix, once the music is chosen: one stream, each track running into the next.
         if (query(exchange).containsKey("mix") && complete && !played.isEmpty()) {
             List<MusicMix.Track> toMix = slideshowMix(played);
-            mixes.start(toMix, track -> albumMood(track.file()), (done, total) -> { })
+            mixes.start(toMix, track -> trackMood(track.file()), (done, total) -> { })
                     .flatMap(mixes::mix)
                     .ifPresent(mix -> {
                         body.put("mix", new JsonString(mix.id));
@@ -979,6 +1016,7 @@ public final class TvServer implements AutoCloseable {
         if (soundtrack.configured()) {
             tempoPass.start();
         }
+        trackMoods.ifPresent(TrackMoods::start);
         LOG.log(Level.INFO, () -> "Television server listening on " + server.getAddress());
     }
 
@@ -992,6 +1030,7 @@ public final class TvServer implements AutoCloseable {
         server.stop(0);
         labeller.ifPresent(PhotoLabeller::stop);
         tempoPass.stop();
+        trackMoods.ifPresent(TrackMoods::stop);
         executor.shutdownNow();
         conversions.close();
         tools.ifPresent(ConversionTools::close);

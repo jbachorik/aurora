@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,13 +24,16 @@ import java.util.logging.Logger;
 import mediacenter.json.Json;
 import mediacenter.json.JsonException;
 import mediacenter.json.JsonValue;
+import mediacenter.json.JsonValue.JsonArray;
 import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 
 /**
  * How fast a track is, in beats a minute: a minute of it from its first
  * half-minute on, decoded by ffmpeg to a low rate, and the period at which
- * its loudness rises most regularly. Found once a track and kept in the
+ * its loudness rises most regularly. From the same minute, how loud it is
+ * and how busy, how strongly its sound keeps changing: together its
+ * energy, measured rather than guessed. Found once a track and kept in the
  * state folder.
  */
 final class TrackTempo {
@@ -37,6 +41,11 @@ final class TrackTempo {
     private static final Logger LOG = Logger.getLogger(TrackTempo.class.getName());
 
     static final String FILE = "music-tempo.json";
+    static final String SOUND_FILE = "music-sound.json";
+
+    /** How loud a track is, in decibels below full scale, and how busy, its loudness rising per second. */
+    record Sound(double loudness, double busy) {
+    }
 
     static final int RATE = 11025;
     static final int HOP = 256;
@@ -49,14 +58,68 @@ final class TrackTempo {
     private static final Duration DECODING_AT_MOST = Duration.ofSeconds(60);
 
     private final Path file;
+    private final Path soundFile;
     private final Supplier<Optional<Path>> ffmpeg;
     private final Map<String, Double> tempos = new ConcurrentHashMap<>();
+    private final Map<String, Sound> sounds = new ConcurrentHashMap<>();
     private int unsaved;
+    /** Every loudness and busyness measured, in order, for telling where a track falls among them. */
+    private double[] loudnesses = new double[0];
+    private double[] busynesses = new double[0];
 
     TrackTempo(Path stateDirectory, Supplier<Optional<Path>> ffmpeg) {
         this.file = stateDirectory.resolve(FILE);
+        this.soundFile = stateDirectory.resolve(SOUND_FILE);
         this.ffmpeg = ffmpeg;
         read();
+        readSounds();
+    }
+
+    /** Whether the track's tempo and sound were both found before, or tried. */
+    boolean measured(Path track) {
+        Optional<String> key = key(track);
+        return key.isPresent() && tempos.containsKey(key.get()) && sounds.containsKey(key.get());
+    }
+
+    /** How loud and busy the track was measured to be, if it was. */
+    Optional<Sound> sound(Path track) {
+        return key(track).map(sounds::get).filter(sound -> !Double.isNaN(sound.loudness()));
+    }
+
+    /**
+     * The track's energy as measured, 1 (quiet and still) to 5 (loud and
+     * busy): where its loudness and busyness fall among all the tracks
+     * measured. Empty until enough are measured to tell.
+     */
+    Optional<Integer> energy(Path track) {
+        Optional<Sound> sound = sound(track);
+        if (sound.isEmpty()) {
+            return Optional.empty();
+        }
+        double[] loud;
+        double[] busy;
+        synchronized (this) {
+            if (loudnesses.length != sounds.size()) {
+                loudnesses = sounds.values().stream().mapToDouble(Sound::loudness).filter(v -> !Double.isNaN(v))
+                        .sorted().toArray();
+                busynesses = sounds.values().stream().mapToDouble(Sound::busy).filter(v -> !Double.isNaN(v))
+                        .sorted().toArray();
+            }
+            loud = loudnesses;
+            busy = busynesses;
+        }
+        if (loud.length < 30) {
+            return Optional.empty();
+        }
+        double share = (rank(loud, sound.get().loudness()) + rank(busy, sound.get().busy())) / 2;
+        return Optional.of(1 + (int) Math.min(4, Math.floor(share * 5)));
+    }
+
+    /** Where a value falls among sorted values, 0 to 1. */
+    static double rank(double[] sorted, double value) {
+        int below = Arrays.binarySearch(sorted, value);
+        int at = below >= 0 ? below : -below - 1;
+        return sorted.length <= 1 ? 0.5 : (double) at / (sorted.length - 1);
     }
 
     /** The tempo found before, if it was. */
@@ -74,8 +137,22 @@ final class TrackTempo {
         if (kept != null) {
             return kept > 0 ? Optional.of(kept) : Optional.empty();
         }
-        Optional<Double> found = decode(track).flatMap(TrackTempo::estimate);
+        return measure(track);
+    }
+
+    /**
+     * Decodes the track once and keeps its tempo and sound; its tempo,
+     * empty when it cannot be told.
+     */
+    Optional<Double> measure(Path track) {
+        Optional<String> key = key(track);
+        if (key.isEmpty()) {
+            return Optional.empty();
+        }
+        Optional<short[]> samples = decode(track);
+        Optional<Double> found = samples.flatMap(TrackTempo::estimate);
         tempos.put(key.get(), found.orElse(0.0));
+        sounds.put(key.get(), samples.flatMap(TrackTempo::soundOf).orElse(new Sound(Double.NaN, Double.NaN)));
         boolean due;
         synchronized (this) {
             due = ++unsaved >= 10;
@@ -192,6 +269,39 @@ final class TrackTempo {
         return Optional.of(Math.round(60 * framesPerSecond / lag * 2) / 2.0);
     }
 
+    /**
+     * How loud mono samples are, in decibels below full scale, and how busy,
+     * the loudness rising per second, frame by frame. Static and pure, for
+     * testing.
+     */
+    static Optional<Sound> soundOf(short[] samples) {
+        int frames = samples.length / HOP - 1;
+        if (frames < 200) {
+            return Optional.empty();
+        }
+        double total = 0;
+        for (short sample : samples) {
+            total += (double) sample * sample;
+        }
+        double rms = Math.sqrt(total / samples.length) / Short.MAX_VALUE;
+        double loudness = 20 * Math.log10(Math.max(rms, 1e-6));
+        double rising = 0;
+        double previous = 0;
+        for (int f = 0; f < frames; f++) {
+            double energy = 0;
+            for (int i = f * HOP; i < f * HOP + HOP; i++) {
+                energy += (double) samples[i] * samples[i];
+            }
+            double level = Math.log1p(energy / HOP);
+            if (f > 0) {
+                rising += Math.max(0, level - previous);
+            }
+            previous = level;
+        }
+        double seconds = (double) samples.length / RATE;
+        return Optional.of(new Sound(loudness, rising / seconds));
+    }
+
     private static double correlationAt(double[] onset, int lag) {
         double sum = 0;
         for (int f = lag; f < onset.length; f++) {
@@ -250,6 +360,7 @@ final class TrackTempo {
 
     synchronized void save() {
         unsaved = 0;
+        saveSounds();
         Map<String, JsonValue> members = new LinkedHashMap<>();
         tempos.forEach((key, bpm) -> members.put(key, new JsonNumber(bpm)));
         try {
@@ -274,6 +385,44 @@ final class TrackTempo {
             });
         } catch (IOException | JsonException | RuntimeException e) {
             LOG.log(Level.INFO, () -> "Could not read the tracks' tempos in " + file);
+        }
+    }
+
+    private void saveSounds() {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        sounds.forEach((key, sound) -> members.put(key, Double.isNaN(sound.loudness())
+                ? new JsonNumber(0)
+                : new JsonArray(List.of(new JsonNumber(round(sound.loudness())), new JsonNumber(round(sound.busy()))))));
+        try {
+            Files.createDirectories(soundFile.getParent());
+            Path partial = soundFile.resolveSibling(SOUND_FILE + ".partial");
+            Files.writeString(partial, Json.write(new JsonObject(members)), StandardCharsets.UTF_8);
+            Files.move(partial, soundFile, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            LOG.log(Level.INFO, () -> "Could not keep the tracks' sound in " + soundFile + ": " + e.getMessage());
+        }
+    }
+
+    private static double round(double value) {
+        return Math.round(value * 100) / 100.0;
+    }
+
+    private void readSounds() {
+        if (!Files.isRegularFile(soundFile)) {
+            return;
+        }
+        try {
+            Json.parseObject(Files.readString(soundFile, StandardCharsets.UTF_8)).members().forEach((key, value) -> {
+                if (value instanceof JsonArray(List<JsonValue> pair) && pair.size() == 2
+                        && pair.get(0) instanceof JsonNumber(double loudness)
+                        && pair.get(1) instanceof JsonNumber(double busy)) {
+                    sounds.put(key, new Sound(loudness, busy));
+                } else if (value instanceof JsonNumber) {
+                    sounds.put(key, new Sound(Double.NaN, Double.NaN));
+                }
+            });
+        } catch (IOException | JsonException | RuntimeException e) {
+            LOG.log(Level.INFO, () -> "Could not read the tracks' sound in " + soundFile);
         }
     }
 

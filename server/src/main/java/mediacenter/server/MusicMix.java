@@ -167,7 +167,7 @@ final class MusicMix {
                 cost += apart;
                 boolean clashing = mine.isEmpty() || theirs.isEmpty()
                         || !TrackTempo.together(mine.get(), theirs.get());
-                cost += unlike(moods.apply(before), moods.apply(candidate)) * (clashing ? 0.5 : 0.25);
+                cost += unlike(moods.apply(before), moods.apply(candidate)) * (clashing ? 0.6 : 0.4);
                 if (album(candidate).equals(album(before))) {
                     cost += 0.2;
                 }
