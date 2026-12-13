@@ -120,8 +120,12 @@
             if (state.waiting) { stopWaiting(); } else { cancelDialog(); }
         } else if (state.playing) {
             stop(false);
-        } else {
+        } else if (state.folder && state.folder.parent !== null && state.folder.parent !== undefined) {
             up();
+        } else {
+            // At the top there is nothing left for Back to close: it leaves
+            // full screen and stays out, so the browser itself can be reached.
+            return;
         }
         // The Back that left full screen still counts as a key press the page
         // answers, which is all that asking again needs: the television goes
@@ -194,6 +198,10 @@
                 if (state.path !== path) { return; }
                 if (folder.loading) {
                     // The share is slow. The server keeps reading; ask again.
+                    // Meanwhile the top level still offers the settings.
+                    if (path === '' && !state.folder) {
+                        show({ path: '', name: '', parent: null, entries: [] }, false);
+                    }
                     status('Loading… the library is slow to answer');
                     state.retry = setTimeout(function () { load(path, true); }, 1500);
                     return;
@@ -216,9 +224,9 @@
         var focusedName = keepFocus && state.folder && state.folder.entries[state.focus]
             ? state.folder.entries[state.focus].name
             : state.remembered[folder.path];
-        if (folder.path === '' && !folder.loading) {
+        if (folder.path === '') {
             // The settings sit at the end of the top level, where the remote
-            // reaches them like any folder.
+            // reaches them like any folder, even while a slow share is read.
             folder.entries = folder.entries.concat([{ type: 'settings', name: 'Settings', title: 'Settings' }]);
         }
         state.folder = folder;
