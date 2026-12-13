@@ -14,10 +14,12 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -114,6 +116,7 @@ final class Ingestor {
         if (!dryRun) {
             retryPendingOriginals();
         }
+        Set<Path> seen = new HashSet<>();
         for (Path folder : ingest.watchedFolders()) {
             if (!Files.isDirectory(folder)) {
                 out.println("Watched folder is not reachable: " + folder);
@@ -130,9 +133,12 @@ final class Ingestor {
                 }
             }
             for (Candidate candidate : candidates) {
+                seen.add(candidate.file());
                 summary = summary.plus(ingestOne(candidate, true));
             }
         }
+        // A watch runs for weeks: forget files that are gone, filed or not.
+        lastSeen.keySet().retainAll(seen);
         return summary;
     }
 
