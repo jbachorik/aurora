@@ -180,6 +180,7 @@ public final class TvServer implements AutoCloseable {
     private final Optional<PhotoLabeller> labeller;
     private final PhotoSearch photoSearch;
     private final MusicPlaylist playlists;
+    private final MusicMix mixes;
     private final Map<Path, Soundtrack> musicTracks = new ConcurrentHashMap<>();
     private final Optional<MusicCovers> covers;
     private final Optional<MusicLyrics> lyrics;
@@ -236,6 +237,10 @@ public final class TvServer implements AutoCloseable {
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), photos::labels, ZoneId.systemDefault());
         this.playlists = new MusicPlaylist(textModel(settings).map(model -> (prompt, subject) ->
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), new Random());
+        this.mixes = new MusicMix(settings.stateDirectory().resolve(MusicMix.FOLDER),
+                () -> tools.flatMap(ConversionTools::ffmpeg),
+                new TrackTempo(settings.stateDirectory(), () -> tools.flatMap(ConversionTools::ffmpeg)),
+                this::durationOf);
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
                         URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
@@ -267,6 +272,8 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/music-video", guarded(this::handleMusicVideo));
         server.createContext("/api/photo-search", guarded(this::handlePhotoSearch));
         server.createContext("/api/playlist", guarded(this::handlePlaylist));
+        server.createContext("/mix/", guarded(this::handleMix));
+        server.createContext("/api/mix", guarded(this::handleFolderMix));
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
@@ -551,7 +558,108 @@ public final class TvServer implements AutoCloseable {
         Map<String, JsonValue> body = new LinkedHashMap<>();
         body.put("title", new JsonString(playlist.title()));
         body.put("tracks", new JsonArray(items));
+        // Asked for as a mix: one stream, each track running into the next.
+        if (query.containsKey("mix") && !playlist.tracks().isEmpty()) {
+            List<MusicMix.Track> tracksToMix = playlist.tracks().stream()
+                    .map(track -> new MusicMix.Track(base.isEmpty() ? track : base + "/" + track, folder.resolve(track)))
+                    .toList();
+            mixes.start(tracksToMix, track -> albumMood(track.file())).ifPresent(id -> body.put("mix", new JsonString(id)));
+        }
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** What a track's album was labelled with, where it is in the slideshows' music folder. */
+    private Optional<SmartSoundtrack.Mood> albumMood(Path track) {
+        if (smartSoundtrack.isEmpty() || soundtrackFolder.isEmpty()) {
+            return Optional.empty();
+        }
+        Path base = soundtrackFolder.get();
+        Path file = track.toAbsolutePath().normalize();
+        if (!file.startsWith(base) || file.getParent() == null) {
+            return Optional.empty();
+        }
+        String album = base.relativize(file.getParent()).toString().replace('\\', '/');
+        return smartSoundtrack.get().labelOf(base, album);
+    }
+
+    /**
+     * Every track in a music folder and the folders inside, mixed as a DJ
+     * would: {@code path} the folder. Its id, the tracks and a title.
+     */
+    private void handleFolderMix(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        if (location.isEmpty() || !Files.isDirectory(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such folder"));
+            return;
+        }
+        String base = location.get().relative();
+        List<MusicMix.Track> tracks = new ArrayList<>();
+        for (String track : MusicFiles.below(location.get().path(), TRACKS_DEPTH, MOST_TRACKS, settings::isHidden)) {
+            tracks.add(new MusicMix.Track(base.isEmpty() ? track : base + "/" + track, location.get().path().resolve(track)));
+        }
+        Optional<String> id = mixes.start(tracks, track -> albumMood(track.file()));
+        if (id.isEmpty()) {
+            respondJson(exchange, 404, error("There is no music here to mix"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("mix", new JsonString(id.get()));
+        body.put("title", new JsonString(location.get().name()));
+        body.put("tracks", new JsonArray(mixes.mix(id.get()).orElseThrow().parts().stream()
+                .<JsonValue>map(part -> trackItem(part.track().path())).toList()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * A mix: {@code /mix/ID/index.m3u8} its stream, growing as it is made;
+     * {@code /mix/ID/parts} which track plays when; {@code /mix/ID/p0_000.ts} its segments.
+     */
+    private void handleMix(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        String[] names = exchange.getRequestURI().getPath().substring("/mix/".length()).split("/");
+        Optional<MusicMix.Mix> mix = names.length == 2 ? mixes.mix(names[0]) : Optional.empty();
+        if (mix.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        switch (names[1]) {
+            case "index.m3u8" -> {
+                exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+                respond(exchange, 200, "application/vnd.apple.mpegurl",
+                        mix.get().playlist().getBytes(StandardCharsets.UTF_8));
+            }
+            case "parts" -> {
+                List<JsonValue> parts = new ArrayList<>();
+                for (MusicMix.Part part : mix.get().parts()) {
+                    Map<String, JsonValue> item = new LinkedHashMap<>();
+                    item.put("start", new JsonNumber(part.start()));
+                    item.put("offset", new JsonNumber(part.offset()));
+                    item.put("length", new JsonNumber(part.length()));
+                    part.tempo().ifPresent(bpm -> item.put("bpm", new JsonNumber(bpm)));
+                    item.put("track", trackItem(part.track().path()));
+                    parts.add(new JsonObject(item));
+                }
+                Map<String, JsonValue> body = new LinkedHashMap<>();
+                body.put("parts", new JsonArray(parts));
+                body.put("complete", new JsonBoolean(true));
+                respondJson(exchange, 200, new JsonObject(body));
+            }
+            default -> {
+                Optional<Path> segment = mix.get().segment(names[1]);
+                if (segment.isEmpty()) {
+                    respondText(exchange, 404, "Not found");
+                    return;
+                }
+                sendFile(exchange, segment.get(), "max-age=3600");
+            }
+        }
     }
 
     /** The slideshows' music: every track in the soundtrack folder, for the page to shuffle. */

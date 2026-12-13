@@ -1045,6 +1045,22 @@ the bottom: Play/Pause pauses it, Rewind and Fast-forward go a track back and
 on, Stop stops it. A video pauses it; a slideshow started while it plays has
 it rather than its own soundtrack.
 
+A music root's top starts with "Make a playlist…": what is typed, or dictated,
+in any language ("klidná hudba na deštivý večer", "Weihnachten") goes to the
+text model with every album, by its folders' names and what it was labelled
+with for slideshows (moods, energy, genres, decade, the language it is sung
+in, the occasions it suits), and the albums that clearly suit are played.
+Where the player can play HLS, as the television's can, a playlist plays as a
+mix, as does "Mix like a DJ" in a music folder's menu: one stream, each track
+running into the next. Each track's tempo is found once with ffmpeg and kept
+(`music-tempo.json` in the state folder); the order puts tempos that go
+together next to each other (the same, twice or half, three to two, four to
+three), the next one nudged up to 8% into step over an eight-second fade;
+where none is near, the next is one of like mood, faded in over four seconds.
+The tracks are made into the stream's segments, with a black picture, when
+first asked for and two ahead, kept in `music-mix` for the last three mixes;
+the stream can be skipped through and sought in as a film.
+
 While music plays, every folder starts with a "Now playing" row: the cover
 full size, the time, and the words, the line being sung lit and kept in the
 middle where they are timed. A music folder without a picture gets its

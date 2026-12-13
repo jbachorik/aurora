@@ -273,12 +273,14 @@
             folder.entries = [{ type: 'slideshow', name: '\u0000slideshow', title: 'Slideshow' }].concat(folder.entries);
         }
         // A photo root's top starts with finding photographs by what they show, once some are labelled.
-        if (folder.rootType === 'photos' && folder.path.indexOf('/') < 0 && folder.labelled > 0) {
+        if (folder.rootType === 'photos' && folder.path.indexOf('/') < 0 && folder.labelled > 0
+            && !folder.entries.some(function (entry) { return entry.type === 'photosearch'; })) {
             folder.entries = [{ type: 'photosearch', name: '\u0000photosearch', title: 'Find photographs…' }]
                 .concat(folder.entries);
         }
         // A music root's top starts with making a playlist of what is asked for.
-        if (folder.rootType === 'music' && folder.path.indexOf('/') < 0) {
+        if (folder.rootType === 'music' && folder.path.indexOf('/') < 0
+            && !folder.entries.some(function (entry) { return entry.type === 'playlist'; })) {
             folder.entries = [{ type: 'playlist', name: '\u0000playlist', title: 'Make a playlist…' }]
                 .concat(folder.entries);
         }
@@ -657,6 +659,9 @@
             if (state.folder.rootType === 'music') {
                 options.push({ label: 'Play', run: function () { playTracksBelow(entry, false); } });
                 options.push({ label: 'Shuffle', run: function () { playTracksBelow(entry, true); } });
+                if (mixesPlay()) {
+                    options.push({ label: 'Mix like a DJ', run: function () { mixFolder(entry); } });
+                }
                 ask(shownName(entry), options);
                 return;
             }
@@ -791,7 +796,8 @@
     function playlist(words, again) {
         var root = state.folder.path;
         if (!again) { toast('Choosing music for "' + words + '"…'); }
-        fetch('/api/playlist?q=' + encodeURIComponent(words) + '&path=' + encodeURIComponent(root))
+        fetch('/api/playlist?q=' + encodeURIComponent(words) + '&path=' + encodeURIComponent(root)
+            + (mixesPlay() ? '&mix=1' : ''))
             .then(function (response) {
                 if (response.status === 503) {
                     // The music is still being looked through.
@@ -803,8 +809,8 @@
             .then(function (made) {
                 if (!made) { return; }
                 if (!made.tracks || !made.tracks.length) { toast('No music suits "' + words + '"'); return; }
-                playTracks(made.tracks, 0);
-                toast((made.title || words) + ' · ' + made.tracks.length + ' tracks');
+                if (made.mix) { playMix(made); } else { playTracks(made.tracks, 0); }
+                toast((made.title || words) + ' · ' + made.tracks.length + ' tracks' + (made.mix ? ', mixed' : ''));
             })
             .catch(function () { toast('The playlist could not be made'); });
     }
@@ -940,6 +946,10 @@
     }
 
     function trackTime(audio, timing) {
+        if (timing && timing.mix) {
+            var part = mixPart(timing, audio);
+            return part ? Math.max(0, mixTime(audio, timing) - part.start + part.offset) : 0;
+        }
         if (audio.currentTime > 0 || !timing) {
             if (timing) { timing.reported = true; }
             return audio.currentTime || 0;
@@ -948,17 +958,107 @@
     }
 
     function trackLength(audio, timing) {
+        if (timing && timing.mix) { var part = mixPart(timing, audio); return part ? part.length : 0; }
         return isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (timing ? timing.length : 0);
     }
 
     /** Whether the track is over, said by the player or, where it says nothing, by its own clock; once. */
     function trackOver(audio, timing) {
-        if (!timing || timing.done) { return false; }
+        if (!timing || timing.done || timing.mix) { return false; }
         if (audio.ended || !timing.reported && timing.length && trackTime(audio, timing) > timing.length + 1) {
             timing.done = true;
             return true;
         }
         return false;
+    }
+
+    // -- a mix: the tracks as one stream from the server, each running into the next ---------
+
+    /** Whether this player can play the server's mixes: the television's can, as Safari's. */
+    function mixesPlay() {
+        return IN_APP || !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
+    }
+
+    /** Where in the stream it is: the player's time, or where it tells none, the stream's own clock. */
+    function mixTime(audio, timing) {
+        if (audio.currentTime > 0) { timing.reported = true; return audio.currentTime; }
+        return timing.elapsed + (timing.since !== null ? (Date.now() - timing.since) / 1000 : 0);
+    }
+
+    /** The track playing in the mix: the last to have started. */
+    function mixPart(timing, audio) {
+        var now = mixTime(audio, timing);
+        var found = null;
+        timing.parts.forEach(function (part) { if (part.start <= now + 0.05) { found = part; } });
+        return found || timing.parts[0] || null;
+    }
+
+    function mixParts() {
+        var current = music;
+        if (!current || !current.timing || !current.timing.mix) { return Promise.resolve(); }
+        return fetch('/mix/' + current.timing.mix + '/parts')
+            .then(function (response) { return response.json(); })
+            .then(function (found) {
+                if (music !== current) { return; }
+                current.timing.parts = found.parts || [];
+                current.timing.complete = !!found.complete;
+                current.tracks = current.timing.parts.map(function (part) { return part.track; });
+            })
+            .catch(function () { });
+    }
+
+    /** Plays a mix the server made of a playlist. */
+    function playMix(made) {
+        if (music) { stopLibraryMusic(); }
+        var audio = pageAudio();
+        music = { audio: audio, tracks: [made.tracks[0]], index: 0, failures: 0, total: made.tracks.length,
+            timing: { mix: made.mix, parts: [], complete: false, elapsed: 0, since: null, reported: false, done: false } };
+        var current = music;
+        audio.addEventListener('ended', function () { if (music === current) { stopLibraryMusic(); } });
+        audio.addEventListener('error', function () {
+            if (music === current) { stopLibraryMusic(); toast('The mix cannot be played'); }
+        });
+        audio.addEventListener('playing', function () { if (music === current) { nowPlaying(); } });
+        audio.addEventListener('pause', nowPlaying);
+        audio.addEventListener('timeupdate', nowTime);
+        music.clock = setInterval(nowTime, 500);
+        mixParts().then(function () {
+            if (music !== current) { return; }
+            audio.src = '/mix/' + made.mix + '/index.m3u8';
+            var playing = audio.play();
+            if (playing && playing.catch) { playing.catch(function () { }); }
+            clockRuns(current.timing, true);
+            refreshAwake();
+            current.lyrics = null;
+            nowPlaying();
+            if (state.folder) { show(state.folder, true); }
+        });
+    }
+
+    /** Every track in a folder and the folders inside, mixed by the server as a DJ would. */
+    function mixFolder(entry) {
+        toast('Mixing "' + shownName(entry) + '": finding the tempos…');
+        fetch('/api/mix?path=' + encodeURIComponent(entry.path))
+            .then(function (response) { return response.ok ? response.json() : null; })
+            .then(function (made) {
+                if (!made || !made.mix) { toast('This music could not be mixed'); return; }
+                playMix(made);
+                toast(made.title + ' · ' + made.tracks.length + ' tracks, mixed');
+            })
+            .catch(function () { toast('This music could not be mixed'); });
+    }
+
+    /** In a mix, the next or previous track is a place in the stream. */
+    function mixStep(delta) {
+        var timing = music.timing;
+        var part = mixPart(timing, music.audio);
+        var index = timing.parts.indexOf(part);
+        var target = delta < 0 && trackTime(music.audio, timing) - part.offset > 3 ? part : timing.parts[index + delta];
+        if (!target) { if (delta > 0 && timing.complete) { stopLibraryMusic(); } return; }
+        music.audio.currentTime = target.start + 0.1;
+        timing.elapsed = target.start + 0.1;
+        if (timing.since !== null) { timing.since = Date.now(); }
+        nowTime();
     }
 
     function playTracks(tracks, index) {
@@ -1007,6 +1107,7 @@
     /** The next or previous track; at the end of the list, the music stops. */
     function musicStep(delta, byItself) {
         if (!music) { return; }
+        if (music.timing && music.timing.mix) { mixStep(delta); return; }
         // Back to the start of this one first, as players do, unless it has only just begun.
         if (delta < 0 && trackTime(music.audio, music.timing) > 3) { playTrack(); return; }
         var next = music.index + delta;
@@ -1035,6 +1136,7 @@
         if (!music) { return; }
         var audio = music.audio;
         clearInterval(music.clock);
+        clearInterval(music.partsPoll);
         music = null;
         setTimeout(function () { dropAudio(audio); }, 0);
         refreshAwake();
@@ -1055,7 +1157,8 @@
         el['now-playing'].classList.toggle('paused', music.audio.paused);
         el['now-title'].textContent = track.title;
         el['now-where'].textContent = track.folder.split('/').slice(1).join('  ›  ')
-            + (music.tracks.length > 1 ? '   ·   ' + (music.index + 1) + ' of ' + music.tracks.length : '');
+            + ((music.total || music.tracks.length) > 1
+                ? '   ·   ' + (music.index + 1) + ' of ' + (music.total || music.tracks.length) : '');
         if (el['now-art'].getAttribute('src') !== track.art) {
             el['now-art'].style.visibility = 'hidden';
             el['now-art'].onload = function () { el['now-art'].style.visibility = ''; };
@@ -1068,6 +1171,16 @@
     function nowTime() {
         if (!music) { return; }
         var audio = music.audio;
+        if (music.timing && music.timing.mix && music.timing.parts.length) {
+            // The track the mix has reached: shown, with its words, as it comes.
+            var index = music.timing.parts.indexOf(mixPart(music.timing, audio));
+            if (index >= 0 && index !== music.index) {
+                music.index = index;
+                music.lyrics = null;
+                nowPlaying();
+                if (state.musicView) { showMusicView(); }
+            }
+        }
         if (trackOver(audio, music.timing)) { musicStep(1, true); return; }
         var now = trackTime(audio, music.timing);
         var length = trackLength(audio, music.timing);
