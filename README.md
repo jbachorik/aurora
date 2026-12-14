@@ -999,6 +999,17 @@ loudness and liveliness, its album's label, the labels given by hand and the
 moods and energy the mixes use for it. Only the slideshows' music folder is
 labelled by the model.
 
+Beside an artist's folder (one whose albums are in folders of their own) the
+pane shows the artist's picture, what Wikipedia says about them (its short
+description and the article's opening) and, where Ollama is set up, up to five
+facts the model picked out of the article, taken only from what it says; then
+the albums, each as the model labelled it. The article is looked up once, in
+the background, and kept in the state folder (`artists/`); an artist nothing
+was found for is asked about again after 30 days. Turn it off with
+`music.artistInfo`. `music.artistInfoUrl` is English Wikipedia's address; the
+check that a page is about music reads English words, so another language's
+Wikipedia would find little.
+
 In a corner beside each photograph are a line about it, where it was taken
 and when; one whose GPS position names its place has that and no line. The
 line is written by Ollama's vision model (`scraping.ollamaVisionModel`)

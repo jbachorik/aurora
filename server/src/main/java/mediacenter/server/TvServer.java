@@ -195,6 +195,7 @@ public final class TvServer implements AutoCloseable {
     private final Map<Path, Soundtrack> musicTracks = new ConcurrentHashMap<>();
     private final Optional<MusicCovers> covers;
     private final Optional<MusicLyrics> lyrics;
+    private final Optional<ArtistInfo> artists;
     /** Kept to be closed with the server; tests hand in their own and have none. */
     private Optional<ConversionTools> tools = Optional.empty();
     private Optional<SettingsPage> settingsPage = Optional.empty();
@@ -263,6 +264,11 @@ public final class TvServer implements AutoCloseable {
         this.lyrics = settings.music().lyrics()
                 ? Optional.of(MusicLyrics.online(settings.stateDirectory().resolve(LYRICS_FOLDER),
                         URI.create(settings.music().lyricsUrl()), Clock.systemUTC()))
+                : Optional.empty();
+        this.artists = settings.music().artistInfo()
+                ? Optional.of(ArtistInfo.online(settings.stateDirectory().resolve(ARTISTS_FOLDER),
+                        URI.create(settings.music().artistInfoUrl()), textModel(settings).map(model -> (prompt, subject) ->
+                                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), Clock.systemUTC()))
                 : Optional.empty();
         this.conversions = conversions.apply((from, to) -> {
             viewing.move(from, to);
@@ -454,6 +460,7 @@ public final class TvServer implements AutoCloseable {
 
     static final String COVERS_FOLDER = "music-covers";
     static final String LYRICS_FOLDER = "lyrics";
+    static final String ARTISTS_FOLDER = "artists";
 
     /** A track's lyrics, timed where known; "looking" while they are first looked up. */
     private void handleLyrics(HttpExchange exchange) throws IOException {
@@ -825,6 +832,28 @@ public final class TvServer implements AutoCloseable {
             albums.add(new JsonObject(found));
         }
         body.put("albums", new JsonArray(albums));
+        // An artist's own folder, its albums in folders below: who the artist is.
+        boolean artistsFolder = !albums.isEmpty() && tracks.stream().noneMatch(track -> track.indexOf('/') < 0);
+        if (artistsFolder && artists.isPresent()) {
+            Optional<String> artist = MusicIdentity.artist(folders)
+                    .or(() -> Optional.ofNullable(folder.getFileName()).map(Path::toString));
+            artist.ifPresent(name -> {
+                body.put("kind", new JsonString("artist"));
+                body.put("artist", new JsonString(name));
+                body.remove("title");
+                ArtistInfo.Artist known = artists.get().artist(name);
+                Map<String, JsonValue> about = new LinkedHashMap<>();
+                about.put("looking", new JsonBoolean(known.looking()));
+                if (known.found()) {
+                    about.put("title", new JsonString(known.title()));
+                    about.put("description", new JsonString(known.description()));
+                    about.put("opening", new JsonString(known.opening()));
+                    about.put("facts", strings(known.facts()));
+                    about.put("url", new JsonString(known.url()));
+                }
+                body.put("about", new JsonObject(about));
+            });
+        }
         List<JsonValue> each = new ArrayList<>();
         int labelled = 0;
         for (String track : tracks) {

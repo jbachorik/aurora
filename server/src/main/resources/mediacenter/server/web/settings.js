@@ -59,8 +59,11 @@
                   help: 'From LRCLIB, timed to the music where it has them; kept on this computer.' },
                 { key: 'smartSoundtrack', type: 'bool', label: 'Choose slideshow music to suit the photographs',
                   help: 'Ollama\'s model labels the music once, then picks what fits each slideshow.' },
+                { key: 'artistInfo', type: 'bool', label: 'Look up artists on Wikipedia',
+                  help: 'Shown beside an artist\'s folder, with facts Ollama\'s model picks out of the article; kept on this computer.' },
                 { key: 'coverArtUrl', type: 'text', label: 'Music catalogue', more: true },
-                { key: 'lyricsUrl', type: 'text', label: 'Lyrics service', more: true }
+                { key: 'lyricsUrl', type: 'text', label: 'Lyrics service', more: true },
+                { key: 'artistInfoUrl', type: 'text', label: 'Wikipedia', more: true }
             ] }
         ] },
         { id: 'converting', title: 'Converting', groups: [

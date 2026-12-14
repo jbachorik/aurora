@@ -570,18 +570,29 @@
         box.textContent = '';
         box.scrollTop = 0;
         clearTimeout(detailsTimer);
-        detailsTimer = setTimeout(function () {
+        var asked = 0;
+        function ask() {
             fetch(detailed.url + '?path=' + encodeURIComponent(entry.path))
                 .then(function (response) { return response.ok ? response.json() : null; })
                 .then(function (details) {
                     if (token !== detailsToken || !details) { return; }
+                    var top = box.scrollTop;
                     box.textContent = '';
                     box.appendChild(detailed.lay(details));
+                    box.scrollTop = top;
+                    // An artist still being looked up is asked about again, while it stays in view.
+                    if (details.about && details.about.looking && ++asked < DETAILS_ASKED_AT_MOST) {
+                        detailsTimer = setTimeout(ask, DETAILS_ASKED_EVERY_MILLIS);
+                    }
                     if (!state.readingDetails) { drift('detail-overview', box); }
                 })
                 .catch(function () { });
-        }, instant ? 0 : 250);
+        }
+        detailsTimer = setTimeout(ask, instant ? 0 : 250);
     }
+
+    var DETAILS_ASKED_EVERY_MILLIS = 3000;
+    var DETAILS_ASKED_AT_MOST = 30;
 
     /** A box of details, and the ways of filling it: headings, lines, pairs and tags. */
     function factsBox() {
@@ -707,9 +718,28 @@
                 box.pairs([['Suits', label.occasions.join(', ')]]);
             }
         }
-        if (details.kind === 'album') {
-            box.heading('Album');
-            box.pairs([['Artist', details.artist || ''], ['Album', details.title || ''], ['Year', details.year || ''],
+        if (details.kind === 'artist') {
+            var about = details.about || {};
+            box.heading(details.artist);
+            if (about.description) { box.line(about.description, 'subtitle'); }
+            if (about.opening) {
+                about.opening.split(/\n+/).forEach(function (paragraph) {
+                    if (paragraph.trim()) { box.line(paragraph.trim()); }
+                });
+            } else {
+                box.line(about.looking ? 'Looking the artist up on Wikipedia…' : 'Nothing found on Wikipedia', 'waiting');
+            }
+            if (about.facts && about.facts.length) {
+                box.heading('Did you know');
+                about.facts.forEach(function (fact) { box.line('•  ' + fact, 'fact'); });
+            }
+            if (about.title) { box.line('From Wikipedia: ' + about.title, 'waiting'); }
+        }
+        if (details.kind === 'album' || details.kind === 'artist') {
+            var artistOnly = details.kind === 'artist';
+            box.heading(artistOnly ? 'In the library' : 'Album');
+            box.pairs([['Artist', artistOnly ? '' : details.artist || ''], ['Album', details.title || ''],
+                ['Year', details.year || ''],
                 ['Genre', (details.genres || []).join(', ')],
                 ['Tracks', details.tracks ? String(details.tracks) : ''],
                 ['Size', details.size ? sizeText(details.size) : '']]);
@@ -730,7 +760,7 @@
                 box.heading('Your labels');
                 box.tags(details.labels);
             }
-            var each = details.each || [];
+            var each = artistOnly ? [] : details.each || [];
             if (each.length) {
                 box.heading('Tracks');
                 if (details.tracks) {

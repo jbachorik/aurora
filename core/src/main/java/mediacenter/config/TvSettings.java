@@ -70,17 +70,28 @@ public record TvSettings(
      * @param lyricsUrl      the lyrics service (LRCLIB)
      * @param smartSoundtrack whether a slideshow's music is chosen by Ollama's
      *                       model to suit its photographs, from music it labelled
+     * @param artistInfo     whether an artist's folder gets what Wikipedia says
+     *                       about the artist looked up, with facts Ollama's model
+     *                       picks out of it where it is set up
+     * @param artistInfoUrl  the Wikipedia it is looked up in
      */
     public record Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl,
-            boolean smartSoundtrack) {
+            boolean smartSoundtrack, boolean artistInfo, String artistInfoUrl) {
 
         public static final String DEFAULT_COVER_ART_URL = "https://api.deezer.com";
         public static final String DEFAULT_LYRICS_URL = "https://lrclib.net";
-        public static final Music DEFAULT = new Music(true, true, DEFAULT_COVER_ART_URL, DEFAULT_LYRICS_URL, true);
+        public static final String DEFAULT_ARTIST_INFO_URL = "https://en.wikipedia.org";
+        public static final Music DEFAULT = new Music(true, true, DEFAULT_COVER_ART_URL, DEFAULT_LYRICS_URL, true,
+                true, DEFAULT_ARTIST_INFO_URL);
 
         public Music {
             coverArtUrl = coverArtUrl == null || coverArtUrl.isBlank() ? DEFAULT_COVER_ART_URL : coverArtUrl;
             lyricsUrl = lyricsUrl == null || lyricsUrl.isBlank() ? DEFAULT_LYRICS_URL : lyricsUrl;
+            artistInfoUrl = artistInfoUrl == null || artistInfoUrl.isBlank() ? DEFAULT_ARTIST_INFO_URL : artistInfoUrl;
+        }
+
+        public Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl, boolean smartSoundtrack) {
+            this(coverArt, lyrics, coverArtUrl, lyricsUrl, smartSoundtrack, true, DEFAULT_ARTIST_INFO_URL);
         }
     }
 
@@ -444,7 +455,9 @@ public record TvSettings(
                 flag(document, "lyrics").orElse(true),
                 document.nonBlankString("coverArtUrl").orElse(Music.DEFAULT_COVER_ART_URL),
                 document.nonBlankString("lyricsUrl").orElse(Music.DEFAULT_LYRICS_URL),
-                flag(document, "smartSoundtrack").orElse(true));
+                flag(document, "smartSoundtrack").orElse(true),
+                flag(document, "artistInfo").orElse(true),
+                document.nonBlankString("artistInfoUrl").orElse(Music.DEFAULT_ARTIST_INFO_URL));
     }
 
     private static Photos readPhotos(JsonObject document, Path stateDirectory) {
@@ -566,6 +579,8 @@ public record TvSettings(
         musicMembers.put("coverArtUrl", new JsonString(music.coverArtUrl()));
         musicMembers.put("lyricsUrl", new JsonString(music.lyricsUrl()));
         musicMembers.put("smartSoundtrack", new JsonBoolean(music.smartSoundtrack()));
+        musicMembers.put("artistInfo", new JsonBoolean(music.artistInfo()));
+        musicMembers.put("artistInfoUrl", new JsonString(music.artistInfoUrl()));
         document.put("music", new JsonObject(musicMembers));
         return new JsonObject(document);
     }

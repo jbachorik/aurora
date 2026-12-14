@@ -340,3 +340,5 @@ body.settings-page { display: block; max-width: 56em; margin: 0 auto; padding: 1
 button.picker-entry:focus, button.picker-entry:hover { border-color: var(--mc-accent); background: rgba(255, 255, 255, 0.06); outline: none; }
 .picker-message { color: var(--mc-text-dim); min-height: 1.2em; }
 .picker-actions { display: flex; gap: 0.6em; }
+.facts p.subtitle { color: var(--mc-accent); margin-bottom: 0.5vw; }
+.facts p.fact { margin-bottom: 0.35vw; }
