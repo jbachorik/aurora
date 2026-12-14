@@ -83,6 +83,11 @@ final class Soundtrack {
         return new Tracks(found, foundAt != null);
     }
 
+    /** Whether the folder is being looked through now, in the background. */
+    synchronized boolean looking() {
+        return looking;
+    }
+
     private void look() {
         Path base = folder.orElseThrow();
         List<String> tracks = MusicFiles.below(base, DEPTH, MOST, name -> false);

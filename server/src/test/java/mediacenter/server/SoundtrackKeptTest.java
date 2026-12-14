@@ -32,6 +32,14 @@ class SoundtrackKeptTest {
         return soundtrack.tracks().tracks();
     }
 
+    /** Waits for a look in the background to end, so that nothing is written once the test is over. */
+    private static void settled(Soundtrack soundtrack) throws InterruptedException {
+        for (int i = 0; i < 200 && soundtrack.looking(); i++) {
+            Thread.sleep(25);
+        }
+        assertFalse(soundtrack.looking(), "the look through the folder ended");
+    }
+
     @Test
     @DisplayName("the tracks found are there at once after a start, before the folder is looked through again")
     void keptBetweenStarts() throws IOException, InterruptedException {
@@ -47,6 +55,7 @@ class SoundtrackKeptTest {
         Soundtrack.Tracks atOnce = again.tracks();
         assertTrue(atOnce.complete());
         assertEquals(first, atOnce.tracks());
+        settled(again);
     }
 
     @Test
@@ -60,7 +69,7 @@ class SoundtrackKeptTest {
 
         Soundtrack again = new Soundtrack(Optional.of(temp.resolve("music")), Clock.systemUTC(), Optional.of(kept));
         again.tracks();
-        Thread.sleep(500);
+        settled(again);
         assertEquals(List.of("Artist/Album/01 One.mp3"), again.tracks().tracks());
         assertFalse(Files.readString(kept).contains("\"tracks\":[]"));
     }
