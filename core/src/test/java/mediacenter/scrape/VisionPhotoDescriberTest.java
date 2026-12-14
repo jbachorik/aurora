@@ -16,6 +16,18 @@ class VisionPhotoDescriberTest {
     }
 
     @Test
+    @DisplayName("a turn or a panel is read from the answer, in a code fence or not, and only if allowed")
+    void number() {
+        List<Integer> turns = List.of(0, 90, 180, 270);
+        assertEquals(Optional.of(90), VisionPhotoDescriber.number(reply("\"{\\\"turn\\\": 90}\""), "turn", turns));
+        assertEquals(Optional.of(3), VisionPhotoDescriber.number(
+                reply("\"```json\\n{\\\"upright\\\": 3}\\n```\""), "upright", List.of(1, 2, 3, 4)));
+        assertEquals(Optional.empty(), VisionPhotoDescriber.number(reply("\"{\\\"turn\\\": 45}\""), "turn", turns));
+        assertEquals(Optional.empty(), VisionPhotoDescriber.number(reply("\"{\\\"turn\\\": 90.5}\""), "turn", turns));
+        assertEquals(Optional.empty(), VisionPhotoDescriber.number(reply("\"It looks upright.\""), "turn", turns));
+    }
+
+    @Test
     @DisplayName("a label gives the line, the tags in lower case without repeats, and the people seen")
     void parseLabel() {
         String body = reply("\"{\\\"description\\\": \\\"palm trees on an empty beach.\\\", "

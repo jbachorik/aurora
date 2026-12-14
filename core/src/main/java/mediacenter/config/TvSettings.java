@@ -105,10 +105,13 @@ public record TvSettings(
      *                         what they show; needs {@code describe}
      * @param labellingMegabits how much of the network that labelling may take
      *                         reading photographs, in megabits a second
+     * @param turnByModel      whether that labelling also finds photographs
+     *                         stored on their side or upside down, which are
+     *                         then shown the right way up
      */
     public record Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds,
             boolean describe, boolean places, String placesUrl, String soundtrack, boolean labelAll,
-            int labellingMegabits) {
+            int labellingMegabits, boolean turnByModel) {
 
         public static final int DEFAULT_LABELLING_MEGABITS = 20;
 
@@ -134,7 +137,7 @@ public record TvSettings(
         /** Descriptions and places on, from GeoNames. */
         public Photos(Path cacheDirectory, long cacheMegabytes, int slideshowSeconds) {
             this(cacheDirectory, cacheMegabytes, slideshowSeconds, true, true, DEFAULT_PLACES_URL, "", true,
-                    DEFAULT_LABELLING_MEGABITS);
+                    DEFAULT_LABELLING_MEGABITS, true);
         }
     }
 
@@ -458,7 +461,8 @@ public record TvSettings(
                 document.nonBlankString("soundtrack").orElse(""),
                 flag(document, "labelAll").orElse(true),
                 (int) Math.round(number(document, "labellingMegabits").filter(value -> value > 0)
-                        .orElse((double) Photos.DEFAULT_LABELLING_MEGABITS)));
+                        .orElse((double) Photos.DEFAULT_LABELLING_MEGABITS)),
+                flag(document, "turnByModel").orElse(true));
     }
 
     /**
@@ -554,6 +558,7 @@ public record TvSettings(
         photoMembers.put("soundtrack", new JsonString(photos.soundtrack()));
         photoMembers.put("labelAll", new JsonBoolean(photos.labelAll()));
         photoMembers.put("labellingMegabits", new JsonNumber(photos.labellingMegabits()));
+        photoMembers.put("turnByModel", new JsonBoolean(photos.turnByModel()));
         document.put("photos", new JsonObject(photoMembers));
         Map<String, JsonValue> musicMembers = new LinkedHashMap<>();
         musicMembers.put("coverArt", new JsonBoolean(music.coverArt()));

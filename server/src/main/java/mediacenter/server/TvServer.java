@@ -346,6 +346,17 @@ public final class TvServer implements AutoCloseable {
         return Optional.of(new PhotoLabeller(photos,
                 (jpeg, known) -> vision.label(jpeg, known).map(found -> new PhotoLabeller.Label(found.description(), found.tags(),
                         found.people())),
+                settings.photos().turnByModel() ? Optional.of(new PhotoTurns.Turner() {
+                    @Override
+                    public Optional<Integer> turn(byte[] jpeg) {
+                        return vision.turn(jpeg);
+                    }
+
+                    @Override
+                    public Optional<Integer> upright(byte[] grid) {
+                        return vision.upright(grid);
+                    }
+                }) : Optional.empty(),
                 () -> library.roots().stream().filter(root -> root.type() == MediaRootType.PHOTOS)
                         .map(MediaRoot::path).toList(),
                 settings::isHidden, settings.photos().labellingMegabits()));

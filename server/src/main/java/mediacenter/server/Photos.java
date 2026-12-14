@@ -17,14 +17,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.logging.Logger;
 
 import mediacenter.config.TvSettings;
+import mediacenter.media.ExifOrientation;
 import mediacenter.server.Listings.Entry;
 import mediacenter.server.Listings.Listing;
 
@@ -35,6 +38,8 @@ import mediacenter.server.Listings.Listing;
  * they were taken.
  */
 final class Photos {
+
+    private static final Logger LOG = Logger.getLogger(Photos.class.getName());
 
     /** Sizes are rounded up to steps of this, so a few copies serve every screen. */
     static final int STEP = 320;
@@ -61,6 +66,8 @@ final class Photos {
     private final Map<Path, Walk> walks = new ConcurrentHashMap<>();
     private final PhotoDates dates;
     private final PhotoNotes notes;
+    private final PhotoTurns turns;
+    private final Random random = new Random();
 
     Photos(TvSettings.Photos settings, Supplier<Optional<Path>> ffmpeg, Predicate<String> hiddenFolder,
             Executor executor, Clock clock) {
@@ -80,12 +87,16 @@ final class Photos {
         this.clock = clock;
         this.slideshowSeconds = settings.slideshowSeconds();
         this.dates = new PhotoDates(settings.cacheDirectory().resolve(DATES_FILE), ZoneId.systemDefault());
+        this.turns = new PhotoTurns(settings.cacheDirectory().resolve(TURNS_FILE));
         this.notes = new PhotoNotes(settings.cacheDirectory().resolve(DESCRIPTIONS_FILE), describer, places,
                 photo -> copy(photo, DESCRIBED_SIZE, DESCRIBED_SIZE));
     }
 
     /** When the photographs were taken, beside their small copies. */
     static final String DATES_FILE = "dates.json";
+
+    /** Which photographs are stored turned, found by the vision model. */
+    static final String TURNS_FILE = "turns.json";
 
     /**
      * The lines written about them: told what is known about each, and none
@@ -240,7 +251,8 @@ final class Photos {
         Optional<About> about = known(photo);
         String known = about.map(found -> known(photo, found.place(), found.taken())).orElse("");
         // Made afresh, not kept: tens of thousands of copies would push the slideshows' out of the cache.
-        Optional<PhotoLabeller.Label> label = resizer.resize(photo, DESCRIBED_SIZE, DESCRIBED_SIZE)
+        Optional<PhotoLabeller.Label> label = resizer.resize(photo, DESCRIBED_SIZE, DESCRIBED_SIZE,
+                        turns.turn(key.get()).orElse(0))
                 .flatMap(jpeg -> labeller.label(jpeg, known));
         if (label.isEmpty()) {
             return false;
@@ -252,11 +264,55 @@ final class Photos {
 
     void saveLabels() {
         notes.saveLabels();
+        turns.save();
+    }
+
+    // -- photographs stored turned ---------------------------------------------------
+
+    /** Whether it is known which way up the photograph stands, or cannot be found out now: ffmpeg is missing. */
+    boolean turnKnown(Path photo) {
+        return !resizer.makesGrids() || key(photo).map(key -> turns.turn(key).isPresent()).orElse(true);
+    }
+
+    long turnedCount() {
+        return turns.turnedCount();
+    }
+
+    /**
+     * Finds whether the photograph is stored turned, asking the model about a
+     * small copy; whether that was done. One whose EXIF says how it stands
+     * is taken at its word.
+     */
+    boolean findTurn(Path photo, PhotoTurns.Turner turner) {
+        Optional<String> key = key(photo);
+        if (key.isEmpty()) {
+            return true;
+        }
+        if (ExifOrientation.degreesFor(photo) != 0) {
+            turns.remember(key.get(), 0);
+            return true;
+        }
+        Optional<byte[]> jpeg = resizer.resize(photo, DESCRIBED_SIZE, DESCRIBED_SIZE);
+        if (jpeg.isEmpty()) {
+            // Not a picture that can be read: nothing to turn.
+            turns.remember(key.get(), 0);
+            return true;
+        }
+        Optional<Integer> turn = PhotoTurns.decide(jpeg.get(), turner,
+                order -> resizer.grid(jpeg.get(), order), random);
+        turn.ifPresent(found -> {
+            turns.remember(key.get(), found);
+            if (found != 0) {
+                LOG.info(() -> "Turned " + found + " degrees to stand upright: " + photo);
+            }
+        });
+        return turn.isPresent();
     }
 
     /** Keeps what was learned. */
     void close() {
         dates.save();
+        turns.save();
         notes.save();
         notes.saveLabels();
     }
@@ -283,9 +339,10 @@ final class Photos {
         if (!attributes.isRegularFile()) {
             return Optional.empty();
         }
-        String key = photo + "|" + attributes.size() + "|" + attributes.lastModifiedTime().toMillis()
-                + "|" + size[0] + "x" + size[1] + COPIES_VERSION;
-        return cache.copy(key, () -> resizer.resize(photo, size[0], size[1]));
+        String photoKey = photo + "|" + attributes.size() + "|" + attributes.lastModifiedTime().toMillis();
+        int turn = turns.turn(photoKey).orElse(0);
+        String key = photoKey + "|" + size[0] + "x" + size[1] + COPIES_VERSION + (turn == 0 ? "" : "|turned " + turn);
+        return cache.copy(key, () -> resizer.resize(photo, size[0], size[1], turn));
     }
 
     /** The size asked for, rounded up to a step and no larger than a 4K screen. */

@@ -41,6 +41,8 @@
                   help: 'Ollama\'s vision model writes a line about each photograph when it is first shown; the photograph is sent to it, small. Counted under model usage.' },
                 { key: 'labelAll', type: 'bool', label: 'Label every photograph, for finding them',
                   help: 'In the background, Ollama\'s vision model tags every photograph in the photo roots with what it shows and how many people are in it, so a slideshow can be made of what you ask for. Takes days for a large collection; counted under model usage.' },
+                { key: 'turnByModel', type: 'bool', label: 'Turn photographs the right way up',
+                  help: 'While labelling, the vision model also finds photographs stored on their side or upside down without saying so; they are shown the right way up. The files are not changed.' },
                 { key: 'labellingMegabits', type: 'number', label: 'Network the labelling may take (Mbit/s)',
                   help: 'Reading the photographs from their share is held to this, so the rest of the house keeps its network.' },
                 { key: 'places', type: 'bool', label: 'Name where photographs were taken',

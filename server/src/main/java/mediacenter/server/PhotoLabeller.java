@@ -49,6 +49,7 @@ final class PhotoLabeller {
 
     private final Photos photos;
     private final Labeller labeller;
+    private final Optional<PhotoTurns.Turner> turner;
     private final Supplier<List<Path>> roots;
     private final Predicate<String> hiddenFolder;
     private final long bytesPerSecond;
@@ -59,8 +60,18 @@ final class PhotoLabeller {
     /** @param megabits how much of the network reading photographs may take, in megabits a second */
     PhotoLabeller(Photos photos, Labeller labeller, Supplier<List<Path>> roots, Predicate<String> hiddenFolder,
             int megabits) {
+        this(photos, labeller, Optional.empty(), roots, hiddenFolder, megabits);
+    }
+
+    /**
+     * @param turner     finds photographs stored turned, besides labelling them; none when not wanted
+     * @param megabits   how much of the network reading photographs may take, in megabits a second
+     */
+    PhotoLabeller(Photos photos, Labeller labeller, Optional<PhotoTurns.Turner> turner, Supplier<List<Path>> roots,
+            Predicate<String> hiddenFolder, int megabits) {
         this.photos = photos;
         this.labeller = labeller;
+        this.turner = turner;
         this.roots = roots;
         this.hiddenFolder = hiddenFolder;
         this.bytesPerSecond = Math.max(1, megabits) * 1_000_000L / 8;
@@ -90,7 +101,9 @@ final class PhotoLabeller {
                 }
                 photos.saveLabels();
                 int labelled = photos.labelledCount();
-                LOG.info(() -> "Photographs labelled: " + labelled + ", " + (labelled - before) + " in this pass");
+                long turned = photos.turnedCount();
+                LOG.info(() -> "Photographs labelled: " + labelled + ", " + (labelled - before) + " in this pass"
+                        + (turner.isPresent() ? "; " + turned + " stored turned" : ""));
                 Thread.sleep(BETWEEN_PASSES);
             }
         } catch (InterruptedException e) {
@@ -119,11 +132,17 @@ final class PhotoLabeller {
     }
 
     private void label(Path photo, long size) throws InterruptedException {
-        if (photos.labelled(photo)) {
+        boolean labelling = !photos.labelled(photo);
+        boolean turning = turner.isPresent() && !photos.turnKnown(photo);
+        if (!labelling && !turning) {
             return;
         }
         long started = System.nanoTime();
-        boolean done = photos.label(photo, labeller);
+        // Which way up first, so that it is labelled standing upright.
+        boolean done = !turning || photos.findTurn(photo, turner.get());
+        if (labelling) {
+            done = photos.label(photo, labeller) && done;
+        }
         if (done) {
             failures.set(0);
         } else if (failures.incrementAndGet() >= FAILURES_IN_A_ROW) {

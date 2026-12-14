@@ -1039,6 +1039,17 @@ language ("more, Dominikána, bez ľudí"), is turned by the text model into
 English tags, places, people and dates, and the photographs that match play
 as a slideshow, in the order they were taken.
 
+While labelling, the vision model also finds photographs stored on their side
+or upside down without their EXIF saying so (a scanned print, a copy saved
+without its header), and they are shown the right way up; the files are not
+changed (`photos.turnByModel`, on by default). Asked about one photograph, the
+model calls nearly every upright one upright but cannot tell which way a turned
+one is turned; so one it calls turned is shown to it again as four copies, each
+turned, in a grid, twice with the copies in other places, and it is turned only
+where both answers agree. What was found is kept in `turns.json` beside the
+small copies; photographs whose EXIF says how they stand are taken at its word.
+It needs ffmpeg, which makes the grids.
+
 A root of the kind `music` lists its folders' tracks (MP3, AAC, FLAC, Ogg,
 Opus, WAV) after their folders, named without their numbers and without an
 artist or album the folders above already name. A folder's picture is its

@@ -68,6 +68,15 @@ final class PhotoResizer {
 
     /** The photograph as a JPEG fitting within the size, or empty when it cannot be read. */
     Optional<byte[]> resize(Path photo, int maxWidth, int maxHeight) {
+        return resize(photo, maxWidth, maxHeight, 0);
+    }
+
+    /**
+     * The photograph as a JPEG fitting within the size, or empty when it cannot be read.
+     *
+     * @param turn degrees clockwise it is turned besides what its EXIF says: 0, 90, 180 or 270
+     */
+    Optional<byte[]> resize(Path photo, int maxWidth, int maxHeight, int turn) {
         try {
             decoding.acquire();
         } catch (InterruptedException e) {
@@ -78,14 +87,14 @@ final class PhotoResizer {
             Optional<byte[]> made = NATIVE
                     || PhotoFormats.THROUGH_FFMPEG.contains(PhotoFormats.extension(photo.toString()))
                     ? Optional.empty()
-                    : withJava(photo, maxWidth, maxHeight);
-            return made.isPresent() ? made : withFfmpeg(photo, maxWidth, maxHeight);
+                    : withJava(photo, maxWidth, maxHeight, turn);
+            return made.isPresent() ? made : withFfmpeg(photo, maxWidth, maxHeight, turn);
         } finally {
             decoding.release();
         }
     }
 
-    private static Optional<byte[]> withJava(Path photo, int maxWidth, int maxHeight) {
+    private static Optional<byte[]> withJava(Path photo, int maxWidth, int maxHeight, int turn) {
         try (ImageInputStream input = ImageIO.createImageInputStream(photo.toFile())) {
             if (input == null) {
                 return Optional.empty();
@@ -97,7 +106,7 @@ final class PhotoResizer {
             ImageReader reader = readers.next();
             try {
                 reader.setInput(input, true, true);
-                int degrees = ExifOrientation.degreesFor(photo);
+                int degrees = (ExifOrientation.degreesFor(photo) + turn) % 360;
                 boolean sideways = degrees == 90 || degrees == 270;
                 int width = reader.getWidth(0);
                 int height = reader.getHeight(0);
@@ -164,12 +173,53 @@ final class PhotoResizer {
         return bytes.toByteArray();
     }
 
-    private Optional<byte[]> withFfmpeg(Path photo, int maxWidth, int maxHeight) {
+    /** The filter turning a picture clockwise by so many degrees, followed by a comma; nothing for none. */
+    static String turning(int degrees) {
+        return switch (degrees) {
+            case 90 -> "transpose=clock,";
+            case 180 -> "hflip,vflip,";
+            case 270 -> "transpose=cclock,";
+            default -> "";
+        };
+    }
+
+    /** Whether grids can be made: ffmpeg is there. */
+    boolean makesGrids() {
+        return ffmpeg.get().isPresent();
+    }
+
+    /** How big each copy is in a grid of four. */
+    static final int GRID_CELL = 400;
+
+    /**
+     * Four copies of a picture, given as a JPEG, in a 2x2 grid: each turned
+     * clockwise by its number of degrees, left to right, top to bottom.
+     * Made by ffmpeg, which the native executable has where Java imaging is
+     * missing; empty without it.
+     */
+    Optional<byte[]> grid(byte[] jpeg, List<Integer> turns) {
+        Optional<Path> tool = ffmpeg.get();
+        if (tool.isEmpty() || turns.size() != 4) {
+            return Optional.empty();
+        }
+        StringBuilder graph = new StringBuilder("[0]split=4[i0][i1][i2][i3];");
+        for (int i = 0; i < 4; i++) {
+            graph.append(String.format(Locale.ROOT,
+                    "[i%d]%sscale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2[t%d];",
+                    i, turning(turns.get(i)), GRID_CELL, GRID_CELL, GRID_CELL, GRID_CELL, i));
+        }
+        graph.append("[t0][t1][t2][t3]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0");
+        return run(List.of(tool.get().toString(), "-v", "error", "-f", "image2pipe", "-vcodec", "mjpeg",
+                "-i", "pipe:0", "-frames:v", "1", "-filter_complex", graph.toString(), "-q:v", "3",
+                "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"), jpeg, "a grid of four");
+    }
+
+    private Optional<byte[]> withFfmpeg(Path photo, int maxWidth, int maxHeight, int turn) {
         Optional<Path> tool = ffmpeg.get();
         if (tool.isEmpty()) {
             return Optional.empty();
         }
-        String scale = String.format(Locale.ROOT,
+        String scale = turning(turn) + String.format(Locale.ROOT,
                 // Only ever smaller, as the Java way: a small picture keeps its size.
                 "scale=w='min(iw,%d)':h='min(ih,%d)':force_original_aspect_ratio=decrease:force_divisible_by=2",
                 maxWidth, maxHeight);
@@ -185,14 +235,27 @@ final class PhotoResizer {
         // other picture.
         arguments.addAll(List.of("-i", photo.toString(), "-frames:v", "1", "-filter_complex", scale, "-q:v", "3",
                 "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"));
+        return run(arguments, null, photo.toString());
+    }
+
+    /** What ffmpeg writes, given what it reads (nothing when null); empty when it fails. */
+    private static Optional<byte[]> run(List<String> arguments, byte[] input, String what) {
         ProcessBuilder command = new ProcessBuilder(arguments).redirectError(ProcessBuilder.Redirect.DISCARD);
         Process process;
         try {
             process = command.start();
-            process.getOutputStream().close();
         } catch (IOException e) {
             return Optional.empty();
         }
+        Thread.ofVirtual().start(() -> {
+            try (var stdin = process.getOutputStream()) {
+                if (input != null) {
+                    stdin.write(input);
+                }
+            } catch (IOException ignored) {
+                // ffmpeg stopped reading: its exit says how it went.
+            }
+        });
         CompletableFuture<byte[]> output = CompletableFuture.supplyAsync(() -> {
             try (InputStream stream = process.getInputStream()) {
                 return stream.readAllBytes();
@@ -207,7 +270,7 @@ final class PhotoResizer {
             }
             byte[] picture = output.get(5, TimeUnit.SECONDS);
             if (process.exitValue() != 0 || picture.length == 0) {
-                LOG.info(() -> "ffmpeg could not read " + photo);
+                LOG.info(() -> "ffmpeg could not make " + what);
                 return Optional.empty();
             }
             return Optional.of(picture);

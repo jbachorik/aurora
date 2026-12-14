@@ -58,6 +58,21 @@ public final class VisionPhotoDescriber {
             + "(things, animals, plants, scenery, weather, activities, the kind of place, the season, day or night); "
             + "people how many people can be seen, 0 if none.";
 
+    /**
+     * Whether a photograph stands the right way up. Asked alone the model
+     * cannot say which way a turned one is turned, but it rarely calls an
+     * upright one turned: only those it calls turned are looked at again.
+     */
+    private static final String TURN_QUESTION = "This photograph may have been stored turned on its side or upside "
+            + "down. How many degrees clockwise must it be turned so that it stands the right way up (sky up, people "
+            + "upright, text readable)? Reply only with JSON {\"turn\": N} where N is 0, 90, 180 or 270.";
+
+    /** Which of four copies of a photograph, each turned differently, stands the right way up: this it sees. */
+    private static final String UPRIGHT_QUESTION = "These are four copies of one photograph, each turned "
+            + "differently, in a 2x2 grid numbered 1 (top left), 2 (top right), 3 (bottom left), 4 (bottom right). "
+            + "Which one stands the right way up (sky up, people upright, text readable)? Reply only with JSON "
+            + "{\"upright\": N} where N is 1, 2, 3 or 4.";
+
     /** Most tags kept for a photograph. */
     static final int MOST_TAGS = 16;
 
@@ -102,6 +117,37 @@ public final class VisionPhotoDescriber {
     /** A line, tags and how many people, for the photograph given as a JPEG; empty when there is no answer. */
     public Optional<Label> label(byte[] jpeg, String known) {
         return ask(question(LABEL_QUESTION, known), jpeg).flatMap(VisionPhotoDescriber::parseLabel);
+    }
+
+    /** Whether the photograph, given as a JPEG, needs turning: 0 when upright; empty when there is no answer. */
+    public Optional<Integer> turn(byte[] jpeg) {
+        return ask(TURN_QUESTION, jpeg).flatMap(body -> number(body, "turn", List.of(0, 90, 180, 270)));
+    }
+
+    /**
+     * Which copy stands the right way up in a 2x2 grid of four, given as a
+     * JPEG: 1 top left to 4 bottom right; empty when there is no answer.
+     */
+    public Optional<Integer> upright(byte[] grid) {
+        return ask(UPRIGHT_QUESTION, grid).flatMap(body -> number(body, "upright", List.of(1, 2, 3, 4)));
+    }
+
+    /** A whole number the model's JSON answer gives under the name, if it is one of those allowed. */
+    static Optional<Integer> number(String responseBody, String name, List<Integer> allowed) {
+        try {
+            Optional<String> content = Json.parseObject(responseBody).get("message")
+                    .flatMap(value -> value instanceof JsonObject reply ? reply.nonBlankString("content")
+                            : Optional.empty());
+            if (content.isEmpty()) {
+                return Optional.empty();
+            }
+            return Json.parseObject(OllamaTitleService.withoutCodeFence(content.get())).get(name)
+                    .flatMap(value -> value instanceof JsonNumber(double number) && number == Math.rint(number)
+                            ? Optional.of((int) number) : Optional.empty())
+                    .filter(allowed::contains);
+        } catch (JsonException | RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     static String question(String question, String known) {
