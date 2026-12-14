@@ -120,23 +120,13 @@ public final class TvServer implements AutoCloseable {
     /** How long the folder picker waits for a folder to be listed. */
     private static final int BROWSE_TIMEOUT_SECONDS = 15;
 
-    private static final String WEB_RESOURCES = "/mediacenter/server/web/";
-
-    private static final Map<String, String> PAGE_FILES = Map.of(
-            "/", "index.html",
-            "/index.html", "index.html",
-            "/app.js", "app.js",
-            "/style.css", "style.css",
-            "/settings", "settings.html",
-            "/settings.js", "settings.js",
-            "/keepawake.mp4", "keepawake.mp4");
-
     private static final byte[] NOT_FOUND_PAGE = ("<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
             + "<title>Aurora</title><style>body{background:#111;color:#eee;font:2vw sans-serif;padding:4vw}"
             + "a{display:inline-block;margin:1vw 2vw 0 0;padding:1vw 2vw;border:0.2vw solid #f5b041;"
             + "border-radius:0.6vw;color:#eee;text-decoration:none}a:focus,a:hover{background:#f5b041;color:#111}"
             + "</style></head><body><p>There is no page at this address.</p>"
-            + "<a href=\"/\">Library</a><a href=\"/settings\">Settings</a></body></html>")
+            + "<a href=\"/\">Library</a><a href=\"/settings\">Settings</a>"
+            + "<a href=\"/tv/\">Television</a></body></html>")
             .getBytes(StandardCharsets.UTF_8);
 
     private static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
@@ -1299,16 +1289,8 @@ public final class TvServer implements AutoCloseable {
 
     private void handlePage(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().getPath();
-        String file = PAGE_FILES.get(path);
-        if (file == null) {
-            // Addresses are typed with a remote: a near miss of the settings
-            // page leads there, and anything else offers the way back.
-            String typed = path.toLowerCase(Locale.ROOT).replaceAll("/+$", "");
-            if (isRead(exchange) && (typed.equals("/settings") || typed.equals("/setting"))) {
-                exchange.getResponseHeaders().set("Location", "/settings");
-                respond(exchange, 302, "text/plain; charset=utf-8", new byte[0]);
-                return;
-            }
+        Pages.Answer answer = Pages.of(path, exchange.getRequestHeaders().getFirst("User-Agent"));
+        if (answer instanceof Pages.Missing) {
             respond(exchange, 404, "text/html; charset=utf-8", NOT_FOUND_PAGE);
             return;
         }
@@ -1316,7 +1298,16 @@ public final class TvServer implements AutoCloseable {
             respondText(exchange, 405, "Method not allowed");
             return;
         }
-        try (InputStream stream = TvServer.class.getResourceAsStream(WEB_RESOURCES + file)) {
+        // Which page answers depends on the browser: not to be kept by one for another.
+        exchange.getResponseHeaders().set("Vary", "User-Agent");
+        if (answer instanceof Pages.Redirect(String location)) {
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            exchange.getResponseHeaders().set("Location", location);
+            respond(exchange, 302, "text/plain; charset=utf-8", new byte[0]);
+            return;
+        }
+        String file = ((Pages.File) answer).resource();
+        try (InputStream stream = TvServer.class.getResourceAsStream(Pages.RESOURCES + file)) {
             if (stream == null) {
                 respondText(exchange, 404, "Not found");
                 return;

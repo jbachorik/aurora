@@ -66,7 +66,7 @@
         frame = document.createElement('iframe');
         frame.id = 'aurora';
         frame.setAttribute('allow', 'autoplay; fullscreen');
-        frame.src = server + '/';
+        frame.src = server + '/tv/';
         frame.addEventListener('load', function () { frame.focus(); });
         document.body.appendChild(frame);
         document.body.classList.add('showing');

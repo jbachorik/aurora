@@ -729,7 +729,7 @@
             message('Not saved yet. Back again leaves without saving.', true);
             return;
         }
-        location.href = '/';
+        location.href = '/tv/';
     }
 
     document.addEventListener('keydown', function (event) {
@@ -817,7 +817,7 @@
                     if (samePort) {
                         load('Saved. The server restarted with the new settings.');
                     } else {
-                        location.href = base + '/settings';
+                        location.href = base + '/tv/settings';
                     }
                 })
                 .catch(function () {

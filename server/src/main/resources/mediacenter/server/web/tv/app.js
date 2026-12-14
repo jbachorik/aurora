@@ -964,7 +964,7 @@
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
-        if (entry.type === 'ffmpeg') { location.href = '/settings#converting'; return; }
+        if (entry.type === 'ffmpeg') { location.href = '/tv/settings#converting'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'photosearch') { openSearch('photos'); return; }
@@ -2302,7 +2302,7 @@
             awakeVideo.loop = true;
             awakeVideo.setAttribute('playsinline', '');
             awakeVideo.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;opacity:0.01;pointer-events:none;z-index:-1';
-            awakeVideo.src = '/keepawake.mp4';
+            awakeVideo.src = '/tv/keepawake.mp4';
             document.body.appendChild(awakeVideo);
         }
         if (playing) {
@@ -2971,11 +2971,11 @@
     }
 
     function gearKey(code) {
-        if (code === KEY.ENTER) { location.href = '/settings'; return; }
+        if (code === KEY.ENTER) { location.href = '/tv/settings'; return; }
         if (code === KEY.DOWN || isBack(code)) { onGear(false); }
     }
 
-    el.gear.addEventListener('click', function () { location.href = '/settings'; });
+    el.gear.addEventListener('click', function () { location.href = '/tv/settings'; });
 
     function listKey(code) {
         if (state.onGear) { gearKey(code); return; }
