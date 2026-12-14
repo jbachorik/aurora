@@ -5,6 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -51,6 +56,33 @@ class PagesTest {
             try (InputStream stream = Pages.class.getResourceAsStream(Pages.RESOURCES + file.resource())) {
                 assertFalse(stream == null, path + " is " + file.resource() + ", which is missing");
             }
+        }
+    }
+
+    /**
+     * The native executable holds only the resources its metadata names, and
+     * a page left out of it is found missing only once deployed: every page
+     * must match one of the globs, where {@code *} stays within a folder.
+     */
+    @Test
+    @DisplayName("every file an address names goes into the native executable too")
+    void everyFileIsInTheNativeExecutable() throws Exception {
+        String metadata;
+        try (InputStream stream = Pages.class.getResourceAsStream(
+                "/META-INF/native-image/media.center.server/reachability-metadata.json")) {
+            assertFalse(stream == null, "the native image's metadata is missing");
+            metadata = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        List<Pattern> globs = new ArrayList<>();
+        Matcher matcher = Pattern.compile("\"glob\"\\s*:\\s*\"([^\"]+)\"").matcher(metadata);
+        while (matcher.find()) {
+            globs.add(Pattern.compile(Pattern.quote(matcher.group(1)).replace("*", "\\E[^/]*\\Q")));
+        }
+        for (String path : new String[] {"/", "/app/app.js", "/app/style.css", "/app/settings.js", "/tv/",
+                "/tv/app.js", "/tv/style.css", "/tv/settings", "/tv/settings.js", "/tv/keepawake.mp4"}) {
+            String resource = (Pages.RESOURCES + ((Pages.File) Pages.of(path, null)).resource()).substring(1);
+            assertTrue(globs.stream().anyMatch(glob -> glob.matcher(resource).matches()),
+                    resource + " is named by no glob in the native image's metadata");
         }
     }
 
