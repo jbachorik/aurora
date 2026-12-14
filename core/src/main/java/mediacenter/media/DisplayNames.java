@@ -9,9 +9,9 @@ import java.util.regex.Pattern;
  * <p>Deliberately conservative: extensions are removed, separators become
  * spaces, an "01 - " ordering prefix is dropped — a leading "S01E05" episode
  * tag with it, being the same ordering in longer clothes — anything in square
- * brackets goes, a trailing "S01E01" style episode tag goes, and whitespace is
- * tidied. Years and unbracketed quality markers are left alone — guessing wrong
- * is worse than showing the original name.
+ * brackets goes, a "-S01E01" episode tag hyphenated onto the end goes, and
+ * whitespace is tidied. Years and unbracketed quality markers are left alone —
+ * guessing wrong is worse than showing the original name.
  */
 public final class DisplayNames {
 
@@ -75,18 +75,21 @@ public final class DisplayNames {
     private static final Pattern BRACKETED_TAG = Pattern.compile("\\[[^\\[\\]]*\\]");
 
     /**
-     * A "-S01E01" style episode tag stuck on the end of a name — the shape a
-     * viewer's own rename leaves behind: "bad parents-S07E03". Only a
-     * <em>trailing</em> tag is stripped, requiring a separator before it, so a
-     * tag sitting in the middle of a longer release name — "My Name Is Earl -
-     * S01.E01 - Pilot" — is left alone, since something meaningful follows it
-     * there. The grid already lays episodes out in order, so a tag that is the
-     * last word of the name adds nothing a viewer needs to read.
+     * A "-S01E01" style episode tag stuck straight onto the end of a name by a
+     * hyphen — the shape a viewer's own rename leaves behind: "bad parents-S07E03".
+     * The nickname is what such a file is called; the tag only repeats what the
+     * grid position already shows.
+     *
+     * <p>Only that shape. A tag after a dot or a space — "The.Simpsons.S01E01" —
+     * is a release name's, and there the tag is the one thing telling episodes
+     * of the same series apart: what was recently played, and what the server
+     * reads as "Episode 1" when it knows nothing better. A tag in the middle of
+     * a longer name — "My Name Is Earl - S01.E01 - Pilot" — stays too.
      *
      * @see SeriesFolders the same tag shape, used there to detect a series folder
      */
     private static final Pattern TRAILING_EPISODE_TAG =
-            Pattern.compile("(?i)[\\s._-]+(?:" + SeriesFolders.EPISODE_TAG_CORE + ")$");
+            Pattern.compile("(?i)(?<=[\\p{L}\\p{N}])-(?:" + SeriesFolders.EPISODE_TAG_CORE + ")$");
 
     private static String clean(String rawName) {
         String name = rawName.replace('_', ' ');
