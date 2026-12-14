@@ -1,0 +1,120 @@
+# Architecture
+
+## Modules
+
+`settings.gradle.kts` includes `core`, `app`, `server` and `ingest`. All are
+JPMS modules on Java 25. `core` has no UI and no third-party dependencies; the
+JavaFX `app` and the two headless heads depend on it and not on each other.
+
+| Package in `core` | Holds |
+| --- | --- |
+| `mediacenter.media` | Roots and their kinds (`MediaRootType`: movies, tv, photos, music), scanning, artwork, display names, `EpisodeOrder` (the order videos are watched in), `ExifDetails`, `AudioTags` |
+| `mediacenter.history` | `watched.json` and `history.json`, shared with the JavaFX app |
+| `mediacenter.config` | `TvSettings` (the headless heads' one configuration file) and the JavaFX app's settings |
+| `mediacenter.json` | The JSON parser, writer and value records |
+| `mediacenter.scrape` | TMDB/TVDB clients, the Ollama text and vision models, matching, model usage |
+| `mediacenter.convert` | ffmpeg conversion plans, shared by ingest and the server |
+| `mediacenter.logging` | Log set-up |
+
+## The television server
+
+`ServerMain` reads the settings (`--config`, else `tv.json` in the platform
+data folder) and starts `TvServer`, which is one `com.sun.net.httpserver`
+server on virtual threads. `TvServer` holds the handlers and wires the parts
+together; each part is a class of its own that keeps what it learns in the
+state folder and can be closed.
+
+### Videos
+
+- `Library` maps the page's paths (`Movies/Action/Heat (1995)`, forward
+  slashes, the root's name first) onto disk and refuses anything outside the
+  roots. Folders starting with `_` and the configured hidden names are not
+  shown.
+- `Listings` reads folders in the background with a time limit and caches
+  them, so a stalled share answers "loading" instead of holding a request.
+- `MediaFacts` learns, in the background, whether the television can play a
+  file as it is (MP4, H.264/HEVC, AAC, index at the front) and how long it runs.
+- `TitleScraping`, `EpisodeGuide`, `EpisodeAlignment` and `SeriesAlignment`
+  give rows their titles, years, posters and episode names from TMDB.
+- `ViewingState` keeps watched marks and resume points in the JavaFX app's own
+  files. `Conversions` converts on request (off against the real library).
+- A folder below a movies root is listed in release-year order where every
+  film has its year (`TvServer.inReleaseOrder`); a run of episodes is in
+  season and episode order (`EpisodeOrder`).
+
+### Photographs
+
+- `Photos` makes the copies for the screen (`PhotoResizer`, kept by
+  `PhotoCache`), dates them (`PhotoDates`), and holds what is known about each:
+  `PhotoNotes` (place from `Places`, the vision model's line and labels),
+  `PhotoTurns` (photographs stored on their side), `ManualLabels`.
+- `PhotoLabeller` labels every photograph in the background within a network
+  budget, and finds turns first.
+- `PhotoSearch` turns words in any language into a filter of the labels.
+
+### Music
+
+- `Soundtrack` finds the slideshows' music; `SmartSoundtrack` labels its
+  albums with the text model and chooses music for a slideshow; `TrackMoods`
+  labels tracks; `TrackTempo` and `TempoPass` measure tempo and loudness.
+- `MusicPlaylist` makes playlists from words; `MusicMix` mixes tracks as a DJ
+  would into HLS; `MusicVideos` makes music into video so the television's
+  screen saver stays off.
+- `MusicCovers` (Deezer), `MusicLyrics` (LRCLIB) and `ArtistInfo` (Wikipedia,
+  with facts the text model picks out of the article) look things up once, in
+  the background, and keep them; a miss is asked again after 30 days.
+
+### Endpoints
+
+`TvServer`'s class comment lists them. The page's main ones:
+
+| Endpoint | For |
+| --- | --- |
+| `GET /api/ls?path=` | A folder's rows, with what is known about each |
+| `GET /media?path=` | A file, with Range support |
+| `GET /art`, `GET /photo` | Posters and covers; a photograph's copy for the screen |
+| `POST /api/progress`, `POST /api/watched` | Resume points and watched marks |
+| `GET /api/photo-details`, `GET /api/music-details` | The details pane beside the list |
+| `GET /api/photos`, `/api/photo-search`, `/api/soundtrack` | Slideshows and their music |
+| `GET /api/playlist`, `/api/mix`, `/mix/` | Playlists and mixes |
+| `GET/POST /api/settings`, `/api/browse` | The settings page and its folder picker |
+| `POST /api/tv-log` | Lines the television's page logs into the server's log |
+
+### The page
+
+`server/src/main/resources/mediacenter/server/web/`: `index.html`,
+`style.css`, `app.js` for the library, slideshows and player, and
+`settings.html`/`settings.js` for the settings page. There is no build step:
+the files are served as they are, from the installed server. `app.js` keeps to
+`var` and plain functions for the television's browser.
+
+The remote's keys arrive as key codes (Back is 10009 on Tizen). The television
+reports OK only when it is let go, so nothing depends on holding it. Rows with
+details (photographs, tracks, music folders) show them in the pane on the
+right: Right moves into them, Up and Down scroll, Right again opens the menu,
+Left or Back returns. The footer (`#hints`) says which keys do what.
+
+## The state folder
+
+The settings' `stateDirectory`, by default `%APPDATA%\SimpleMediaCenter`
+(shared with the JavaFX app). Among what is kept there:
+
+| Kept | By |
+| --- | --- |
+| `watched.json`, `history.json` | `ViewingState` (the JavaFX app's own) |
+| `tv-media-facts.json` | `MediaFacts` |
+| `photo-cache/` (or the configured folder) | small copies of photographs |
+| `dates.json`, `descriptions-2.json`, `photo-labels.json`, `turns.json` | `Photos` |
+| `manual-labels.json` | `ManualLabels` |
+| `places/` | the GeoNames list |
+| `music-labels.json`, `music-track-labels.json`, `music-tempo.json`, `music-sound.json` | music labels and measurements |
+| `music-covers/`, `lyrics/`, `artists/`, `music-mix/`, `music-video/` | lookups and made media |
+| `episodes/`, `alignments/` | episode guides |
+| `model-usage.json` | what the models were asked, for the settings page |
+| `tools/ffmpeg/` | ffmpeg, when it was fetched |
+| `logs/tv-server.log` | the server's log |
+
+The server's own lookups and labels are written to a `.partial` beside the
+file and moved into place, so a stop never leaves half a file; new state
+should be written that way too. Some older stores, the JavaFX app's included,
+write in place.

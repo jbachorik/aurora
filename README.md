@@ -33,6 +33,9 @@ depends on anything downloaded at build time. See [Installing a Full JDK
 locally](#installing-a-full-jdk-locally) for how to get one — `run` and `test`
 work on any JDK 25, only the packaging tasks need the Full variant.
 
+Changing the code? Start with [AGENTS.md](AGENTS.md) and the guides in
+[docs/development](docs/development/).
+
 On first run open **Settings** → **Media folders** → **Add**, then either browse
 for a folder or type a network path such as `\\synology\video\Movies` (a share
 Windows has not mapped cannot be browsed to, so both ways are supported). VLC is
@@ -1264,6 +1267,57 @@ from `JDK_JAVA_OPTIONS` itself — on a machine where Unix-domain sockets cannot
 be created in the temporary folder, `-Djdk.net.unixdomain.tmpdir=<short folder>`
 there is what lets the server start. `-D` options can also be given on its
 command line.
+
+#### Starting with Windows
+
+On Windows the native executable runs as a service, started with Windows
+before anyone logs in, by [WinSW](https://github.com/winsw/winsw) 2.x. Lay it
+out like this:
+
+```
+aurora-tv\
+    tv.json                      the server's settings
+    native\
+        aurora-tv-server.exe     and the files built beside it
+        aurora-tv-service.exe    WinSW, renamed
+        aurora-tv-service.xml    packaging\windows\aurora-tv-service.xml
+```
+
+then, in a PowerShell run as administrator:
+
+```powershell
+cd aurora-tv\native
+.\aurora-tv-service.exe install
+New-NetFirewallRule -DisplayName "Aurora TV server" -Direction Inbound -Protocol TCP -LocalPort 8642 -Profile Private,Public -Action Allow
+```
+
+In `services.msc`, set **Aurora TV server** to log on as the user whose network
+shares and settings it uses, and start it. It restarts by itself if it stops.
+Its own log is `logs\tv-server.log` in the state folder; warnings, starts and
+stops also go to Windows' Application event log. To put a new build in place:
+
+```powershell
+Stop-Service AuroraTV; Copy-Item "server\build\native\nativeCompile\*" "aurora-tv\native\" -Force; Start-Service AuroraTV
+```
+
+and open the page on the television again. Without a native build,
+`packaging\windows\install-service.ps1` starts the JVM build at startup as a
+scheduled task instead.
+
+#### The television app
+
+The television's browser can open the page by its address, but the app
+`packaging/tv-app` opens it full screen from the television's own app list and
+hands every key of the remote to it. It needs Tizen Studio with the TV
+extension, a Samsung certificate profile made in its Certificate Manager, and
+the television in developer mode:
+
+```powershell
+packaging\tv-app\build.ps1 -Server http://<this machine>:8642 -Television <the television's address> -Install
+```
+
+The app only opens the server's page, so a new server reaches the television
+without building the app again.
 
 ### The ingest tool
 
