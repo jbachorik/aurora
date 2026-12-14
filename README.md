@@ -464,21 +464,36 @@ JavaFX Media Center
         +-- PlatformServices ....... VLC discovery, sleep, data directory
 ```
 
+Four Gradle subprojects, each a Java module. `core` is everything that knows
+about media but not about screens, and depends on nothing but the JDK; `app` is
+the JavaFX media center and everything that packages it; `server` and `ingest`
+are the two headless programs described under *Playing on a television*, each
+depending on `core` alone. The root build file holds only what all share: the
+Java release, the compiler flags and the test setup.
+
 ```
-src/main/java/
-    module-info.java               module media.center
-    mediacenter/                   Main, MediaCenterApp, Logging
-    mediacenter/ui/                views, shell, tile grid, artwork cache
-    mediacenter/ui/components/     tiles, grid, motion, activation gate
+core/src/main/java/
+    module-info.java               module media.center.core
     mediacenter/media/             MediaRoot, MediaItem, MediaScanner, artwork
     mediacenter/scrape/            evidence, Ollama, TheTVDB/TMDB, matchers
-    mediacenter/playback/          PlayerLauncher, VlcPlayerLauncher, service
-    mediacenter/platform/          Windows / macOS / Linux services
-    mediacenter/remote/            remote-control HTTP server, QR encoder
     mediacenter/config/            ApplicationSettings, SettingsStore, Theme
     mediacenter/history/           PlaybackHistory, HistoryStore
     mediacenter/json/              small JSON reader/writer
+    mediacenter/logging/           the rotating log file every head writes
+
+app/src/main/java/
+    module-info.java               module media.center
+    mediacenter/                   Main, MediaCenterApp
+    mediacenter/ui/                views, shell, tile grid, artwork cache
+    mediacenter/ui/components/     tiles, grid, motion, activation gate
+    mediacenter/playback/          PlayerLauncher, VlcPlayerLauncher, service
+    mediacenter/platform/          Windows / macOS / Linux services
+    mediacenter/remote/            remote-control HTTP server, QR encoder
 ```
+
+`./gradlew run`, `test`, `jlink` and `packageZip` work from the root as they
+always did; the application image and the archive are written under
+`app/build/`.
 
 **Dark by default, light available.** A media center is normally used in a dim
 room, the player it hands over to is fullscreen black, and posters read better
@@ -520,8 +535,8 @@ Design rules the code follows:
   under a quarter of a second and nothing delays input.
 * **Only the modules actually used.** In particular `javafx.media` is *not*
   required — this application never decodes media. The linked runtime image
-  contains 12 modules (`java.net.http`, the series scraper's client side,
-  being the latest addition).
+  contains 13 modules (the application's own `media.center.core` being the
+  latest addition).
 
 
 Where it keeps things
@@ -597,7 +612,7 @@ a JDK without the JavaFX jmods, and it costs seconds.
 
 Two different icons, for two different things. The taskbar button of a *running*
 window comes from the application itself, which loads the PNGs under
-`src/main/resources/mediacenter/ui/icon/` — several sizes, because handing a
+`app/src/main/resources/mediacenter/ui/icon/` — several sizes, because handing a
 window manager only the large one leaves it to squeeze 256 pixels into 16. The
 installed application, its shortcut and its `.exe` take the icon `jpackage`
 embeds, and every desktop insists on its own container:
@@ -802,10 +817,498 @@ playback lifecycle through a fake `PlayerLauncher`. They never need a NAS or a
 real VLC installation.
 
 
+Playing on a television, without the JavaFX application
+-------------------------------------------------------
+
+Two headless programs share the application's non-UI code (the `core`
+module). Neither has a settings screen: both read one hand-written file,
+`tv.json`, from the data directory — `%APPDATA%\SimpleMediaCenter` on Windows,
+`~/.config/SimpleMediaCenter` on Linux — or from wherever `--config <file>`
+points. [`config.example.json`](config.example.json) lists every key.
+
+### The television server
+
+```bash
+./gradlew :server:installDist
+server/build/install/aurora-tv-server/bin/aurora-tv-server --config tv.json
+```
+
+An HTTP server (port 8642 by default) that shows the library exactly as the
+folders are on disk and lets a television's browser play the files directly.
+Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
+plays, Back goes up.
+
+Each film and folder row has a menu: open it with its "⋯" button, the right
+arrow or a right click, and close it with the left arrow or Back. Where the row
+has details beside the list (photographs and music), the right arrow first
+moves into them and once more opens the menu.
+
+A folder's menu plays everything in it and in its folders, in order, from the
+start or from the first video not yet watched. Videos are in the order they
+are watched: where every video in a folder names its place (`S01E02`, `1x02`,
+`Episode 2`, `1. díl`, a leading `02 - `, or `201` for season 2, episode 1),
+by season and episode; otherwise by name, numbers read as numbers. In a folder
+of films below a `movies` root, a trilogy's say, the films (and, apart from
+them, the folders) are in the order they came out where every one has its year
+from TMDB; a root's own list stays by name. In a folder of episodes, and
+anywhere in a root of the kind `tv`, the next video follows the one that ends:
+"Up next" counts ten seconds, OK starts it at once and Back stops. When a
+season's folder is done, the next folder beside it carries on from its first
+episode, where its name reads as a season ("Season 2", `S02`, "2. řada",
+"Staffel 3", or just "2"), and "Up next" names it; a folder of extras after the
+last season is not played.
+
+Samsung's TV browser may use the arrows to move a pointer, with OK clicking
+whatever is under it. The page works that way too: pointing at a row selects
+it, one click opens or plays it, and the "⋯" button opens the menu. It cannot
+use a held OK, because that browser reports OK only once it is let go.
+
+- **On a video:** mark it watched or not watched. If it stopped part-way,
+  you can also play it from the beginning or forget where it stopped.
+- **On a folder:** mark everything inside it, subfolders included, as watched
+  or not watched. Hidden folders are left alone.
+
+Marking a video watched forgets where it stopped, as finishing it would. The
+marks are the JavaFX application's own, in the shared `watched.json`.
+
+#### Titles and posters
+
+In roots of the kind `tv` or `movies`, the server identifies folders the way
+the JavaFX application does (above): the folder name, read by Ollama when it
+has a key, is looked up on TMDB or TheTVDB, and the candidates are checked
+against what is on disk. A folder that is identified shows the title and year
+it is known by, with its story beside the poster, and gets a poster where it
+has no cover of its own. Folders are offered as they are listed, one at a
+time in the background; the next visit shows what was learned.
+
+Unlike the application, the server keeps everything it learns in its state
+folder, under `scraped/`, one small folder per title (a `subject.txt` in each
+says which). The media is only ever read, and no file is moved.
+
+The keys live in the `scraper` section of `tv.json`, or on the settings page's
+Scraping tab. A TMDB or TheTVDB key is the one that is needed; keys a file
+still keeps under `ingest`, where they used to be, are read from there and
+move on the next save.
+
+```json
+"scraper": {
+  "enabled": true,
+  "tmdbApiKey": "…",
+  "ollamaApiKey": "…",
+  "jevApiKey": "…"
+}
+```
+
+With a `jevApiKey`, a folder the matcher would not settle gets a second
+opinion: TypeSafe's Jev decision model, through DefAPI's
+`/api/v1/decisions`, is asked which of the candidates it is, with "none of
+these" as an answer, and a pick counts only at 80 % probability or more. It
+is asked only after the matcher declined, so it adds matches and never
+overturns one.
+
+A name can belong to a cartoon and a live-action film alike — Disney's
+*Hercules* and the one with Dwayne Johnson. When the candidates a name could
+be are of both kinds (TMDB's genres say which is which), the server looks at
+the file: ffmpeg takes three stills from around the middle, at 40, 50 and 60 %
+of its length, clear of intros and credits, and an Ollama vision model
+(`ollamaVisionModel`, `gemma4:31b` by default) says of each whether it is
+animated. The majority rules out the other kind before the matching. Only
+files with such a conflict are looked at, and the stills are read from
+ffmpeg's output: nothing is written.
+
+Episodes of a series TMDB identified show their names alone, as "Pilot", with
+"Season 1, episode 1" and their own stories beside the list. A season is
+fetched once, when one of its episodes is first listed, and kept under
+`scraped/episodes/`. Where TMDB has no English name for an episode, only
+"Episode 40", the name in the series' own language is used.
+
+Where a file's name does not find its episode, the whole series is lined up
+with TMDB's episode list, once, in the background, and kept under
+`scraped/alignments/`. Seasons the disk numbers differently but holds alike
+(as many, with as many episodes each, in order) take TMDB's numbers. Otherwise
+the files whose names found their episodes anchor the rest: between two
+anchors, files and episodes pair off in order where there are as many of each,
+and where there are not, the Ollama model is asked to pair them by their
+titles. It is asked only where TMDB names the episodes, and again only when
+the files or TMDB's list change.
+
+The settings page's Scraping tab counts what the language models were asked:
+requests and tokens per service and model, kept in `model-usage.json` in the
+state folder, with a button to start counting afresh. Ollama reports its
+tokens; for Jev they are guessed from the length of the text, about four
+characters to a token, unless it reports them. The cost is the tokens at the
+prices set beside the keys (`ollamaPricePerMillionTokens`, 0 for a
+subscription; `jevPricePerMillionTokens`, DefAPI's 0.084 dollars). With
+`ollamaPriceOnDefapiPerMillionTokens` set, the table also says what Ollama's
+work would have cost on DefAPI.
+
+The television's browser passes the remote's keys, Back included, to the page
+only in full screen, so on a television the page goes full screen at the first
+key press. That browser spends a Back on leaving full screen without telling
+the page, so leaving full screen counts as Back: it stops the film, closes the
+dialog or goes up a folder, and the page goes straight back to full screen. Back also works if full screen is left: playing a film or opening a
+dialog adds an entry to the browser's history, and the browser's own Back
+closes it.
+
+A file is offered for playing when it is an MP4 with H.264 or HEVC video, AAC
+audio and its index in front; every other video is listed, greyed, as not
+converted — or as "convert & play" when converting on demand is switched on
+(below). Whether a file qualifies is read from its
+header in the background and remembered, so a slow share delays a badge, never
+a page.
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork |
+| `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
+| `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
+| `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
+| `POST /api/watched` `{path, watched}` / `{path, forgetResume: true}` | marks a video, or everything inside a folder, watched or not; forgets where a video stopped |
+| `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |
+| `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
+| `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
+
+Folders whose names start with `_`, and the names under `hiddenFolderNames`,
+are not listed. Watched marks live in the same `watched.json` the JavaFX
+application uses; resume positions are stored in `history.json`, which the
+application reads and preserves. There is no authentication: it is meant for
+a home network.
+
+#### Photographs
+
+A root of the kind `photos` shows its folders' photographs (JPEG, PNG, GIF,
+BMP, and through ffmpeg HEIC, HEIF, WebP, AVIF and TIFF) after their folders.
+OK on one shows it full screen, Left and Right step through the folder's,
+stopping at the first and the last, and OK, Play or Pause starts and stops
+them moving on by themselves. Every folder
+starts with a "Slideshow" row, also in a folder's menu, that shows every
+photograph in it and in its folders in the order they were taken: the date
+taken in a JPEG's EXIF header, else the file's time. The slideshow starts once
+every photograph is found and dated; the dates are kept beside the small copies
+(`dates.json`), so the next time only new photographs are read. In the
+television app the screen saver stays off while a slideshow moves on by itself.
+
+Beside the list, a photograph's pane shows it small and, below, all that is
+known about it: what the vision model saw (its line, tags and how many people),
+where and when it was taken, the labels given it by hand, what its camera wrote
+(camera and lens, exposure, focal length, size, position and altitude) and the
+file. Right moves into those details, where Up and Down scroll them, Page Up and
+Down a page at a time, Right again opens the photograph's menu, and Left or Back
+goes back to the list; with a pointer, the wheel scrolls them. Nothing is asked
+of the model for them (`/api/photo-details`).
+
+Music has the same pane (`/api/music-details`). Beside an album's folder: its
+cover, then artist, album, year, genre, number of tracks and size from its
+files; what the model made of the album (moods, energy, genres, decade,
+language, what it suits); the labels given by hand; and each track with its
+moods, energy and tempo. An artist's folder lists its albums, each as the model
+labelled it. Beside a track: what the model made of it, its measured tempo,
+loudness and liveliness, its album's label, the labels given by hand and the
+moods and energy the mixes use for it. Only the slideshows' music folder is
+labelled by the model.
+
+Beside an artist's folder (one whose albums are in folders of their own) the
+pane shows the artist's picture, what Wikipedia says about them (its short
+description and the article's opening) and, where Ollama is set up, up to five
+facts the model picked out of the article, taken only from what it says; then
+the albums, each as the model labelled it. The article is looked up once, in
+the background, and kept in the state folder (`artists/`); an artist nothing
+was found for is asked about again after 30 days. Turn it off with
+`music.artistInfo`. `music.artistInfoUrl` is English Wikipedia's address; the
+check that a page is about music reads English words, so another language's
+Wikipedia would find little.
+
+In a corner beside each photograph are a line about it, where it was taken
+and when; one whose GPS position names its place has that and no line. The
+line is written by Ollama's vision model (`scraping.ollamaVisionModel`)
+from the 640-pixel copy when the photograph is first shown or is next in line,
+two at a time, and kept in `descriptions.json` beside the small copies; its
+tokens count under model usage. `photos.describe` turns it off; without Ollama
+there is none. The place is the nearest town to the photograph's GPS position,
+with its country, or the country alone farther than 25 km from any, from
+[GeoNames](https://www.geonames.org/)' list of places of a thousand people or
+more (CC BY 4.0), downloaded once to `places` in the state folder
+(`photos.placesUrl`): the positions never leave this computer. `photos.places`
+turns it off.
+
+A slideshow can have music: `photos.soundtrack` names a folder whose tracks
+(MP3, AAC, FLAC, Ogg, Opus, WAV), and those of its folders, play shuffled
+while it runs, fading in and out, pausing with it. Down pauses the music
+alone, to talk over the photographs, and plays it again; Channel Up and
+Down skip a track forward and back. Up, like OK, pauses the slideshow and
+plays it on, saying, paused, which photograph and track it is at. Only that folder's files are served.
+
+With Ollama set up, the music is chosen to suit the photographs
+(`music.smartSoundtrack`, on by default). Ollama's text model labels each
+album in the soundtrack folder once, in the background, with up to three
+moods (calm, cheerful, romantic, nostalgic, melancholic, epic, energetic,
+dark, festive, dreamy, playful, solemn) and how lively it is, from its
+artist, album, genre and track names; the labels are kept in
+`music-labels.json` in the state folder. When a slideshow starts, the model is
+told the folder's name, when and where its photographs were taken and the
+lines already written about them, and says which moods suit them. The albums
+sharing those moods, with none that clash and near in liveliness, are played;
+the first track's caption names the moods. If nothing suits, or the model
+takes more than 25 seconds, the whole folder plays shuffled as before. Both
+questions are counted in the model usage.
+
+The television gets each photograph made for its screen: turned the right way
+up, no larger than the screen (4K at most), as a JPEG of a few hundred
+kilobytes, made when it is first asked for. The next two are made while one is
+on show. The copies are kept on this computer's disk, in `photo-cache` in the
+state folder (`photos.cacheDirectory`), within `photos.cacheMegabytes` (2048 by
+default): past it, the copies looked at longest ago go. `photos.slideshowSeconds`
+(8 by default) sets the slideshow's pace. The photographs themselves are only
+read.
+
+#### Music
+
+Photographs can be found by what they show. With `photos.labelAll` (on by
+default, with `photos.describe` and Ollama set up), the vision model labels
+every photograph in the photo roots in the background, one at a time: a line
+about it, up to a dozen English tags, and how many people are in it, kept in
+`photo-labels.json` beside the small copies, with where and when it was
+taken. Reading the photographs from their share is held to
+`photos.labellingMegabits` (20 by default), so the rest of the network stays
+usable; the roots are gone through again every six hours for new ones. Once
+some are labelled, a photo root's top starts with "Find photographs…": what is
+typed there, or dictated with the television keyboard's microphone, in any
+language ("more, Dominikána, bez ľudí"), is turned by the text model into
+English tags, places, people and dates, and the photographs that match play
+as a slideshow, in the order they were taken.
+
+While labelling, the vision model also finds photographs stored on their side
+or upside down without their EXIF saying so (a scanned print, a copy saved
+without its header), and they are shown the right way up; the files are not
+changed (`photos.turnByModel`, on by default). Asked about one photograph, the
+model calls nearly every upright one upright but cannot tell which way a turned
+one is turned; so one it calls turned is shown to it again as four copies, each
+turned, in a grid, twice with the copies in other places, and it is turned only
+where both answers agree. What was found is kept in `turns.json` beside the
+small copies; photographs whose EXIF says how they stand are taken at its word.
+It needs ffmpeg, which makes the grids.
+
+A root of the kind `music` lists its folders' tracks (MP3, AAC, FLAC, Ogg,
+Opus, WAV) after their folders, named without their numbers and without an
+artist or album the folders above already name. A folder's picture is its
+cover: `cover.jpg` and the like, else any picture in it. OK on a track plays
+the folder from it on; a folder's menu plays, or shuffles, everything in it
+and its folders. The music plays on while the library is browsed, shown at
+the bottom: Play/Pause pauses it, Rewind and Fast-forward go a track back and
+on, Stop stops it. A video pauses it; a slideshow started while it plays has
+it rather than its own soundtrack.
+
+A music root's top starts with "Make a playlist…": what is typed, or dictated,
+in any language ("klidná hudba na deštivý večer", "Weihnachten") goes to the
+text model with every album, by its folders' names and what it was labelled
+with for slideshows (moods, energy, genres, decade, the language it is sung
+in, the occasions it suits), and the albums that clearly suit are played.
+Where the player can play HLS, as the television's can, a playlist plays as a
+mix, as does "Mix like a DJ" in a music folder's menu: one stream, each track
+running into the next. Each track's tempo is found once with ffmpeg and kept
+(`music-tempo.json` in the state folder); the order puts tempos that go
+together next to each other (the same, twice or half, three to two, four to
+three), the next one nudged up to 8% into step over an eight-second fade;
+where none is near, the next is one of like mood, faded in over four seconds.
+The tracks are made into the stream's segments, with a black picture, when
+first asked for and two ahead, kept in `music-mix` for the last three mixes;
+the stream can be skipped through and sought in as a film.
+
+Mood in a mix is the track's own where it is known. In the background, the
+text model is asked about the slideshows' music forty songs at a time, by
+artist, album and title, for each song's moods and energy
+(`music-track-labels.json`); while finding a track's tempo, its loudness and
+busyness are measured too (`music-sound.json`), a rougher energy used with
+the album's until the song has its own label.
+
+"Labels…" in the menu of a photograph, a track, or a folder of either gives
+it labels of your own, typed with commas between (`manual-labels.json`; the
+media is not touched). A folder's labels are its contents' too. A photograph
+search finds photographs by them, a playlist's request weighs them above the
+model's labels, and labels that are moods (calm, dreamy, festive…) set the
+moods a mix goes by. No words take a thing's labels away.
+
+While music plays, every folder starts with a "Now playing" row: the cover
+full size, the time, and the words, the line being sung lit and kept in the
+middle where they are timed. A music folder without a picture gets its
+album's cover, or for an artist's folder the artist's picture, from Deezer's
+catalogue (`music.coverArtUrl`, no key), matched by artist and album from the
+tracks' own tags (MP3's ID3, FLAC's Vorbis comments) or else the folders'
+names, and kept in `music-covers` in the state folder. The words come from
+[LRCLIB](https://lrclib.net) (`music.lyricsUrl`, no key), kept in `lyrics`.
+Only artist, album and track names are sent; something not found is asked
+about again after thirty days. `music.coverArt` and `music.lyrics` turn them
+off.
+
+#### Settings page
+
+Every setting in `tv.json` can also be changed at
+`http://<this machine>:8642/settings`, or from the Settings row at the end of
+the library's top level. It works with the television's remote as well as
+with a phone or a computer:
+
+- **Up and down** move between fields; **left and right** move along a line.
+- **OK** opens a field for typing, ticks a box or presses a button. OK again,
+  up or down, or putting the television's on-screen keyboard away with its
+  Done key or Back, ends the typing and keeps what was typed; Escape on a
+  keyboard puts back what was there.
+- **Back** returns to the library, after a warning if there are unsaved
+  changes.
+
+Lists take one entry per line, each with its own Remove button.
+
+Saving does the following:
+
+- **Checks** the change as the server checks the file at start, and refuses
+  values it would otherwise quietly replace, such as a port above 65535.
+- **Backs up** the previous file as `tv.json.bak`.
+- **Writes only what differs from the defaults.**
+- **Restarts** the server inside the same process. If the new settings do not
+  start, for example because the port is taken, the backup goes back and the
+  server starts as it was.
+
+API keys are shown only as `********`. Leave the mask to keep a key, type a
+new one to replace it, or empty the field to remove it.
+
+Anyone on the network can change settings. Changing the ffmpeg path or
+download address decides what the server runs, and the conversion settings
+decide which originals get replaced, so keep it to a network you trust. A
+page from another website cannot change settings behind your back: a save has
+to come from the server's own page.
+
+#### Converting on demand
+
+With `"conversion": {"enabled": true}` in `tv.json`, choosing a video the
+television cannot play converts it. Playback starts after a few seconds from a
+live HLS stream that grows while ffmpeg encodes. When the encode is done, the
+MP4 **takes the original's place and the original is deleted**. Watched marks
+and resume points move to the new file.
+
+It is off by default because it changes the library. What it does:
+
+- **Least work:** H.264 or HEVC video is copied untouched and only the
+  container changes. Anything else is re-encoded on the graphics chip
+  (QuickSync, `h264_qsv`).
+- **Every audio track is kept.** Text subtitles inside the file become
+  `Film.<language>.vtt` beside it, and SubRip files beside the original get
+  a WebVTT twin.
+- **Checks before the original goes.** The result must:
+  - run as long as the original, to within 2 s or 1 %
+  - have as many audio tracks
+  - pass the television test
+  - decode from end to end without an error (`verifyDecode`, on by default)
+
+  The copy on the share is checked again before the original is deleted.
+  A file with picture subtitles (DVD or Blu-ray) is streamed but never
+  replaced, because an MP4 cannot carry them.
+- **Stream-only folders.** Videos under `streamOnlyFolders` — your own
+  recordings, say — are converted only to be watched. Nothing is written
+  beside them and nothing is replaced. The finished file stays in
+  `workDirectory` and is played from there until nobody has asked for it for
+  30 minutes; the next viewing converts it again. Resume points stay with
+  the original.
+- **What stops it before anything is written:**
+  - a folder under `excludedFolders` (relative to the media root)
+  - less free space than the new file plus `minimumFreeSpaceGb`
+  - an MP4 of the same name already beside the original
+- **One conversion at a time.** The rest wait their turn, and a conversion
+  finishes even when the viewer stops watching.
+- **Surviving a stop.** Each swap is written to `tv-conversions.json` in the
+  state directory first. A server stopped half-way finishes it (when the new
+  file is complete) or undoes it on the next start, so the share always holds
+  at least one complete copy.
+
+It needs ffmpeg and ffprobe. At start the server looks for them in this
+order:
+
+1. the conversion section's `ffmpegPath`, or the ingest section's
+2. the copy it fetched before, in `<stateDirectory>/tools/ffmpeg`
+3. the folder the server runs from
+4. the `PATH`
+
+If none of those has them, it fetches them in the background (`downloadFfmpeg`,
+on by default). The source is a static build for Windows x64, Linux x64 or
+Linux ARM64 from `ffmpegDownloadUrl`, by default the
+[BtbN FFmpeg builds](https://github.com/BtbN/FFmpeg-Builds), about 200 MB for
+Windows. The archive is checked against the SHA-256 published with it, and
+only `ffmpeg` and `ffprobe` are kept, once they have been seen to run. Until
+then the server works as usual and offers nothing for converting. On Linux
+the system's `tar` unpacks the archive. Other platforms have no download:
+install ffmpeg there yourself. These builds are GPL-licensed and are kept
+beside Aurora, not linked into it. The live stream and the result are
+written to `workDirectory` (local disk) before the result is copied to the
+share. A browser that cannot play HLS waits with a progress dialog and then
+plays the finished file.
+
+#### As a single executable
+
+The server can also be built with GraalVM's `native-image` into one file that
+needs no JDK, starts in milliseconds and runs in about 30 MB:
+
+```bash
+GRAALVM_HOME=/path/to/graalvm-jdk-25 ./gradlew :server:nativeCompile
+server/build/native/nativeCompile/aurora-tv-server --config tv.json
+```
+
+Only this task needs GraalVM (for JDK 25, Community edition is enough); the
+rest of the build keeps its own JDK. On Windows `native-image` also needs the
+Visual Studio C++ build tools. The executable runs only on the OS and CPU it
+was built on.
+
+Java's imaging is not whole in a native executable, so there photographs are
+made small with ffmpeg instead, turned upright by their EXIF orientation as
+Java turns them; ffmpeg is found, or fetched, when `conversion.enabled` is on.
+
+A native executable has no `java` launcher, so it applies the `-D` settings
+from `JDK_JAVA_OPTIONS` itself — on a machine where Unix-domain sockets cannot
+be created in the temporary folder, `-Djdk.net.unixdomain.tmpdir=<short folder>`
+there is what lets the server start. `-D` options can also be given on its
+command line.
+
+### The ingest tool
+
+```bash
+./gradlew :ingest:installDist
+ingest/build/install/aurora-ingest/bin/aurora-ingest --config tv.json --dry-run
+```
+
+Takes finished downloads from the watched folders, works out what each is,
+converts it to what the server plays, and files it into the library's existing
+folders. This is the only place ffmpeg is used.
+
+- **Identification** uses the scraper's parts: the episode tag and the name,
+  the language model when one is configured, a metadata database when a key is.
+- **Destination** comes from the folders that exist. An episode of a series
+  that already has a folder goes into it, into its season, with no model
+  involved. For anything else the model is shown the existing category folders
+  and asked to pick; below `confidenceThreshold`, or with no model, the file
+  goes to the library's `_inbox`. Folders under `excludedFolders` are never a
+  destination.
+- **Conversion** does as little as needed: H.264/HEVC video is copied into an
+  MP4 and only non-AAC audio re-encoded; other video is encoded with QuickSync
+  (`h264_qsv`). A source ffmpeg chokes on is retried tolerantly in software and
+  accepted when at least 85 % of its running time survives, flagged *partial*
+  in the ledger. The source is copied to the local work directory first, every
+  ffmpeg run has a time limit, and the output's duration is checked against the
+  source's. `.srt` files beside the video become `.vtt` beside the MP4.
+- **Nothing is deleted or overwritten.** The converted file is written as
+  `.part` and renamed; the download is then moved to `_ingested` inside its
+  watched folder. If it is still in use it stays, and later runs try again.
+- A JSON **ledger** in the state directory keeps anything from being ingested
+  twice.
+
+| Option | Meaning |
+| --- | --- |
+| `--dry-run` | print identification, destination and conversion per file; touch nothing |
+| `--watch` | keep running, looking again every `pollSeconds` |
+| `<path>…` | ingest these files or folders instead of the watched ones |
+| `--in-place <dir>` | convert library files where they are; originals go to `_originals/<same path>` |
+
+
 Not implemented on purpose
 --------------------------
 
-No online metadata or scraping, no Plex/Jellyfin/DLNA, no SMB client, no
+In the JavaFX application: no Plex/Jellyfin/DLNA, no SMB client, no
 transcoding, no subtitle downloading, no user accounts, and no exact
 resume-position tracking — VLC handles its own resume. Series parsing, search
 and favourites are possible later additions.

@@ -1,0 +1,64 @@
+{
+  "mediaRoots": [
+    { "name": "Video", "path": "\\\\nas\\video" }
+  ],
+  "hiddenFolderNames": ["_originals", "_inbox", "@eaDir", "#recycle"],
+  "stateDirectory": "",
+
+  "server": {
+    "bindAddress": "0.0.0.0",
+    "port": 8642,
+    "listingTimeoutSeconds": 4,
+    "listingMaxAgeSeconds": 60
+  },
+
+  "ingest": {
+    "watchedFolders": ["\\\\nas\\homes\\flurbo\\Downloads"],
+    "ingestedFolder": "_ingested",
+
+    "libraryRoot": "\\\\nas\\video",
+    "seriesFolder": "Series",
+    "moviesFolder": "Movies",
+    "excludedFolders": ["camera"],
+    "inboxFolder": "_inbox",
+    "originalsFolder": "_originals",
+
+    "workDirectory": "",
+    "ffmpegPath": "C:\\Users\\longfinger\\tools\\ffmpeg\\bin\\ffmpeg.exe",
+    "ffprobePath": "",
+    "ledgerFile": "",
+
+    "stableMinutes": 5,
+    "pollSeconds": 300,
+    "ffmpegTimeoutMinutes": 15,
+    "confidenceThreshold": 0.7,
+    "subtitleCharset": "windows-1250"
+  },
+
+  "scraper": {
+    "enabled": true,
+    "tmdbApiKey": "",
+    "tvdbApiKey": "",
+    "ollamaEndpoint": "https://ollama.com",
+    "ollamaModel": "gpt-oss:20b",
+    "ollamaApiKey": "",
+    "jevApiKey": "",
+    "jevEndpoint": "https://api.defapi.org",
+    "jevModel": "typesafe/jev-1.14.0"
+  },
+
+  "conversion": {
+    "enabled": false,
+    "excludedFolders": [],
+    "streamOnlyFolders": ["camera"],
+    "workDirectory": "",
+    "ffmpegPath": "",
+    "ffprobePath": "",
+    "minimumFreeSpaceGb": 20,
+    "timeoutMinutes": 240,
+    "verifyDecode": true,
+    "subtitleCharset": "",
+    "downloadFfmpeg": true,
+    "ffmpegDownloadUrl": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
+  }
+}

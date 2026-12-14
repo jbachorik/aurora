@@ -1,0 +1,2456 @@
+package mediacenter.server;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+
+import mediacenter.config.TvSettings;
+import mediacenter.convert.ConversionPlan;
+import mediacenter.history.ResumePoint;
+import mediacenter.json.Json;
+import mediacenter.json.JsonException;
+import mediacenter.json.JsonValue;
+import mediacenter.json.JsonValue.JsonArray;
+import mediacenter.json.JsonValue.JsonBoolean;
+import mediacenter.json.JsonValue.JsonNull;
+import mediacenter.json.JsonValue.JsonNumber;
+import mediacenter.json.JsonValue.JsonObject;
+import mediacenter.json.JsonValue.JsonString;
+import mediacenter.media.ArtworkResolver;
+import mediacenter.media.AudioTags;
+import mediacenter.media.DisplayNames;
+import mediacenter.media.EpisodeOrder;
+import mediacenter.media.ExifDetails;
+import mediacenter.media.MediaRoot;
+import mediacenter.media.MediaRootType;
+import mediacenter.media.ParentPrefixes;
+import mediacenter.media.VideoFiles;
+import mediacenter.scrape.EpisodeDetails;
+import mediacenter.scrape.EpisodeTags;
+import mediacenter.scrape.ScrapedMetadata;
+import mediacenter.scrape.OllamaTitleService;
+import mediacenter.scrape.VisionPhotoDescriber;
+import mediacenter.server.ByteRange.Request;
+import mediacenter.server.Library.Location;
+import mediacenter.server.Listings.Entry;
+import mediacenter.server.Listings.Listing;
+import mediacenter.server.MediaFacts.Fact;
+
+/**
+ * The television server: the library over HTTP, for a television's browser.
+ *
+ * <ul>
+ *   <li>{@code GET  /}                 — the ten-foot web page</li>
+ *   <li>{@code GET  /api/ls?path=}     — one folder: its sub-folders and videos</li>
+ *   <li>{@code GET  /media?path=}      — a file, with Range support</li>
+ *   <li>{@code GET  /art?path=}        — the artwork of a folder or a video</li>
+ *   <li>{@code POST /api/progress}     — {@code {"path", "position", "duration"}}</li>
+ * </ul>
+ *
+ * <p>Built like the remote control: the JDK's own {@code jdk.httpserver}, one
+ * virtual thread per request, the application's own JSON. Nothing is converted
+ * on the way out — a file is sent as it is on disk, and whether a television
+ * can play it is said in the listing. And as with the remote control there is
+ * no authentication: this is for the home network the television sits on.
+ */
+public final class TvServer implements AutoCloseable {
+
+    private static final Logger LOG = Logger.getLogger(TvServer.class.getName());
+
+    private static final int MAX_REQUEST_BYTES = 16 * 1024;
+
+    /** More videos than any one folder of films or a series holds. */
+    private static final int MAX_MARKED_AT_ONCE = 20_000;
+
+    /** A whole configuration, which is larger than any other request. */
+    private static final int MAX_SETTINGS_BYTES = 256 * 1024;
+
+    /** Where the conversions' swaps under way are written down, in the state directory. */
+    static final String CONVERSION_JOURNAL = "tv-conversions.json";
+
+    /** Bytes moved per read. Large enough to be efficient, small enough that a film never sits in memory. */
+    private static final int COPY_BUFFER_BYTES = 256 * 1024;
+
+    /** How long the folder picker waits for a folder to be listed. */
+    private static final int BROWSE_TIMEOUT_SECONDS = 15;
+
+    private static final String WEB_RESOURCES = "/mediacenter/server/web/";
+
+    private static final Map<String, String> PAGE_FILES = Map.of(
+            "/", "index.html",
+            "/index.html", "index.html",
+            "/app.js", "app.js",
+            "/style.css", "style.css",
+            "/settings", "settings.html",
+            "/settings.js", "settings.js",
+            "/keepawake.mp4", "keepawake.mp4");
+
+    private static final byte[] NOT_FOUND_PAGE = ("<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+            + "<title>Aurora</title><style>body{background:#111;color:#eee;font:2vw sans-serif;padding:4vw}"
+            + "a{display:inline-block;margin:1vw 2vw 0 0;padding:1vw 2vw;border:0.2vw solid #f5b041;"
+            + "border-radius:0.6vw;color:#eee;text-decoration:none}a:focus,a:hover{background:#f5b041;color:#111}"
+            + "</style></head><body><p>There is no page at this address.</p>"
+            + "<a href=\"/\">Library</a><a href=\"/settings\">Settings</a></body></html>")
+            .getBytes(StandardCharsets.UTF_8);
+
+    private static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
+            Map.entry("html", "text/html; charset=utf-8"),
+            Map.entry("js", "text/javascript; charset=utf-8"),
+            Map.entry("css", "text/css; charset=utf-8"),
+            Map.entry("mp4", "video/mp4"),
+            Map.entry("mp3", "audio/mpeg"),
+            Map.entry("m4a", "audio/mp4"),
+            Map.entry("aac", "audio/aac"),
+            Map.entry("flac", "audio/flac"),
+            Map.entry("ogg", "audio/ogg"),
+            Map.entry("oga", "audio/ogg"),
+            Map.entry("opus", "audio/ogg"),
+            Map.entry("wav", "audio/wav"),
+            Map.entry("m3u8", "application/vnd.apple.mpegurl"),
+            Map.entry("m4s", "video/iso.segment"),
+            Map.entry("m4v", "video/mp4"),
+            Map.entry("mov", "video/quicktime"),
+            Map.entry("mkv", "video/x-matroska"),
+            Map.entry("webm", "video/webm"),
+            Map.entry("avi", "video/x-msvideo"),
+            Map.entry("ts", "video/mp2t"),
+            Map.entry("mpg", "video/mpeg"),
+            Map.entry("mpeg", "video/mpeg"),
+            Map.entry("vtt", "text/vtt; charset=utf-8"),
+            Map.entry("srt", "application/x-subrip; charset=utf-8"),
+            Map.entry("jpg", "image/jpeg"),
+            Map.entry("jpeg", "image/jpeg"),
+            Map.entry("png", "image/png"));
+
+    /** Beside videos, the only files handed out: a video's subtitles. */
+    private static final Set<String> SUBTITLE_EXTENSIONS = Set.of("vtt", "srt");
+
+    private final HttpServer server;
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final Library library;
+    private final TitleScraping scraping;
+    private final Listings listings;
+    private final MediaFacts facts;
+    private final ViewingState viewing;
+    private final Conversions conversions;
+    private final Photos photos;
+    private final Soundtrack soundtrack;
+    private final Optional<Path> soundtrackFolder;
+    private final Optional<SmartSoundtrack> smartSoundtrack;
+    private final MusicVideos musicVideos;
+    private final Optional<PhotoLabeller> labeller;
+    private final PhotoSearch photoSearch;
+    private final MusicPlaylist playlists;
+    private final ManualLabels manualLabels;
+    private final MusicMix mixes;
+    private final TrackTempo tempos;
+    private final TempoPass tempoPass;
+    private final Optional<TrackMoods> trackMoods;
+    private final Progress progress = new Progress();
+    private final Map<Path, Soundtrack> musicTracks = new ConcurrentHashMap<>();
+    private final Optional<MusicCovers> covers;
+    private final Optional<MusicLyrics> lyrics;
+    private final Optional<ArtistInfo> artists;
+    /** Kept to be closed with the server; tests hand in their own and have none. */
+    private Optional<ConversionTools> tools = Optional.empty();
+    private Optional<SettingsPage> settingsPage = Optional.empty();
+    private final TvSettings settings;
+
+    public TvServer(TvSettings settings) throws IOException {
+        this(settings, Optional.empty());
+    }
+
+    /**
+     * @param settingsPage reads and changes the configuration file from the
+     *                     settings page; without one the page can only look
+     */
+    public TvServer(TvSettings settings, Optional<SettingsPage> settingsPage) throws IOException {
+        this(settings,
+                new Listings(settings::isHidden, settings.server().listingTimeout(), settings.server().listingMaxAge()),
+                new MediaFacts(settings.stateDirectory().resolve("tv-media-facts.json")),
+                ConversionTools.forSettings(settings));
+        this.settingsPage = settingsPage;
+    }
+
+    private TvServer(TvSettings settings, Listings listings, MediaFacts facts, ConversionTools tools)
+            throws IOException {
+        this(settings, listings, facts, replaced -> new Conversions(settings.conversion(),
+                settings.stateDirectory().resolve(CONVERSION_JOURNAL), tools, tools::ffmpeg, replaced));
+        this.tools = Optional.of(tools);
+    }
+
+    /**
+     * @param conversions makes the conversion manager, given what to do when
+     *                    a converted file has taken another's place
+     */
+    TvServer(TvSettings settings, Listings listings, MediaFacts facts,
+            Function<BiConsumer<Path, Path>, Conversions> conversions) throws IOException {
+        this.settings = settings;
+        this.library = new Library(settings);
+        this.scraping = new TitleScraping(settings, this::durationOf,
+                new FrameGrabber(() -> tools.flatMap(ConversionTools::ffmpeg), this::durationOf));
+        this.listings = listings;
+        this.facts = facts;
+        this.viewing = new ViewingState(settings.stateDirectory());
+        this.photos = new Photos(settings.photos(), () -> tools.flatMap(ConversionTools::ffmpeg),
+                settings::isHidden, executor, Clock.systemUTC(), describer(settings), places(settings));
+        this.soundtrack = new Soundtrack(settings.photos().soundtrackFolder(), Clock.systemUTC(),
+                Optional.of(settings.stateDirectory().resolve("soundtrack-tracks.json")));
+        this.soundtrackFolder = settings.photos().soundtrackFolder().map(path -> path.toAbsolutePath().normalize());
+        this.smartSoundtrack = smartSoundtrack(settings);
+        this.musicVideos = new MusicVideos(settings.stateDirectory().resolve(MusicVideos.FOLDER),
+                () -> tools.flatMap(ConversionTools::ffmpeg));
+        this.labeller = labeller(settings);
+        this.manualLabels = new ManualLabels(settings.stateDirectory());
+        photos.knownBy(this::knownOutside);
+        this.photoSearch = new PhotoSearch(textModel(settings).map(model -> (prompt, subject) ->
+                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), this::photoLabels, ZoneId.systemDefault());
+        this.playlists = new MusicPlaylist(textModel(settings).map(model -> (prompt, subject) ->
+                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), new Random());
+        this.tempos = new TrackTempo(settings.stateDirectory(), () -> tools.flatMap(ConversionTools::ffmpeg));
+        this.mixes = new MusicMix(settings.stateDirectory().resolve(MusicMix.FOLDER),
+                () -> tools.flatMap(ConversionTools::ffmpeg), tempos, this::durationOf);
+        this.tempoPass = new TempoPass(soundtrack::tracks, soundtrack::file, tempos);
+        this.trackMoods = trackMoods(settings);
+        this.covers = settings.music().coverArt()
+                ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
+                        URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
+                : Optional.empty();
+        this.lyrics = settings.music().lyrics()
+                ? Optional.of(MusicLyrics.online(settings.stateDirectory().resolve(LYRICS_FOLDER),
+                        URI.create(settings.music().lyricsUrl()), Clock.systemUTC()))
+                : Optional.empty();
+        this.artists = settings.music().artistInfo()
+                ? Optional.of(ArtistInfo.online(settings.stateDirectory().resolve(ARTISTS_FOLDER),
+                        URI.create(settings.music().artistInfoUrl()), textModel(settings).map(model -> (prompt, subject) ->
+                                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), Clock.systemUTC()))
+                : Optional.empty();
+        this.conversions = conversions.apply((from, to) -> {
+            viewing.move(from, to);
+            listings.forget(from.getParent());
+        });
+        this.server = HttpServer.create(
+                new InetSocketAddress(settings.server().bindAddress(), settings.server().port()), 0);
+        server.setExecutor(executor);
+        server.createContext("/", guarded(this::handlePage));
+        server.createContext("/api/ls", guarded(this::handleList));
+        server.createContext("/api/progress", guarded(this::handleProgress));
+        server.createContext("/api/watched", guarded(this::handleWatched));
+        server.createContext("/api/labels", guarded(this::handleLabels));
+        server.createContext("/media", guarded(this::handleMedia));
+        server.createContext("/art", guarded(this::handleArtwork));
+        server.createContext("/api/convert", guarded(this::handleConvert));
+        server.createContext("/live/", guarded(this::handleLive));
+        server.createContext("/api/settings", guarded(this::handleSettings));
+        server.createContext("/api/browse", guarded(this::handleBrowse));
+        server.createContext("/api/usage", guarded(this::handleUsage));
+        server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
+        server.createContext("/api/track-length", guarded(this::handleTrackLength));
+        server.createContext("/music-video", guarded(this::handleMusicVideo));
+        server.createContext("/api/photo-search", guarded(this::handlePhotoSearch));
+        server.createContext("/api/playlist", guarded(this::handlePlaylist));
+        server.createContext("/mix/", guarded(this::handleMix));
+        server.createContext("/api/mix", guarded(this::handleFolderMix));
+        server.createContext("/api/progress-of", guarded(this::handleProgressOf));
+        server.createContext("/photo", guarded(this::handlePhoto));
+        server.createContext("/api/photos", guarded(this::handlePhotos));
+        server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
+        server.createContext("/api/photo-details", guarded(this::handlePhotoDetails));
+        server.createContext("/api/music-details", guarded(this::handleMusicDetails));
+        server.createContext("/api/soundtrack", guarded(this::handleSoundtrackList));
+        server.createContext("/api/tracks", guarded(this::handleTracks));
+        server.createContext("/api/lyrics", guarded(this::handleLyrics));
+        server.createContext("/soundtrack", guarded(this::handleSoundtrack));
+    }
+
+    /** The size a photograph is made for when the page does not say. */
+    private static final int PHOTO_WIDTH = 1920;
+    private static final int PHOTO_HEIGHT = 1080;
+
+    /** How many of a slideshow's photographs one answer carries. */
+    private static final int PHOTOS_AT_ONCE = 500;
+
+    /** A photograph made small enough for the screen whose size the page gives. */
+    private void handlePhoto(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Location> location = library.resolve(query.getOrDefault("path", ""));
+        if (location.isEmpty() || !PhotoFormats.isPhotoFileName(location.get().name())) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        Optional<Path> copy = photos.copy(location.get().path(),
+                number(query.get("w")).orElse(PHOTO_WIDTH), number(query.get("h")).orElse(PHOTO_HEIGHT));
+        if (copy.isEmpty()) {
+            exchange.getResponseHeaders().set("Cache-Control", "max-age=300");
+            respondText(exchange, 404, "This photograph cannot be read");
+            return;
+        }
+        sendFile(exchange, copy.get(), "max-age=86400");
+    }
+
+    /** Ollama's vision model writing lines about photographs, where it is set up and wanted. */
+    private Optional<PhotoNotes.Describer> describer(TvSettings settings) {
+        if (!settings.photos().describe() || !settings.scraping().services().ollamaConfigured()) {
+            return Optional.empty();
+        }
+        VisionPhotoDescriber describer = new VisionPhotoDescriber(settings.scraping().services().ollamaEndpoint(),
+                settings.scraping().services().ollamaApiKey(), settings.scraping().ollamaVisionModel(), scraping.usage());
+        return Optional.of(describer::describe);
+    }
+
+    /** Every photograph labelled in the background, where wanted and the vision model is set up. */
+    private Optional<PhotoLabeller> labeller(TvSettings settings) {
+        if (!settings.photos().describe() || !settings.photos().labelAll()
+                || !settings.scraping().services().ollamaConfigured()) {
+            return Optional.empty();
+        }
+        VisionPhotoDescriber vision = new VisionPhotoDescriber(settings.scraping().services().ollamaEndpoint(),
+                settings.scraping().services().ollamaApiKey(), settings.scraping().ollamaVisionModel(), scraping.usage());
+        return Optional.of(new PhotoLabeller(photos,
+                (jpeg, known) -> vision.label(jpeg, known).map(found -> new PhotoLabeller.Label(found.description(), found.tags(),
+                        found.people())),
+                settings.photos().turnByModel() ? Optional.of(new PhotoTurns.Turner() {
+                    @Override
+                    public Optional<Integer> turn(byte[] jpeg) {
+                        return vision.turn(jpeg);
+                    }
+
+                    @Override
+                    public Optional<Integer> upright(byte[] grid) {
+                        return vision.upright(grid);
+                    }
+                }) : Optional.empty(),
+                () -> library.roots().stream().filter(root -> root.type() == MediaRootType.PHOTOS)
+                        .map(MediaRoot::path).toList(),
+                settings::isHidden, settings.photos().labellingMegabits()));
+    }
+
+    /** Ollama's text model, where it is set up. */
+    private Optional<OllamaTitleService> textModel(TvSettings settings) {
+        if (!settings.scraping().services().ollamaConfigured()) {
+            return Optional.empty();
+        }
+        return Optional.of(new OllamaTitleService(settings.scraping().services().ollamaEndpoint(),
+                settings.scraping().services().ollamaApiKey(), settings.scraping().services().ollamaModel(),
+                scraping.usage()));
+    }
+
+    /** Ollama's text model choosing slideshows' music, where it is set up, wanted, and there is music to choose. */
+    private Optional<SmartSoundtrack> smartSoundtrack(TvSettings settings) {
+        if (!settings.music().smartSoundtrack() || settings.photos().soundtrackFolder().isEmpty()
+                || !settings.scraping().services().ollamaConfigured()) {
+            return Optional.empty();
+        }
+        OllamaTitleService model = new OllamaTitleService(settings.scraping().services().ollamaEndpoint(),
+                settings.scraping().services().ollamaApiKey(), settings.scraping().services().ollamaModel(),
+                scraping.usage());
+        return Optional.of(new SmartSoundtrack(settings.stateDirectory(),
+                (prompt, subject) -> model.answer(prompt, subject, MODEL_ANSWER_AT_MOST), Clock.systemUTC()));
+    }
+
+    /** Ollama's text model labelling each track of the slideshows' music, where both are set up. */
+    private Optional<TrackMoods> trackMoods(TvSettings settings) {
+        if (!settings.music().smartSoundtrack() || settings.photos().soundtrackFolder().isEmpty()) {
+            return Optional.empty();
+        }
+        return textModel(settings).map(model -> new TrackMoods(settings.stateDirectory(),
+                settings.photos().soundtrackFolder().get(),
+                (prompt, subject) -> model.answer(prompt, subject, MODEL_ANSWER_AT_MOST), soundtrack::tracks));
+    }
+
+    /** How long the text model may take over one answer about music. */
+    private static final Duration MODEL_ANSWER_AT_MOST = Duration.ofSeconds(60);
+
+    /** How many of a slideshow's photographs are looked at to tell the model about them. */
+    private static final int PHOTOS_TOLD = 60;
+
+    /** What the model is told about the photographs below a folder, once they are all found. */
+    private SmartSoundtrack.Photographs photographs(Location location) {
+        Instant until = Instant.now().plus(SmartSoundtrack.CHOOSING_AT_MOST);
+        Photos.Page page = photos.page(location.path(), 0, Integer.MAX_VALUE);
+        while (!page.complete() && Instant.now().isBefore(until)) {
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            page = photos.page(location.path(), 0, Integer.MAX_VALUE);
+        }
+        List<String> all = page.photos();
+        List<Long> taken = new ArrayList<>();
+        List<String> places = new ArrayList<>();
+        List<String> lines = new ArrayList<>();
+        int step = Math.max(1, all.size() / PHOTOS_TOLD);
+        for (int i = 0; i < all.size(); i += step) {
+            photos.known(location.path().resolve(all.get(i))).ifPresent(about -> {
+                taken.add(about.taken());
+                about.place().ifPresent(places::add);
+                about.description().filter(line -> lines.size() < SmartSoundtrack.LINES_TOLD).ifPresent(lines::add);
+            });
+        }
+        return new SmartSoundtrack.Photographs(location.relative(), Math.max(all.size(), page.found()), taken,
+                SmartSoundtrack.commonest(places), lines);
+    }
+
+    /** The list of towns photographs are placed by, kept in the state folder, where wanted. */
+    private static Optional<Places> places(TvSettings settings) {
+        if (!settings.photos().places()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(new Places(settings.stateDirectory().resolve(PLACES_FOLDER),
+                    URI.create(settings.photos().placesUrl())));
+        } catch (IllegalArgumentException e) {
+            LOG.warning(() -> "The list of towns' address is not one: " + settings.photos().placesUrl());
+            return Optional.empty();
+        }
+    }
+
+    static final String PLACES_FOLDER = "places";
+
+    static final String COVERS_FOLDER = "music-covers";
+    static final String LYRICS_FOLDER = "lyrics";
+    static final String ARTISTS_FOLDER = "artists";
+
+    /** A track's lyrics, timed where known; "looking" while they are first looked up. */
+    private void handleLyrics(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Location> location = library.resolve(query.getOrDefault("path", ""));
+        if (location.isEmpty() || !MusicFiles.isAudioFileName(location.get().name())
+                || !Files.isRegularFile(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such track"));
+            return;
+        }
+        if (lyrics.isEmpty()) {
+            respondJson(exchange, 200, new JsonObject(Map.of("looking", new JsonBoolean(false))));
+            return;
+        }
+        Path file = location.get().path();
+        double duration = 0;
+        try {
+            duration = Double.parseDouble(query.getOrDefault("duration", "0"));
+        } catch (NumberFormatException ignored) {
+            // Not known, then.
+        }
+        long size = Files.size(file);
+        long modified = Files.getLastModifiedTime(file).toMillis();
+        List<String> folders = foldersBelowRoot(location.get().relative());
+        folders.removeLast();
+        MusicLyrics.Lyrics found = lyrics.get().lyrics(file + "|" + size + "|" + modified,
+                () -> MusicIdentity.track(file, folders), duration);
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("looking", new JsonBoolean(found.looking()));
+        body.put("instrumental", new JsonBoolean(found.instrumental()));
+        List<JsonValue> lines = new ArrayList<>();
+        for (MusicLyrics.Line line : found.synced()) {
+            lines.add(new JsonObject(Map.of("t", new JsonNumber(line.seconds()), "text", new JsonString(line.text()))));
+        }
+        body.put("synced", new JsonArray(lines));
+        found.plain().ifPresent(plain -> body.put("plain", new JsonString(plain)));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** The names along a library path, the root's own left out. */
+    private static List<String> foldersBelowRoot(String relative) {
+        List<String> names = new ArrayList<>(List.of(relative.split("/")));
+        if (!names.isEmpty()) {
+            names.removeFirst();
+        }
+        return names;
+    }
+
+    /** What to look up for a music folder without a picture: its album, or the artist it is named after. */
+    private Optional<MusicCovers.Query> coverQuery(Location location, Listing listing) {
+        List<String> folders = foldersBelowRoot(location.relative());
+        if (!listing.tracks().isEmpty()) {
+            Optional<Path> first = listing.tracks().stream().map(track -> location.path().resolve(track.name()))
+                    .filter(file -> AUDIO_WITH_TAGS.contains(VideoFiles.extensionOf(file.getFileName().toString())
+                            .toLowerCase(Locale.ROOT)))
+                    .findFirst();
+            return MusicIdentity.album(folders, first)
+                    .map(album -> new MusicCovers.AlbumQuery(album.artist(), album.album()));
+        }
+        return MusicIdentity.artist(folders).map(MusicCovers.ArtistQuery::new);
+    }
+
+    private static final Set<String> AUDIO_WITH_TAGS = Set.of("mp3", "flac");
+
+    /** How deep, and how many, "play everything in here" goes. */
+    private static final int TRACKS_DEPTH = 8;
+    private static final int MOST_TRACKS = 20_000;
+
+    /** Every track below a folder of a music root, in the order the listings show them. */
+    private void handleTracks(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        if (location.isEmpty() || !Files.isDirectory(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such folder"));
+            return;
+        }
+        String base = location.get().relative();
+        List<JsonValue> items = new ArrayList<>();
+        for (String track : MusicFiles.below(location.get().path(), TRACKS_DEPTH, MOST_TRACKS, settings::isHidden)) {
+            items.add(trackItem(base.isEmpty() ? track : base + "/" + track));
+        }
+        respondJson(exchange, 200, new JsonObject(Map.of("tracks", new JsonArray(items))));
+    }
+
+    /** A track for the page to play: its path, its title, its folder and that folder's picture. */
+    private JsonObject trackItem(String path) {
+        int slash = path.lastIndexOf('/');
+        String folder = slash > 0 ? path.substring(0, slash) : "";
+        Map<String, JsonValue> item = new LinkedHashMap<>();
+        item.put("path", new JsonString(path));
+        item.put("title", new JsonString(MusicFiles.title(path.substring(slash + 1), folderNames(folder))));
+        item.put("folder", new JsonString(folder));
+        item.put("art", new JsonString("/art?path=" + encode(folder)));
+        return new JsonObject(item);
+    }
+
+    /**
+     * A playlist made from words in any language, from a music root:
+     * {@code q} the words, {@code path} the root. While the root's tracks are
+     * first looked through, 503, to be asked again.
+     */
+    private void handlePlaylist(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        String words = query.getOrDefault("q", "").strip();
+        Optional<Location> root = library.resolve(query.getOrDefault("path", ""));
+        if (words.isEmpty() || root.isEmpty() || library.rootOf(root.get().relative()).map(MediaRoot::type)
+                .filter(MediaRootType.MUSIC::equals).isEmpty()) {
+            respondJson(exchange, 400, error("Say what to play, from a music root"));
+            return;
+        }
+        Path folder = root.get().path().toAbsolutePath().normalize();
+        String job = query.getOrDefault("job", "");
+        long began = System.nanoTime();
+        // The slideshows' music, where it is this root, is already looked through and labelled.
+        boolean labelledHere = soundtrackFolder.filter(folder::equals).isPresent();
+        Soundtrack.Tracks tracks = labelledHere ? soundtrack.tracks()
+                : musicTracks.computeIfAbsent(folder, path -> new Soundtrack(Optional.of(path), Clock.systemUTC()))
+                        .tracks();
+        if (!tracks.complete()) {
+            progress.at(job, "scanning", tracks.tracks().size(), 0);
+            respondJson(exchange, 503, error("Still looking through the music; ask again shortly"));
+            return;
+        }
+        if (labelledHere) {
+            smartSoundtrack.ifPresent(smart -> smart.label(folder, tracks.tracks()));
+        }
+        progress.at(job, "choosing");
+        String base = root.get().relative();
+        Map<String, List<String>> given = givenToAlbums(base, tracks.tracks());
+        MusicPlaylist.Playlist playlist = playlists.make(words, tracks.tracks(),
+                album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)),
+                album -> given.getOrDefault(album, List.of()));
+        List<JsonValue> items = new ArrayList<>();
+        for (String track : playlist.tracks()) {
+            items.add(trackItem(base.isEmpty() ? track : base + "/" + track));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("title", new JsonString(playlist.title()));
+        body.put("tracks", new JsonArray(items));
+        if (!playlist.chosenByModel()) {
+            // Said so the page need not claim nothing suits when the model could not be asked.
+            body.put("modelUnavailable", new JsonBoolean(true));
+        }
+        // Asked for as a mix: one stream, each track running into the next.
+        if (query.containsKey("mix") && !playlist.tracks().isEmpty()) {
+            List<MusicMix.Track> tracksToMix = playlist.tracks().stream()
+                    .map(track -> new MusicMix.Track(base.isEmpty() ? track : base + "/" + track, folder.resolve(track)))
+                    .toList();
+            mixes.start(tracksToMix, track -> trackMood(track.file()),
+                    (done, total) -> progress.at(job, "tempos", done, total))
+                    .ifPresent(id -> body.put("mix", new JsonString(id)));
+        }
+        mixed(body);
+        progress.at(job, "done");
+        long took = (System.nanoTime() - began) / 1_000_000;
+        LOG.info(() -> "Playlist for \"" + words + "\": " + playlist.tracks().size() + " tracks"
+                + (playlist.chosenByModel() ? "" : ", the model not answering")
+                + (body.containsKey("mix") ? ", mixed" : "") + ", in " + took + " ms");
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * What cannot be done for want of ffmpeg, and why there is none, said to
+     * the page while there is none; empty once it is at hand.
+     */
+    private Optional<String> withoutFfmpeg(String cannot) {
+        if (tools.flatMap(ConversionTools::ffmpeg).isPresent()) {
+            return Optional.empty();
+        }
+        String problem = tools.map(ConversionTools::problem).filter(text -> !text.isEmpty())
+                .orElse("ffmpeg is not set up");
+        return Optional.of(cannot + ": " + problem + ".");
+    }
+
+    /** Starts looking up the covers of a playlist's mix, where it was mixed. */
+    private void mixed(Map<String, JsonValue> body) {
+        if (body.get("mix") instanceof JsonString id) {
+            lookUpCovers(id.value());
+        }
+    }
+
+    /**
+     * Starts looking up the covers of every album in a mix, in the
+     * background: they are mostly albums not opened before, whose covers are
+     * otherwise first looked for when their track is already playing.
+     */
+    private void lookUpCovers(String id) {
+        mixes.mix(id).ifPresent(mix -> Thread.ofVirtual().name("mix-covers").start(() -> {
+            Set<String> albums = new LinkedHashSet<>();
+            for (MusicMix.Part part : mix.parts()) {
+                String path = part.track().path();
+                int slash = path.lastIndexOf('/');
+                if (slash > 0) {
+                    albums.add(path.substring(0, slash));
+                }
+            }
+            for (String album : albums) {
+                Optional<Location> location = library.resolve(album);
+                // Empty while the folder is still being read: asked again shortly.
+                for (int tries = 0; location.isPresent() && tries < 10 && artwork(location.get()).isEmpty(); tries++) {
+                    try {
+                        Thread.sleep(1000);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }
+        }));
+    }
+
+    /** How far a long request has got: {@code id} the page gave it. */
+    private void handleProgressOf(HttpExchange exchange) throws IOException {
+        Optional<Progress.Step> step = progress.of(query(exchange).getOrDefault("id", ""));
+        if (step.isEmpty()) {
+            respondJson(exchange, 404, error("Not known"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("stage", new JsonString(step.get().stage()));
+        body.put("done", new JsonNumber(step.get().done()));
+        body.put("total", new JsonNumber(step.get().total()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * What a track is like, for a mix: its own moods and energy where the
+     * model gave it some; else its album's, the energy put together with its
+     * sound as measured, a rougher guide (a quietly mastered record measures
+     * quiet, a busy drum busy) used only until the track has its own.
+     */
+    private Optional<SmartSoundtrack.Mood> trackMood(Path track) {
+        Optional<SmartSoundtrack.Mood> album = albumMood(track);
+        Optional<TrackMoods.Label> own = trackMoods.flatMap(labels -> labels.of(track));
+        // Moods given by hand, to the track or its folders, outweigh any guessed.
+        List<String> givenMoods = manualLabels.isEmpty() ? List.of()
+                : clientPath(track, MediaRootType.MUSIC).map(manualLabels::all).orElse(List.of()).stream()
+                        .filter(SmartSoundtrack.MOODS::contains).limit(3).toList();
+        List<Integer> energies = new ArrayList<>();
+        if (own.isPresent()) {
+            energies.add(own.get().energy());
+        } else {
+            tempos.energy(track).ifPresent(energies::add);
+            album.ifPresent(mood -> energies.add(mood.energy()));
+        }
+        if (energies.isEmpty() && givenMoods.isEmpty()) {
+            return Optional.empty();
+        }
+        int energy = (int) Math.round(energies.stream().mapToInt(Integer::intValue).average().orElse(3));
+        List<String> moods = !givenMoods.isEmpty() ? givenMoods : own.map(TrackMoods.Label::moods)
+                .or(() -> album.map(SmartSoundtrack.Mood::moods)).orElse(List.of());
+        return Optional.of(new SmartSoundtrack.Mood(moods, energy));
+    }
+
+    /** What a track's album was labelled with, where it is in the slideshows' music folder. */
+    private Optional<SmartSoundtrack.Mood> albumMood(Path track) {
+        Path parent = track.toAbsolutePath().normalize().getParent();
+        return parent == null ? Optional.empty() : folderMood(parent);
+    }
+
+    /** What an album's folder was labelled with, where it is in the slideshows' music folder. */
+    private Optional<SmartSoundtrack.Mood> folderMood(Path folder) {
+        if (smartSoundtrack.isEmpty() || soundtrackFolder.isEmpty()) {
+            return Optional.empty();
+        }
+        Path base = soundtrackFolder.get();
+        Path album = folder.toAbsolutePath().normalize();
+        if (!album.startsWith(base) || album.equals(base)) {
+            return Optional.empty();
+        }
+        return smartSoundtrack.get().labelOf(base, base.relativize(album).toString().replace('\\', '/'));
+    }
+
+    // -- the details beside a music folder or track ---------------------------------------
+
+    /** Tracks listed one by one in an album's details. */
+    private static final int DETAILED_TRACKS = 60;
+
+    /** Tracks whose tags are read for an album's genres. */
+    private static final int TAGGED_TRACKS = 4;
+
+    private static final Pattern FOLDER_YEAR = Pattern.compile("(?<!\\d)((?:19|20)\\d{2})(?!\\d)");
+
+    /**
+     * All that is known about a music folder or track, for the pane beside
+     * the list: for a folder, what its files say (artist, album, year,
+     * genres, tracks) and what the model made of it and of each track; for a
+     * track, what the model and the measuring made of it. Nothing is asked
+     * of the model, nor measured, for it.
+     */
+    private void handleMusicDetails(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        boolean music = location.flatMap(found -> library.rootOf(found.relative())).map(MediaRoot::type)
+                .filter(MediaRootType.MUSIC::equals).isPresent();
+        if (location.isEmpty() || !music || !Files.exists(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such music"));
+            return;
+        }
+        Path path = location.get().path();
+        String clientPath = location.get().relative();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("labels", strings(manualLabels.all(clientPath)));
+        if (Files.isDirectory(path)) {
+            body.put("kind", new JsonString("album"));
+            albumDetails(path, clientPath, body);
+        } else {
+            body.put("kind", new JsonString("track"));
+            trackDetails(path).forEach(body::put);
+            albumMood(path).ifPresent(mood -> body.put("album", moodJson(mood)));
+            trackMood(path).ifPresent(mood -> body.put("mixedAs", moodJson(mood)));
+        }
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    private void albumDetails(Path folder, String clientPath, Map<String, JsonValue> body) {
+        List<String> tracks = MusicFiles.below(folder, TRACKS_DEPTH, MOST_TRACKS, settings::isHidden);
+        List<String> folders = new ArrayList<>(List.of(clientPath.split("/")));
+        if (!folders.isEmpty()) {
+            folders.removeFirst();
+        }
+        Optional<Path> first = tracks.isEmpty() ? Optional.empty() : Optional.of(folder.resolve(tracks.getFirst()));
+        MusicIdentity.album(folders, first).ifPresent(album -> {
+            body.put("artist", new JsonString(album.artist()));
+            body.put("title", new JsonString(album.album()));
+        });
+        Matcher year = FOLDER_YEAR.matcher(folder.getFileName() == null ? "" : folder.getFileName().toString());
+        if (year.find()) {
+            body.put("year", new JsonString(year.group(1)));
+        }
+        Set<String> genres = new LinkedHashSet<>();
+        for (String track : tracks.subList(0, Math.min(TAGGED_TRACKS, tracks.size()))) {
+            AudioTags.read(folder.resolve(track)).genre().filter(genre -> !genre.isBlank()).ifPresent(genres::add);
+        }
+        body.put("genres", strings(List.copyOf(genres)));
+        long bytes = 0;
+        for (String track : tracks) {
+            try {
+                bytes += Files.size(folder.resolve(track));
+            } catch (IOException e) {
+                // A file gone since: left out of the sum.
+            }
+        }
+        body.put("tracks", new JsonNumber(tracks.size()));
+        body.put("size", new JsonNumber(bytes));
+        folderMood(folder).ifPresent(mood -> body.put("mood", moodJson(mood)));
+        // An artist's folder, or one of several discs: the albums below, each as the model labelled it.
+        List<JsonValue> albums = new ArrayList<>();
+        for (String album : SmartSoundtrack.albums(tracks).keySet()) {
+            if (album.isEmpty() || albums.size() >= DETAILED_TRACKS) {
+                continue;
+            }
+            Map<String, JsonValue> found = new LinkedHashMap<>();
+            found.put("name", new JsonString(album));
+            folderMood(folder.resolve(album)).ifPresent(mood -> found.put("mood", moodJson(mood)));
+            albums.add(new JsonObject(found));
+        }
+        body.put("albums", new JsonArray(albums));
+        // An artist's own folder, its albums in folders below: who the artist is.
+        boolean artistsFolder = !albums.isEmpty() && tracks.stream().noneMatch(track -> track.indexOf('/') < 0);
+        if (artistsFolder && artists.isPresent()) {
+            Optional<String> artist = MusicIdentity.artist(folders)
+                    .or(() -> Optional.ofNullable(folder.getFileName()).map(Path::toString));
+            artist.ifPresent(name -> {
+                body.put("kind", new JsonString("artist"));
+                body.put("artist", new JsonString(name));
+                body.remove("title");
+                ArtistInfo.Artist known = artists.get().artist(name);
+                Map<String, JsonValue> about = new LinkedHashMap<>();
+                about.put("looking", new JsonBoolean(known.looking()));
+                if (known.found()) {
+                    about.put("title", new JsonString(known.title()));
+                    about.put("description", new JsonString(known.description()));
+                    about.put("opening", new JsonString(known.opening()));
+                    about.put("facts", strings(known.facts()));
+                    about.put("url", new JsonString(known.url()));
+                }
+                body.put("about", new JsonObject(about));
+            });
+        }
+        List<JsonValue> each = new ArrayList<>();
+        int labelled = 0;
+        for (String track : tracks) {
+            Path file = folder.resolve(track);
+            Map<String, JsonValue> details = trackDetails(file);
+            if (details.containsKey("own")) {
+                labelled++;
+            }
+            if (each.size() < DETAILED_TRACKS) {
+                details.put("title", new JsonString(MusicFiles.title(file.getFileName().toString())));
+                each.add(new JsonObject(details));
+            }
+        }
+        body.put("labelledTracks", new JsonNumber(labelled));
+        body.put("each", new JsonArray(each));
+    }
+
+    /** What the model and the measuring made of one track, as far as it was done. */
+    private Map<String, JsonValue> trackDetails(Path track) {
+        Map<String, JsonValue> details = new LinkedHashMap<>();
+        trackMoods.flatMap(labels -> labels.of(track)).ifPresent(label -> {
+            Map<String, JsonValue> own = new LinkedHashMap<>();
+            own.put("moods", strings(label.moods()));
+            own.put("energy", new JsonNumber(label.energy()));
+            details.put("own", new JsonObject(own));
+        });
+        tempos.known(track).filter(tempo -> tempo > 0)
+                .ifPresent(tempo -> details.put("tempo", new JsonNumber(Math.round(tempo))));
+        tempos.sound(track).ifPresent(sound -> {
+            if (Double.isFinite(sound.loudness()) && sound.loudness() < 0) {
+                details.put("loudness", new JsonNumber(Math.round(sound.loudness() * 10) / 10.0));
+            }
+        });
+        tempos.energy(track).ifPresent(energy -> details.put("measuredEnergy", new JsonNumber(energy)));
+        return details;
+    }
+
+    private static JsonObject moodJson(SmartSoundtrack.Mood mood) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("moods", strings(mood.moods()));
+        members.put("energy", new JsonNumber(mood.energy()));
+        if (!mood.genres().isEmpty()) {
+            members.put("genres", strings(mood.genres()));
+        }
+        if (!mood.decade().isBlank()) {
+            members.put("decade", new JsonString(mood.decade()));
+        }
+        if (!mood.language().isBlank()) {
+            members.put("language", new JsonString(mood.language()));
+        }
+        if (!mood.occasions().isEmpty()) {
+            members.put("occasions", strings(mood.occasions()));
+        }
+        return new JsonObject(members);
+    }
+
+    /**
+     * Every track in a music folder and the folders inside, mixed as a DJ
+     * would: {@code path} the folder. Its id, the tracks and a title.
+     */
+    private void handleFolderMix(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        if (location.isEmpty() || !Files.isDirectory(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such folder"));
+            return;
+        }
+        String job = query(exchange).getOrDefault("job", "");
+        long began = System.nanoTime();
+        progress.at(job, "listing");
+        String base = location.get().relative();
+        List<MusicMix.Track> tracks = new ArrayList<>();
+        for (String track : MusicFiles.below(location.get().path(), TRACKS_DEPTH, MOST_TRACKS, settings::isHidden)) {
+            tracks.add(new MusicMix.Track(base.isEmpty() ? track : base + "/" + track, location.get().path().resolve(track)));
+        }
+        Optional<String> id = mixes.start(tracks, track -> trackMood(track.file()),
+                (done, total) -> progress.at(job, "tempos", done, total));
+        id.ifPresent(made -> lookUpCovers(made));
+        progress.at(job, "done");
+        long took = (System.nanoTime() - began) / 1_000_000;
+        LOG.info(() -> "Mix of " + location.get().relative() + ": " + (id.isPresent() ? "made" : "nothing to mix")
+                + ", in " + took + " ms");
+        if (id.isEmpty()) {
+            respondJson(exchange, 404, error("There is no music here to mix"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("mix", new JsonString(id.get()));
+        body.put("title", new JsonString(location.get().name()));
+        body.put("tracks", new JsonArray(mixes.mix(id.get()).orElseThrow().parts().stream()
+                .<JsonValue>map(part -> trackItem(part.track().path())).toList()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * A mix: {@code /mix/ID/index.m3u8} its stream, growing as it is made;
+     * {@code /mix/ID/parts} which track plays when; {@code /mix/ID/p0_000.ts} its segments.
+     */
+    private void handleMix(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        String[] names = exchange.getRequestURI().getPath().substring("/mix/".length()).split("/");
+        Optional<MusicMix.Mix> mix = names.length == 2 ? mixes.mix(names[0]) : Optional.empty();
+        if (mix.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        switch (names[1]) {
+            case "index.m3u8" -> {
+                exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+                respond(exchange, 200, "application/vnd.apple.mpegurl",
+                        mix.get().playlist().getBytes(StandardCharsets.UTF_8));
+            }
+            case "parts" -> {
+                List<JsonValue> parts = new ArrayList<>();
+                for (MusicMix.Part part : mix.get().parts()) {
+                    Map<String, JsonValue> item = new LinkedHashMap<>();
+                    item.put("start", new JsonNumber(part.start()));
+                    item.put("offset", new JsonNumber(part.offset()));
+                    item.put("length", new JsonNumber(part.length()));
+                    part.tempo().ifPresent(bpm -> item.put("bpm", new JsonNumber(bpm)));
+                    item.put("track", trackItem(part.track().path()));
+                    parts.add(new JsonObject(item));
+                }
+                Map<String, JsonValue> body = new LinkedHashMap<>();
+                body.put("parts", new JsonArray(parts));
+                body.put("complete", new JsonBoolean(true));
+                respondJson(exchange, 200, new JsonObject(body));
+            }
+            default -> {
+                Optional<Path> segment = mix.get().segment(names[1]);
+                if (segment.isEmpty()) {
+                    respondText(exchange, 404, "Not found");
+                    return;
+                }
+                sendFile(exchange, segment.get(), "max-age=3600");
+            }
+        }
+    }
+
+    /** The slideshows' music: every track in the soundtrack folder, for the page to shuffle. */
+    private void handleSoundtrackList(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Soundtrack.Tracks tracks = soundtrack.tracks();
+        List<String> played = tracks.tracks();
+        boolean complete = tracks.complete();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        if (smartSoundtrack.isPresent() && complete && !played.isEmpty()) {
+            SmartSoundtrack smart = smartSoundtrack.get();
+            smart.label(soundtrackFolder.orElseThrow(), played);
+            Optional<Location> slideshow = Optional.ofNullable(query(exchange).get("for")).flatMap(library::resolve);
+            if (slideshow.isPresent()) {
+                List<String> all = played;
+                SmartSoundtrack.Choice choice = smart.choose(slideshow.get().relative(), soundtrackFolder.orElseThrow(),
+                        all, () -> photographs(slideshow.get()));
+                played = choice.tracks();
+                complete = !choice.choosing();
+                choice.mood().ifPresent(mood -> {
+                    body.put("mood", new JsonString(mood.text()));
+                    body.put("energy", new JsonNumber(mood.energy()));
+                });
+            }
+        }
+        List<JsonValue> items = new ArrayList<>();
+        for (String track : played) {
+            items.add(new JsonString(track));
+        }
+        body.put("tracks", new JsonArray(items));
+        body.put("complete", new JsonBoolean(complete));
+        // Asked for as a mix, once the music is chosen: one stream, each track running into the next.
+        if (query(exchange).containsKey("mix") && complete && !played.isEmpty()) {
+            List<MusicMix.Track> toMix = slideshowMix(played);
+            mixes.start(toMix, track -> trackMood(track.file()), (done, total) -> { })
+                    .flatMap(mixes::mix)
+                    .ifPresent(mix -> {
+                        body.put("mix", new JsonString(mix.id));
+                        List<JsonValue> parts = new ArrayList<>();
+                        for (MusicMix.Part part : mix.parts()) {
+                            Map<String, JsonValue> item = new LinkedHashMap<>();
+                            item.put("start", new JsonNumber(part.start()));
+                            item.put("track", new JsonString(part.track().path()));
+                            parts.add(new JsonObject(item));
+                        }
+                        body.put("parts", new JsonArray(parts));
+                    });
+        }
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** Most tracks in a slideshow's mix, and most of them whose tempo is still to be read. */
+    private static final int SLIDESHOW_MIX = 30;
+    private static final int SLIDESHOW_MIX_UNKNOWN = 8;
+
+    /**
+     * The tracks of a slideshow's mix, from those chosen for it: those whose
+     * tempo is known first, so that it starts at once, and only a few still
+     * to be read, the background pass reading the rest in time.
+     */
+    private List<MusicMix.Track> slideshowMix(List<String> chosen) {
+        List<String> order = new ArrayList<>(chosen);
+        Collections.shuffle(order);
+        List<MusicMix.Track> known = new ArrayList<>();
+        List<MusicMix.Track> unknown = new ArrayList<>();
+        for (String track : order) {
+            if (known.size() >= SLIDESHOW_MIX) {
+                break;
+            }
+            Optional<Path> file = soundtrack.file(track);
+            if (file.isEmpty()) {
+                continue;
+            }
+            MusicMix.Track item = new MusicMix.Track(track, file.get());
+            if (tempos.known(file.get()).isPresent()) {
+                known.add(item);
+            } else if (unknown.size() < SLIDESHOW_MIX_UNKNOWN) {
+                unknown.add(item);
+            }
+        }
+        List<MusicMix.Track> tracks = new ArrayList<>(known);
+        for (MusicMix.Track item : unknown) {
+            if (tracks.size() < SLIDESHOW_MIX) {
+                tracks.add(item);
+            }
+        }
+        return tracks;
+    }
+
+    /** One of the soundtrack's tracks, in parts as the player asks. */
+    private void handleSoundtrack(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Optional<Path> file = soundtrack.file(query(exchange).get("track"));
+        if (file.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        sendFile(exchange, file.get(), "max-age=3600");
+    }
+
+    /** What is shown beside a photograph: when and where it was taken, and a line about it. */
+    private void handlePhotoInfo(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        Optional<Photos.About> about = location.flatMap(found -> photos.about(found.path()));
+        if (about.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such photograph"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("taken", new JsonNumber(about.get().taken()));
+        about.get().place().ifPresent(place -> body.put("place", new JsonString(place)));
+        about.get().description().ifPresent(line -> body.put("description", new JsonString(line)));
+        body.put("describing", new JsonBoolean(about.get().describing()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * Everything known about a photograph, for the pane beside the list: what
+     * its camera wrote, where and when, what the model saw in it, the labels
+     * given it by hand. Nothing is asked of the model for it.
+     */
+    private void handlePhotoDetails(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        Optional<Photos.Details> details = location.flatMap(found -> photos.details(found.path()));
+        if (details.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such photograph"));
+            return;
+        }
+        Photos.Details found = details.get();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("taken", new JsonNumber(found.about().taken()));
+        found.about().place().ifPresent(place -> body.put("place", new JsonString(place)));
+        found.about().description().ifPresent(line -> body.put("description", new JsonString(line)));
+        found.label().ifPresent(label -> {
+            Map<String, JsonValue> seen = new LinkedHashMap<>();
+            if (!label.description().isBlank()) {
+                seen.put("description", new JsonString(label.description()));
+            }
+            seen.put("tags", strings(label.tags()));
+            seen.put("people", new JsonNumber(label.people()));
+            body.put("label", new JsonObject(seen));
+        });
+        body.put("labels", strings(manualLabels.all(location.get().relative())));
+        body.put("turned", new JsonNumber(found.turn()));
+        List<JsonValue> camera = new ArrayList<>();
+        for (ExifDetails.Fact fact : found.camera()) {
+            camera.add(new JsonObject(Map.of("name", new JsonString(fact.name()), "value", new JsonString(fact.value()))));
+        }
+        body.put("camera", new JsonArray(camera));
+        body.put("size", new JsonNumber(found.size()));
+        body.put("modified", new JsonNumber(found.modified()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** The photographs below a folder, for a slideshow: a page of them from a place on. */
+    private void handlePhotos(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Location> location = library.resolve(query.getOrDefault("path", ""));
+        if (location.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such folder"));
+            return;
+        }
+        Photos.Page page = photos.page(location.get().path(), number(query.get("from")).orElse(0), PHOTOS_AT_ONCE);
+        String base = location.get().relative();
+        List<JsonValue> items = new ArrayList<>();
+        for (String photo : page.photos()) {
+            items.add(new JsonString(base.isEmpty() ? photo : base + "/" + photo));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("photos", new JsonArray(items));
+        body.put("next", new JsonNumber(page.next()));
+        body.put("complete", new JsonBoolean(page.complete()));
+        body.put("found", new JsonNumber(page.found()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * Photographs found by what they show, a page at a time as a slideshow's:
+     * {@code q} the words, in any language; {@code from} where the page starts.
+     */
+    private void handlePhotoSearch(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        String words = query.getOrDefault("q", "").strip();
+        if (words.isEmpty()) {
+            respondJson(exchange, 400, error("Say what to look for"));
+            return;
+        }
+        List<Path> found = photoSearch.find(words);
+        int from = Math.clamp(number(query.get("from")).orElse(0), 0, found.size());
+        int to = Math.min(found.size(), from + PHOTOS_AT_ONCE);
+        List<JsonValue> items = new ArrayList<>();
+        for (Path photo : found.subList(from, to)) {
+            clientPath(photo).ifPresent(path -> items.add(new JsonString(path)));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("photos", new JsonArray(items));
+        body.put("next", new JsonNumber(to));
+        body.put("complete", new JsonBoolean(to >= found.size()));
+        body.put("found", new JsonNumber(found.size()));
+        body.put("labelled", new JsonNumber(photos.labelledCount()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** A file's path as the page names it: its photo root's name, then the folders inside. */
+    private Optional<String> clientPath(Path file) {
+        return clientPath(file, MediaRootType.PHOTOS);
+    }
+
+    /** A file's path as the page knows it, where it is in a media root of the type. */
+    private Optional<String> clientPath(Path file, MediaRootType type) {
+        for (MediaRoot root : library.roots()) {
+            if (root.type() == type && file.startsWith(root.path())) {
+                StringBuilder path = new StringBuilder(root.displayName());
+                for (Path name : root.path().relativize(file)) {
+                    path.append('/').append(name);
+                }
+                return Optional.of(path.toString());
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<Integer> number(String text) {
+        if (text == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Integer.parseInt(text.trim()));
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** A film's running time as ffprobe reads it from the header, when ffmpeg is at hand. */
+    private Optional<Duration> durationOf(Path video) {
+        return tools.flatMap(available -> {
+            try {
+                return available.probe(video).duration();
+            } catch (IOException e) {
+                return Optional.empty();
+            }
+        });
+    }
+
+    public void start() {
+        server.start();
+        labeller.ifPresent(PhotoLabeller::start);
+        if (soundtrack.configured()) {
+            tempoPass.start();
+        }
+        trackMoods.ifPresent(TrackMoods::start);
+        LOG.log(Level.INFO, () -> "Television server listening on " + server.getAddress());
+    }
+
+    /** The port actually bound, which matters when 0 was asked for. */
+    public int port() {
+        return server.getAddress().getPort();
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+        labeller.ifPresent(PhotoLabeller::stop);
+        tempoPass.stop();
+        trackMoods.ifPresent(TrackMoods::stop);
+        Shutdown.now(executor);
+        conversions.close();
+        tools.ifPresent(ConversionTools::close);
+        listings.close();
+        facts.close();
+        scraping.close();
+        photos.close();
+    }
+
+    // -- the page ------------------------------------------------------------------
+
+    private void handlePage(HttpExchange exchange) throws IOException {
+        String path = exchange.getRequestURI().getPath();
+        String file = PAGE_FILES.get(path);
+        if (file == null) {
+            // Addresses are typed with a remote: a near miss of the settings
+            // page leads there, and anything else offers the way back.
+            String typed = path.toLowerCase(Locale.ROOT).replaceAll("/+$", "");
+            if (isRead(exchange) && (typed.equals("/settings") || typed.equals("/setting"))) {
+                exchange.getResponseHeaders().set("Location", "/settings");
+                respond(exchange, 302, "text/plain; charset=utf-8", new byte[0]);
+                return;
+            }
+            respond(exchange, 404, "text/html; charset=utf-8", NOT_FOUND_PAGE);
+            return;
+        }
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        try (InputStream stream = TvServer.class.getResourceAsStream(WEB_RESOURCES + file)) {
+            if (stream == null) {
+                respondText(exchange, 404, "Not found");
+                return;
+            }
+            // Never cached: the page is tiny, and a television's browser has
+            // no reload button to get a newer one with.
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            respond(exchange, 200, contentType(file), stream.readAllBytes());
+        }
+    }
+
+    // -- listing -------------------------------------------------------------------
+
+    private void handleList(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        String path = query(exchange).getOrDefault("path", "");
+        if (library.topIsVirtual() && path.replace("/", "").isEmpty()) {
+            respondJson(exchange, 200, listRoots());
+            return;
+        }
+        Optional<Location> location = library.resolve(path);
+        if (location.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such folder"));
+            return;
+        }
+        respondJson(exchange, 200, listFolder(location.get()));
+    }
+
+    private JsonObject listRoots() {
+        List<JsonValue> entries = new ArrayList<>();
+        for (MediaRoot root : library.roots()) {
+            entries.add(folderEntry(root.displayName(), root.displayName(), root.displayName()));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("path", new JsonString(""));
+        body.put("name", new JsonString(""));
+        body.put("parent", JsonNull.INSTANCE);
+        body.put("loading", new JsonBoolean(false));
+        body.put("entries", new JsonArray(entries));
+        return new JsonObject(body);
+    }
+
+    private JsonObject listFolder(Location location) {
+        Optional<Listing> listing = listings.list(location.path());
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("path", new JsonString(location.relative()));
+        body.put("name", new JsonString(location.name()));
+        body.put("parent", location.parent().<JsonValue>map(JsonString::new).orElse(JsonNull.INSTANCE));
+        // The kind of root decides, for one, whether the next episode plays by itself.
+        library.rootOf(location.relative()).ifPresent(root ->
+                body.put("rootType", new JsonString(root.type().name().toLowerCase(Locale.ROOT))));
+        // Not an error: the share is slow, the read carries on, ask again.
+        body.put("loading", new JsonBoolean(listing.isEmpty()));
+        List<JsonValue> entries = new ArrayList<>();
+        if (listing.isPresent()) {
+            listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
+            MediaRootType rootType = library.rootOf(location.relative()).map(MediaRoot::type)
+                    .orElse(MediaRootType.GENERAL);
+            // The folders above, within the root: their names echoed at the front
+            // of a row say nothing the page does not already show.
+            List<String> segments = List.of(location.relative().split("/"));
+            List<String> parents = segments.subList(Math.min(1, segments.size()), segments.size());
+            for (Entry entry : listing.get().entries()) {
+                String childPath = Library.child(location.relative(), entry.name());
+                if (entry.directory()) {
+                    Path child = location.path().resolve(entry.name());
+                    scraping.offer(rootType, child);
+                    // A folder keeps its whole name: "Shrek 2 (2004)" inside "Shrek"
+                    // is a film of its own, not "2 (2004)".
+                    JsonObject row = folderEntry(entry.name(), childPath, DisplayNames.forDirectory(child));
+                    entries.add(withScraped(row, scraping.folder(rootType, child)));
+                } else {
+                    Path video = location.path().resolve(entry.name());
+                    JsonObject row = withScraped(videoEntry(entry, childPath, location, listing.get(), parents),
+                            scraping.video(rootType, video));
+                    entries.add(rootType == MediaRootType.TV
+                            ? withEpisode(row, entry.name(), scraping.episode(rootType, video), parents)
+                            : row);
+                }
+            }
+        }
+        // In a photo root a folder's pictures are what it holds, after its folders.
+        if (listing.isPresent() && library.rootOf(location.relative()).map(MediaRoot::type)
+                .filter(MediaRootType.PHOTOS::equals).isPresent()) {
+            body.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
+            body.put("soundtrack", new JsonBoolean(soundtrack.configured()));
+            body.put("labelled", new JsonNumber(photos.labelledCount()));
+            withoutFfmpeg(PhotoResizer.NATIVE ? "Photographs cannot be shown" : "Some photographs (a telephone's HEIC) cannot be shown")
+                    .ifPresent(text -> body.put("ffmpegMissing", new JsonString(text)));
+            for (Entry photo : listing.get().photos()) {
+                entries.add(photoEntry(photo, Library.child(location.relative(), photo.name())));
+            }
+        }
+        // In a music root a folder's tracks follow its folders, with the folder's cover.
+        if (listing.isPresent() && library.rootOf(location.relative()).map(MediaRoot::type)
+                .filter(MediaRootType.MUSIC::equals).isPresent()) {
+            withoutFfmpeg("Mixes cannot be made").ifPresent(text -> body.put("ffmpegMissing", new JsonString(text)));
+            for (Entry track : listing.get().tracks()) {
+                entries.add(trackEntry(track, Library.child(location.relative(), track.name()), location.relative()));
+            }
+        }
+        // Films in a folder of their own, a trilogy's, play and are listed as they came out;
+        // a root's own list stays by name.
+        boolean films = library.rootOf(location.relative()).map(MediaRoot::type).filter(MediaRootType.MOVIES::equals)
+                .isPresent();
+        if (films && !foldersBelowRoot(location.relative()).isEmpty()) {
+            entries = inReleaseOrder(entries);
+        }
+        // A run of episodes: one finished leads to the next, whatever the root.
+        body.put("episodes", new JsonBoolean(listing.isPresent() && EpisodeOrder.isRun(listing.get().entries().stream()
+                .filter(entry -> !entry.directory()).map(Entry::name).toList())));
+        body.put("entries", new JsonArray(entries));
+        return new JsonObject(body);
+    }
+
+    /**
+     * The rows with the folders, and apart from them the videos, in the order
+     * of their years, where every one of them has a year and there are two or
+     * more; those of one year keep their order, and the rest stay as they were.
+     */
+    static List<JsonValue> inReleaseOrder(List<JsonValue> rows) {
+        List<JsonValue> ordered = new ArrayList<>(rows);
+        for (String type : List.of("dir", "video")) {
+            List<Integer> places = new ArrayList<>();
+            for (int i = 0; i < ordered.size(); i++) {
+                if (ordered.get(i) instanceof JsonObject row && row.nonBlankString("type").filter(type::equals).isPresent()) {
+                    places.add(i);
+                }
+            }
+            List<JsonValue> kind = places.stream().map(ordered::get).toList();
+            if (kind.size() < 2 || !kind.stream().allMatch(row -> yearOf(row).isPresent())) {
+                continue;
+            }
+            List<JsonValue> sorted = kind.stream().sorted(Comparator.comparingDouble(row -> yearOf(row).orElseThrow()))
+                    .toList();
+            for (int i = 0; i < places.size(); i++) {
+                ordered.set(places.get(i), sorted.get(i));
+            }
+        }
+        return ordered;
+    }
+
+    private static Optional<Double> yearOf(JsonValue row) {
+        return row instanceof JsonObject object
+                ? object.get("year").flatMap(year -> year instanceof JsonNumber(double value) && value > 0
+                        ? Optional.of(value) : Optional.empty())
+                : Optional.empty();
+    }
+
+    /** A row with what scraping learned about it: the title as the database knows it, and the year. */
+    private static JsonObject withScraped(JsonObject row, Optional<ScrapedMetadata> scraped) {
+        if (scraped.isEmpty()) {
+            return row;
+        }
+        Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
+        members.put("title", new JsonString(scraped.get().displayTitle()));
+        scraped.get().year().ifPresent(year -> members.put("year", new JsonNumber(year)));
+        scraped.get().overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
+        return new JsonObject(members);
+    }
+
+    /**
+     * A name as the media center's list shows it: less the folders' echo at its
+     * front, and less an episode tag that leaves at the front, so "Breaking Bad
+     * S01E01 Pilot" inside "Breaking Bad" reads "Pilot".
+     */
+    private static String presentable(String displayName, List<String> parents) {
+        return DisplayNames.withoutLeadingEpisodeTag(ParentPrefixes.withoutParentPrefix(displayName, parents));
+    }
+
+    /**
+     * An episode's row: with its name, "The One with the Sonogram at the End",
+     * and its story, where the guide knows it, both names for a double
+     * episode; otherwise the name the file gives it, less the series' name
+     * and the release's noise, or "Episode 24" where it gives none. Where it
+     * stands goes beside it, for the page to say in words: never a code.
+     */
+    static JsonObject withEpisode(JsonObject row, String fileName, TitleScraping.EpisodeLookup episode,
+            List<String> parents) {
+        Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
+        episode.position().ifPresent(position -> {
+            members.put("season", new JsonNumber(position.season()));
+            members.put("episode", new JsonNumber(position.episode()));
+        });
+        if (!episode.found().isEmpty()) {
+            List<String> names = episode.found().stream().map(EpisodeDetails::name).distinct().toList();
+            members.put("title", new JsonString(String.join(" & ", names)));
+            EpisodeDetails first = episode.found().getFirst();
+            members.put("season", new JsonNumber(first.season()));
+            members.put("episode", new JsonNumber(first.episode()));
+            first.overview().ifPresent(overview -> members.put("overview", new JsonString(overview)));
+            return new JsonObject(members);
+        }
+        List<String> echoes = new ArrayList<>(parents);
+        echoes.addAll(episode.seriesTitles());
+        String tidied = presentable(DisplayNames.forFileName(fileName), echoes);
+        Optional<String> own = EpisodeReading.meaningful(tidied);
+        if (own.isPresent()) {
+            members.put("title", new JsonString(own.get()));
+        } else if (episode.position().isPresent()) {
+            members.put("title", new JsonString("Episode " + episode.position().get().episode()));
+        }
+        return new JsonObject(members);
+    }
+
+    /** The size of a photograph's picture in the list and beside it. */
+    private static final int PHOTO_PREVIEW = 640;
+
+    private static JsonObject photoEntry(Entry photo, String childPath) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("photo"));
+        members.put("name", new JsonString(photo.name()));
+        int dot = photo.name().lastIndexOf('.');
+        members.put("title", new JsonString(dot > 0 ? photo.name().substring(0, dot) : photo.name()));
+        members.put("path", new JsonString(childPath));
+        members.put("modified", new JsonNumber(photo.lastModified()));
+        members.put("art", new JsonString("/photo?path=" + encode(childPath)
+                + "&w=" + PHOTO_PREVIEW + "&h=" + PHOTO_PREVIEW));
+        return new JsonObject(members);
+    }
+
+    /** The folders a track is in, nearest first, past the root's own name. */
+    private static List<String> folderNames(String folderPath) {
+        List<String> names = new ArrayList<>(List.of(folderPath.split("/")));
+        if (!names.isEmpty()) {
+            names.removeFirst();
+        }
+        Collections.reverse(names);
+        return names;
+    }
+
+    private static JsonObject trackEntry(Entry track, String childPath, String folderPath) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("track"));
+        members.put("name", new JsonString(track.name()));
+        members.put("title", new JsonString(MusicFiles.title(track.name(), folderNames(folderPath))));
+        members.put("path", new JsonString(childPath));
+        members.put("size", new JsonNumber(track.size()));
+        members.put("art", new JsonString("/art?path=" + encode(folderPath)));
+        return new JsonObject(members);
+    }
+
+    private static JsonObject folderEntry(String name, String childPath, String title) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("dir"));
+        members.put("name", new JsonString(name));
+        members.put("title", new JsonString(title));
+        members.put("path", new JsonString(childPath));
+        members.put("art", new JsonString("/art?path=" + encode(childPath)));
+        return new JsonObject(members);
+    }
+
+    private JsonObject videoEntry(Entry entry, String childPath, Location folder, Listing listing,
+            List<String> parents) {
+        Path file = folder.path().resolve(entry.name());
+        Optional<Fact> fact = facts.lookup(file, entry.size(), entry.lastModified());
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("video"));
+        members.put("name", new JsonString(entry.name()));
+        members.put("title", new JsonString(presentable(DisplayNames.forFileName(entry.name()), parents)));
+        members.put("path", new JsonString(childPath));
+        members.put("size", new JsonNumber(entry.size()));
+        // null while the file is still being looked at; the page shows that
+        // as "checking" and asks again.
+        members.put("tvReady", fact.<JsonValue>map(known -> new JsonBoolean(known.ready())).orElse(JsonNull.INSTANCE));
+        fact.filter(known -> !known.ready())
+                .ifPresent(known -> members.put("reason", new JsonString(known.reason())));
+        members.put("duration", fact.flatMap(Fact::duration)
+                .<JsonValue>map(duration -> new JsonNumber(duration.toMillis() / 1000.0))
+                .orElse(JsonNull.INSTANCE));
+        boolean convertible = fact.map(known -> !known.ready()).orElse(false)
+                && conversions.allows(library.withinRoot(childPath), entry.name());
+        members.put("convertible", new JsonBoolean(convertible));
+        if (convertible) {
+            members.put("replaces", new JsonBoolean(conversions.replaces(library.withinRoot(childPath))));
+        }
+        conversions.status(file).ifPresent(status -> members.put("conversion", conversionJson(status, folder)));
+        members.put("watched", new JsonBoolean(viewing.isWatched(file)));
+        members.put("resume", viewing.resume(file).<JsonValue>map(TvServer::resumeJson).orElse(JsonNull.INSTANCE));
+        members.put("art", new JsonString("/art?path=" + encode(childPath)));
+        members.put("media", new JsonString("/media?path=" + encode(childPath)));
+        subtitles(entry.name(), listing.fileNames()).ifPresent(name -> members.put("subtitles",
+                new JsonString("/media?path=" + encode(Library.child(folder.relative(), name)))));
+        return new JsonObject(members);
+    }
+
+    private static JsonObject resumeJson(ResumePoint point) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("position", new JsonNumber(point.positionSeconds()));
+        members.put("duration", new JsonNumber(point.durationSeconds()));
+        return new JsonObject(members);
+    }
+
+    /**
+     * The WebVTT file sitting next to a video: {@code Film.vtt} for
+     * {@code Film.mp4}, or failing that one with a language before the
+     * extension, {@code Film.en.vtt} — the name ingest gives subtitles that
+     * arrived as {@code Film.en.srt}. Of several, the first by name.
+     */
+    static Optional<String> subtitles(String videoName, Set<String> fileNames) {
+        String base = VideoFiles.withoutExtension(videoName).toLowerCase(Locale.ROOT);
+        Optional<String> exact = fileNames.stream()
+                .filter(name -> name.toLowerCase(Locale.ROOT).equals(base + ".vtt"))
+                .findFirst();
+        if (exact.isPresent()) {
+            return exact;
+        }
+        return fileNames.stream()
+                .filter(name -> {
+                    String lower = name.toLowerCase(Locale.ROOT);
+                    if (!lower.startsWith(base + ".") || !lower.endsWith(".vtt")) {
+                        return false;
+                    }
+                    String middle = lower.substring(base.length() + 1, lower.length() - ".vtt".length());
+                    // A language tag, not the name of another video that
+                    // merely starts the same ("Film.Part2.vtt" is not one).
+                    return middle.matches("[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?");
+                })
+                .sorted()
+                .findFirst();
+    }
+
+    // -- progress ------------------------------------------------------------------
+
+    private void handleProgress(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use POST"));
+            return;
+        }
+        JsonObject request;
+        try {
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+            request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("Send {\"path\": …, \"position\": …, \"duration\": …}"));
+            return;
+        }
+        Optional<Location> location = request.string("path").flatMap(library::resolve);
+        Optional<Double> position = number(request, "position");
+        Optional<Double> duration = number(request, "duration");
+        if (location.isEmpty() || location.get().root() || !VideoFiles.isVideoFileName(location.get().name())) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        if (position.isEmpty() || duration.isEmpty() || position.get() < 0 || duration.get() < 0) {
+            respondJson(exchange, 400, error("position and duration are seconds, and not negative"));
+            return;
+        }
+        // A video converted while it was being watched reports under its old
+        // name until the page is told the new one.
+        Path video = conversions.replacement(location.get().path()).orElse(location.get().path());
+        boolean watched = viewing.report(
+                video,
+                DisplayNames.forFileName(location.get().name()),
+                ResumePoint.ofSeconds(position.get(), duration.get()));
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("ok", new JsonBoolean(true));
+        body.put("watched", new JsonBoolean(watched));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * Marks a video, or everything inside a folder, watched or not watched; or
+     * forgets where a video stopped. {@code {path, watched: true|false}} or
+     * {@code {path, forgetResume: true}}.
+     */
+    /**
+     * The labels given by hand to a photograph, a track or a folder of
+     * either: GET tells its own and those from the folders above, POST
+     * {"path": …, "labels": "a, b" or ["a", "b"]} gives it these in place of
+     * its own.
+     */
+    private void handleLabels(HttpExchange exchange) throws IOException {
+        boolean post = exchange.getRequestMethod().equals("POST");
+        JsonObject request = new JsonObject(Map.of());
+        if (post) {
+            try {
+                byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+                request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+            } catch (JsonException e) {
+                respondJson(exchange, 400, error("Send {\"path\": …, \"labels\": \"a, b\"}"));
+                return;
+            }
+        }
+        String asked = post ? request.string("path").orElse("") : query(exchange).getOrDefault("path", "");
+        Optional<Location> location = library.resolve(asked);
+        Optional<MediaRootType> type = location.flatMap(found -> library.rootOf(found.relative())).map(MediaRoot::type);
+        if (location.isEmpty() || location.get().root() || !Files.exists(location.get().path())
+                || type.isEmpty() || type.get() != MediaRootType.PHOTOS && type.get() != MediaRootType.MUSIC) {
+            respondJson(exchange, 404, error("There is no such photograph, track or folder"));
+            return;
+        }
+        String path = location.get().relative();
+        if (post) {
+            List<String> words = switch (request.members().get("labels")) {
+                case JsonString text -> ManualLabels.parse(text.value());
+                case JsonArray list -> list.elements().stream().filter(JsonString.class::isInstance)
+                        .map(word -> ((JsonString) word).value()).toList();
+                case null, default -> List.of();
+            };
+            List<String> kept = manualLabels.set(path, words);
+            LOG.info(() -> "Labels for " + path + ": " + (kept.isEmpty() ? "none" : String.join(", ", kept)));
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("path", new JsonString(path));
+        body.put("own", strings(manualLabels.own(path)));
+        body.put("inherited", strings(manualLabels.inherited(path)));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    private static JsonArray strings(List<String> words) {
+        return new JsonArray(words.stream().<JsonValue>map(JsonString::new).toList());
+    }
+
+    /** The folders a photograph is in, from its root's on, and the labels given it by hand: told to the model. */
+    private Photos.Known knownOutside(Path photo) {
+        Optional<String> path = clientPath(photo);
+        if (path.isEmpty()) {
+            return new Photos.Known(List.of(), List.of());
+        }
+        // The root's own folder on disk, rather than the name it is shown by, with the folders below it:
+        // any may name the place ("malta"), or nothing ("foto1").
+        List<String> folders = new ArrayList<>();
+        for (MediaRoot root : library.roots()) {
+            if (root.type() == MediaRootType.PHOTOS && photo.startsWith(root.path())) {
+                Optional.ofNullable(root.path().getFileName()).ifPresent(name -> folders.add(name.toString()));
+                Path parent = root.path().relativize(photo).getParent();
+                if (parent != null) {
+                    parent.forEach(name -> folders.add(name.toString()));
+                }
+                break;
+            }
+        }
+        return new Photos.Known(folders, manualLabels.all(path.get()));
+    }
+
+    /**
+     * Every photograph the model labelled, with the labels given by hand to it
+     * or its folders added to its own; and the photographs labelled only by
+     * hand, so that a search finds them too.
+     */
+    private Map<Path, PhotoNotes.Labelled> photoLabels() {
+        Map<Path, PhotoNotes.Labelled> labels = photos.labels();
+        if (manualLabels.isEmpty()) {
+            return labels;
+        }
+        Map<Path, PhotoNotes.Labelled> joined = new HashMap<>();
+        labels.forEach((file, label) -> {
+            List<String> given = clientPath(file).map(manualLabels::all).orElse(List.of());
+            if (given.isEmpty()) {
+                joined.put(file, label);
+            } else {
+                List<String> tags = new ArrayList<>(label.tags());
+                given.stream().filter(word -> !tags.contains(word)).forEach(tags::add);
+                joined.put(file, new PhotoNotes.Labelled(label.description(), tags, label.people(), label.place(),
+                        label.taken()));
+            }
+        });
+        manualLabels.given().forEach((path, words) -> library.resolve(path)
+                .filter(found -> library.rootOf(found.relative()).map(MediaRoot::type)
+                        .filter(MediaRootType.PHOTOS::equals).isPresent())
+                .map(Location::path)
+                .filter(file -> !joined.containsKey(file) && Files.isRegularFile(file))
+                .ifPresent(file -> joined.put(file, new PhotoNotes.Labelled("", manualLabels.all(path), 0,
+                        Optional.empty(), 0))));
+        return joined;
+    }
+
+    /**
+     * The labels given by hand to each album of a music folder's tracks: to
+     * the album, the folders above it, or any of its tracks.
+     *
+     * @param base   the music folder's path as the page knows it
+     * @param tracks its tracks, relative to it
+     */
+    private Map<String, List<String>> givenToAlbums(String base, List<String> tracks) {
+        if (manualLabels.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<String>> given = new HashMap<>();
+        SmartSoundtrack.albums(tracks).forEach((album, inside) -> {
+            String albumPath = album.isEmpty() ? base : base.isEmpty() ? album : base + "/" + album;
+            Set<String> words = new LinkedHashSet<>(manualLabels.all(albumPath));
+            for (String track : inside) {
+                words.addAll(manualLabels.own(base.isEmpty() ? track : base + "/" + track));
+            }
+            if (!words.isEmpty()) {
+                given.put(album, List.copyOf(words));
+            }
+        });
+        return given;
+    }
+
+    private void handleWatched(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use POST"));
+            return;
+        }
+        JsonObject request;
+        try {
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+            request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("Send {\"path\": …, \"watched\": true or false}"));
+            return;
+        }
+        Optional<Location> location = request.string("path").flatMap(library::resolve);
+        // The whole of a media root is too much to mark by mistake.
+        if (location.isEmpty() || location.get().root() || !Files.exists(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such file or folder"));
+            return;
+        }
+        Path target = location.get().path();
+        boolean folder = Files.isDirectory(target);
+        if (!folder && !VideoFiles.isVideoFileName(location.get().name())) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        Optional<Boolean> watched = request.get("watched").flatMap(value -> value instanceof JsonBoolean(boolean on)
+                ? Optional.of(on)
+                : Optional.empty());
+        boolean forget = request.get("forgetResume").map(value -> value instanceof JsonBoolean(boolean on) && on)
+                .orElse(false);
+        int changed;
+        if (forget && !folder) {
+            changed = viewing.forgetResume(target) ? 1 : 0;
+        } else if (watched.isPresent() && watched.get()) {
+            changed = viewing.markWatched(folder ? videosIn(target) : List.of(target));
+        } else if (watched.isPresent()) {
+            changed = viewing.markUnwatched(target) ? 1 : 0;
+        } else {
+            respondJson(exchange, 400, error("Say \"watched\": true or false, or \"forgetResume\": true for a video"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("ok", new JsonBoolean(true));
+        body.put("changed", new JsonNumber(changed));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** The videos inside a folder and its subfolders, as the page would list them: hidden folders left out. */
+    private List<Path> videosIn(Path folder) throws IOException {
+        List<Path> videos = new ArrayList<>();
+        Files.walkFileTree(folder, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+                if (!directory.equals(folder) && library.isHidden(directory.getFileName().toString())) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                if (attributes.isRegularFile() && VideoFiles.isVideoFileName(file.getFileName().toString())) {
+                    videos.add(file);
+                }
+                return videos.size() >= MAX_MARKED_AT_ONCE ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException e) {
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        return videos;
+    }
+
+    // -- settings ------------------------------------------------------------------
+
+    /**
+     * {@code GET} answers every setting; {@code POST} with the same shape saves
+     * a change and restarts the server with it.
+     *
+     * <p>Anyone on the network may change settings. A change is accepted only
+     * from the server's own page, though: it has to carry a header no other
+     * site's page can send without the server's leave, so a page open on some
+     * other site cannot change settings behind the viewer's back.
+     */
+    private void handleSettings(HttpExchange exchange) throws IOException {
+        if (isRead(exchange)) {
+            Map<String, JsonValue> body = new LinkedHashMap<>();
+            body.put("file", settingsPage.<JsonValue>map(page -> new JsonString(page.file().toString()))
+                    .orElse(JsonNull.INSTANCE));
+            body.put("editable", new JsonBoolean(settingsPage.isPresent()));
+            body.put("settings", settingsPage.map(SettingsPage::shown).orElseGet(settings::toJson));
+            respondJson(exchange, 200, new JsonObject(body));
+            return;
+        }
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use GET or POST"));
+            return;
+        }
+        if (!fromOwnPage(exchange)) {
+            respondJson(exchange, 403, error("Settings are changed from the server's own settings page"));
+            return;
+        }
+        if (settingsPage.isEmpty()) {
+            respondJson(exchange, 409, error("This server was not started from a configuration file it can change"));
+            return;
+        }
+        JsonObject submitted;
+        try {
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_SETTINGS_BYTES);
+            submitted = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("The settings could not be read: " + e.getMessage()));
+            return;
+        }
+        TvSettings saved;
+        try {
+            saved = settingsPage.get().save(submitted);
+        } catch (SettingsPage.Refused e) {
+            respondJson(exchange, 400, error(e.getMessage()));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("ok", new JsonBoolean(true));
+        body.put("port", new JsonNumber(saved.server().port()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * How long a track is, from its file, for a player that does not say:
+     * {@code path} a track in the library, {@code track} one of the
+     * slideshows' soundtrack. Empty when it cannot be told.
+     */
+    private void handleTrackLength(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Path> file = trackFile(query(exchange));
+        if (file.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such track"));
+            return;
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        durationOf(file.get()).ifPresent(length -> body.put("seconds", new JsonNumber(length.toMillis() / 1000.0)));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * A track as video, for the television: {@code path} one in the library,
+     * {@code track} one of the slideshows' soundtrack. With {@code prepare}
+     * it is only set to be made, for the page to ask for the next one ahead.
+     */
+    private void handleMusicVideo(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Path> track = trackFile(query);
+        if (track.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        if (query.containsKey("prepare")) {
+            musicVideos.prepare(track.get());
+            respondJson(exchange, 202, new JsonObject(Map.of()));
+            return;
+        }
+        Optional<Path> video = musicVideos.video(track.get());
+        if (video.isEmpty()) {
+            respondText(exchange, 404, "This track cannot be made into video");
+            return;
+        }
+        sendFile(exchange, video.get(), "max-age=3600");
+    }
+
+    /** A track named by {@code path} in the library or {@code track} in the soundtrack. */
+    private Optional<Path> trackFile(Map<String, String> query) {
+        return query.containsKey("track") ? soundtrack.file(query.get("track"))
+                : library.resolve(query.getOrDefault("path", ""))
+                        .filter(found -> MusicFiles.isAudioFileName(found.name()))
+                        .map(Location::path)
+                        .filter(Files::isRegularFile);
+    }
+
+    /** How many lines the television may write to the log in a minute. */
+    private static final int TELEVISION_LINES_A_MINUTE = 120;
+    private long televisionMinute;
+    private int televisionLines;
+
+    /**
+     * A line from the page on the television, written to the log: what it
+     * does with its music and the screen saver, where nothing else can see.
+     */
+    private void handleTelevisionLog(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use POST"));
+            return;
+        }
+        String line = new String(exchange.getRequestBody().readNBytes(500), StandardCharsets.UTF_8)
+                .replaceAll("\\p{Cntrl}", " ").strip();
+        boolean written = false;
+        synchronized (this) {
+            long minute = System.currentTimeMillis() / 60_000;
+            if (minute != televisionMinute) {
+                televisionMinute = minute;
+                televisionLines = 0;
+            }
+            if (!line.isEmpty() && televisionLines < TELEVISION_LINES_A_MINUTE) {
+                televisionLines++;
+                written = true;
+            }
+        }
+        if (written) {
+            LOG.info(() -> "Television: " + line);
+        }
+        respondJson(exchange, 200, new JsonObject(Map.of()));
+    }
+
+    /**
+     * {@code GET} reports the language models' use and its cost; {@code POST}
+     * from the settings page starts counting afresh.
+     */
+    private void handleUsage(HttpExchange exchange) throws IOException {
+        if (isRead(exchange)) {
+            respondJson(exchange, 200, UsageReport.of(scraping.usage(), settings.scraping()));
+            return;
+        }
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use GET or POST"));
+            return;
+        }
+        if (!fromOwnPage(exchange)) {
+            respondJson(exchange, 403, error("Counting is started afresh from the server's own settings page"));
+            return;
+        }
+        scraping.usage().reset();
+        respondJson(exchange, 200, UsageReport.of(scraping.usage(), settings.scraping()));
+    }
+
+    /**
+     * {@code GET ?path=} lists the folders in a folder on this machine, for the
+     * settings page's picker; an empty path lists the drives and known shares.
+     * Only the settings page asks, so it carries that page's header.
+     */
+    private void handleBrowse(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        if (!fromOwnPage(exchange)) {
+            respondJson(exchange, 403, error("Folders are browsed from the server's own settings page"));
+            return;
+        }
+        String path = query(exchange).getOrDefault("path", "");
+        FolderBrowser browser = FolderBrowser.forSettings(settings);
+        // A share that has gone to sleep can keep a listing waiting for long:
+        // the picker is told so rather than left hanging.
+        Future<JsonObject> listing = executor.submit(() -> browser.browse(path));
+        try {
+            respondJson(exchange, 200, listing.get(BROWSE_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        } catch (TimeoutException e) {
+            listing.cancel(true);
+            respondJson(exchange, 504, error("That folder is slow to answer; try again in a moment"));
+        } catch (ExecutionException e) {
+            String message = e.getCause() instanceof FolderBrowser.NotAFolder refused
+                    ? refused.getMessage()
+                    : "That folder cannot be read";
+            respondJson(exchange, 404, error(message));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            respondJson(exchange, 503, error("The server is stopping"));
+        }
+    }
+
+    /** The custom header a page from another site cannot send, and an origin that is this server's. */
+    private static boolean fromOwnPage(HttpExchange exchange) {
+        if (!"1".equals(exchange.getRequestHeaders().getFirst("X-Aurora-Settings"))) {
+            return false;
+        }
+        String origin = exchange.getRequestHeaders().getFirst("Origin");
+        String host = exchange.getRequestHeaders().getFirst("Host");
+        return origin == null || (host != null && (origin.equals("http://" + host) || origin.equals("https://" + host)));
+    }
+
+    // -- conversion ----------------------------------------------------------------
+
+    /**
+     * {@code GET ?path=} says how the conversion of a video is going;
+     * {@code POST {"path": …}} starts it, or answers for the one under way.
+     */
+    private void handleConvert(HttpExchange exchange) throws IOException {
+        String path;
+        boolean start = exchange.getRequestMethod().equals("POST");
+        if (start) {
+            try {
+                byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+                path = Json.parseObject(new String(bytes, StandardCharsets.UTF_8)).string("path").orElse("");
+            } catch (JsonException e) {
+                respondJson(exchange, 400, error("Send {\"path\": …}"));
+                return;
+            }
+        } else if (isRead(exchange)) {
+            path = query(exchange).getOrDefault("path", "");
+        } else {
+            respondJson(exchange, 405, error("Use GET or POST"));
+            return;
+        }
+        Optional<Location> location = library.resolve(path);
+        if (location.isEmpty() || location.get().root() || !VideoFiles.isVideoFileName(location.get().name())) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        Location video = location.get();
+        Location folder = library.resolve(video.parent().orElse("")).orElse(video);
+        if (!start) {
+            Optional<Conversions.Status> status = conversions.status(video.path());
+            if (status.isEmpty()) {
+                respondJson(exchange, 404, error("This video is not being converted"));
+                return;
+            }
+            respondJson(exchange, 200, conversionJson(status.get(), folder));
+            return;
+        }
+        if (!conversions.allows(library.withinRoot(video.relative()), video.name())) {
+            respondJson(exchange, 403, error("Converting is switched off for this video"));
+            return;
+        }
+        if (!Files.isRegularFile(video.path())) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        boolean replace = conversions.replaces(library.withinRoot(video.relative()));
+        respondJson(exchange, 200, conversionJson(conversions.request(video.path(), replace), folder));
+    }
+
+    private static JsonObject conversionJson(Conversions.Status status, Location folder) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("state", new JsonString(status.state().name().toLowerCase(Locale.ROOT)));
+        members.put("progress", new JsonNumber(status.progress()));
+        status.reason().ifPresent(reason -> members.put("reason", new JsonString(reason)));
+        members.put("duration", status.duration()
+                .<JsonValue>map(duration -> new JsonNumber(duration.toMillis() / 1000.0))
+                .orElse(JsonNull.INSTANCE));
+        String live = "/live/" + status.id() + "/";
+        members.put("stream", status.streaming()
+                ? new JsonString(live + ConversionPlan.LIVE_PLAYLIST)
+                : JsonNull.INSTANCE);
+        members.put("subtitles", status.streaming() && !status.subtitles().isEmpty()
+                ? new JsonString(live + encode(status.subtitles().getFirst()))
+                : JsonNull.INSTANCE);
+        // A stream-only conversion's finished file is played from where it was made.
+        status.watchFile().ifPresent(name -> members.put("media", new JsonString(live + name)));
+        status.resultName().ifPresent(name -> {
+            String resultPath = Library.child(folder.relative(), name);
+            members.put("result", new JsonString(resultPath));
+            members.put("media", new JsonString("/media?path=" + encode(resultPath)));
+        });
+        return new JsonObject(members);
+    }
+
+    /** The files of a live stream: {@code /live/<id>/<name>}. */
+    private void handleLive(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        String[] parts = exchange.getRequestURI().getPath().substring("/live/".length()).split("/");
+        Optional<Path> file = parts.length == 2 ? conversions.liveFile(parts[0], parts[1]) : Optional.empty();
+        if (file.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        // The playlist grows while the encode runs: never kept. A segment
+        // never changes once written.
+        boolean playlist = parts[1].endsWith(".m3u8");
+        sendFile(exchange, file.get(), playlist ? "no-cache" : "max-age=3600");
+    }
+
+    // -- media ---------------------------------------------------------------------
+
+    private void handleMedia(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        if (location.isEmpty() || location.get().root() || !isServable(location.get().name())) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        sendFile(exchange, location.get().path(), "no-cache");
+    }
+
+    private static boolean isServable(String fileName) {
+        return VideoFiles.isVideoFileName(fileName) || MusicFiles.isAudioFileName(fileName)
+                || SUBTITLE_EXTENSIONS.contains(VideoFiles.extensionOf(fileName));
+    }
+
+    /**
+     * Sends a file, or the part of it a Range header asks for, straight from
+     * the disk to the socket through one small buffer.
+     */
+    private static void sendFile(HttpExchange exchange, Path file, String cacheControl) throws IOException {
+        FileChannel channel;
+        try {
+            channel = FileChannel.open(file, StandardOpenOption.READ);
+        } catch (IOException | RuntimeException e) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        try (channel) {
+            long size = channel.size();
+            exchange.getResponseHeaders().set("Accept-Ranges", "bytes");
+            exchange.getResponseHeaders().set("Content-Type", contentType(file.getFileName().toString()));
+            exchange.getResponseHeaders().set("Cache-Control", cacheControl);
+            long start = 0;
+            long length = size;
+            int status = 200;
+            switch (ByteRange.parse(exchange.getRequestHeaders().getFirst("Range"), size)) {
+                case Request.Unsatisfiable() -> {
+                    exchange.getResponseHeaders().set("Content-Range", "bytes */" + size);
+                    exchange.sendResponseHeaders(416, -1);
+                    return;
+                }
+                case Request.Part(ByteRange range) -> {
+                    start = range.start();
+                    length = range.length();
+                    status = 206;
+                    exchange.getResponseHeaders().set(
+                            "Content-Range", "bytes " + range.start() + "-" + range.end() + "/" + size);
+                }
+                case Request.Whole() -> {
+                }
+            }
+            if (exchange.getRequestMethod().equals("HEAD")) {
+                exchange.getResponseHeaders().set("Content-Length", Long.toString(length));
+                exchange.sendResponseHeaders(status, -1);
+                return;
+            }
+            if (length == 0) {
+                exchange.sendResponseHeaders(status, -1);
+                return;
+            }
+            exchange.sendResponseHeaders(status, length);
+            copy(channel, start, length, exchange.getResponseBody());
+        }
+    }
+
+    private static void copy(FileChannel channel, long start, long length, OutputStream out) throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(COPY_BUFFER_BYTES, length));
+        long position = start;
+        long remaining = length;
+        try (out) {
+            while (remaining > 0) {
+                buffer.clear();
+                buffer.limit((int) Math.min(buffer.capacity(), remaining));
+                int read = channel.read(buffer, position);
+                if (read < 0) {
+                    // The file shrank under us; the client sees a short body.
+                    break;
+                }
+                out.write(buffer.array(), 0, read);
+                position += read;
+                remaining -= read;
+            }
+        }
+    }
+
+    // -- artwork -------------------------------------------------------------------
+
+    private void handleArtwork(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondText(exchange, 405, "Method not allowed");
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        if (location.isEmpty()) {
+            respondText(exchange, 404, "Not found");
+            return;
+        }
+        Optional<Optional<Path>> artwork = artwork(location.get());
+        if (artwork.isEmpty()) {
+            // The folder is still being read; the page asks again.
+            exchange.getResponseHeaders().set("Retry-After", "2");
+            respondText(exchange, 503, "Still loading");
+            return;
+        }
+        if (artwork.get().isEmpty()) {
+            // A cover being looked up is there the next time the folder is shown.
+            boolean looking = covers.isPresent() && covers.get().looking(location.get().relative());
+            exchange.getResponseHeaders().set("Cache-Control", looking ? "no-store" : "max-age=300");
+            respondText(exchange, 404, "No artwork");
+            return;
+        }
+        sendFile(exchange, artwork.get().get(), "max-age=3600");
+    }
+
+    /**
+     * The artwork for a folder or a video, chosen by the media center's own
+     * rules from listings that are already in memory wherever they can be.
+     *
+     * @return empty while a listing it needs is still loading; an empty inner
+     *         value when there is simply no artwork
+     */
+    private Optional<Optional<Path>> artwork(Location location) {
+        boolean directory = location.root();
+        Optional<Listing> siblings = Optional.empty();
+        if (!directory) {
+            Path parent = location.path().getParent();
+            siblings = listings.list(parent);
+            if (siblings.isEmpty()) {
+                return Optional.empty();
+            }
+            Optional<Entry> entry = siblings.get().entry(location.name());
+            if (entry.isEmpty()) {
+                return Optional.of(Optional.empty());
+            }
+            directory = entry.get().directory();
+        }
+        if (directory) {
+            Optional<Listing> own = listings.list(location.path());
+            if (own.isEmpty()) {
+                return Optional.empty();
+            }
+            // A cover in the folder wins; the poster scraping fetched comes next.
+            boolean music = library.rootOf(location.relative()).map(MediaRoot::type)
+                    .filter(MediaRootType.MUSIC::equals).isPresent();
+            return Optional.of(ArtworkResolver.selectCover(own.get().fileNames()).map(location.path()::resolve)
+                    .or(() -> scraping.poster(location.path()))
+                    // An album's picture is often named after it: in music, any picture in the folder,
+                    // else its cover looked up.
+                    .or(() -> music ? MusicFiles.anyPicture(own.get().fileNames()).map(location.path()::resolve)
+                            : Optional.empty())
+                    .or(() -> music && !location.root() ? covers.flatMap(found -> found.cover(location.relative(),
+                            () -> coverQuery(location, own.get()))) : Optional.empty()));
+        }
+        Set<String> names = siblings.get().fileNames();
+        Path folder = location.path().getParent();
+        return Optional.of(ArtworkResolver.selectSidecar(VideoFiles.withoutExtension(location.name()), names)
+                .map(location.path()::resolveSibling)
+                .or(() -> scraping.poster(location.path()))
+                .or(() -> ArtworkResolver.selectCover(names).map(location.path()::resolveSibling))
+                .or(() -> folder == null ? Optional.empty() : scraping.poster(folder)));
+    }
+
+    // -- plumbing ------------------------------------------------------------------
+
+    private interface Handler {
+        void handle(HttpExchange exchange) throws IOException;
+    }
+
+    /** Closes the exchange whatever happens, and keeps one request's failure to itself. */
+    private static HttpHandler guarded(Handler handler) {
+        return exchange -> {
+            try (exchange) {
+                handler.handle(exchange);
+            } catch (IOException e) {
+                // Overwhelmingly a television that stopped listening: it seeks
+                // by dropping the connection and asking for another range.
+                LOG.log(Level.FINE, e, () -> "Request ended early: " + exchange.getRequestURI());
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, e, () -> "Request failed: " + exchange.getRequestURI());
+                try {
+                    respondText(exchange, 500, "Something went wrong");
+                } catch (IOException | RuntimeException alreadyAnswering) {
+                    LOG.log(Level.FINE, "Could not report the failure", alreadyAnswering);
+                }
+            }
+        };
+    }
+
+    private static boolean isRead(HttpExchange exchange) {
+        String method = exchange.getRequestMethod();
+        return method.equals("GET") || method.equals("HEAD");
+    }
+
+    private static Map<String, String> query(HttpExchange exchange) {
+        Map<String, String> parameters = new LinkedHashMap<>();
+        String raw = exchange.getRequestURI().getRawQuery();
+        if (raw == null) {
+            return parameters;
+        }
+        for (String pair : raw.split("&")) {
+            int equals = pair.indexOf('=');
+            String key = equals < 0 ? pair : pair.substring(0, equals);
+            String value = equals < 0 ? "" : pair.substring(equals + 1);
+            try {
+                parameters.put(URLDecoder.decode(key, StandardCharsets.UTF_8),
+                        URLDecoder.decode(value, StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException e) {
+                // A malformed escape: the parameter is dropped, not guessed at.
+                LOG.log(Level.FINE, "Ignoring a malformed query parameter", e);
+            }
+        }
+        return parameters;
+    }
+
+    private static String encode(String text) {
+        return URLEncoder.encode(text, StandardCharsets.UTF_8);
+    }
+
+    private static Optional<Double> number(JsonObject document, String key) {
+        return document.get(key).flatMap(value -> value instanceof JsonNumber(double number)
+                ? Optional.of(number)
+                : Optional.<Double>empty());
+    }
+
+    private static String contentType(String fileName) {
+        return CONTENT_TYPES.getOrDefault(VideoFiles.extensionOf(fileName), "application/octet-stream");
+    }
+
+    private static JsonObject error(String message) {
+        return new JsonObject(Map.of("error", new JsonString(message)));
+    }
+
+    private static void respondJson(HttpExchange exchange, int status, JsonObject body) throws IOException {
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        respond(exchange, status, "application/json; charset=utf-8",
+                Json.write(body).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void respondText(HttpExchange exchange, int status, String text) throws IOException {
+        respond(exchange, status, "text/plain; charset=utf-8", text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void respond(HttpExchange exchange, int status, String contentType, byte[] body)
+            throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        if (exchange.getRequestMethod().equals("HEAD")) {
+            exchange.getResponseHeaders().set("Content-Length", Integer.toString(body.length));
+            exchange.sendResponseHeaders(status, -1);
+            return;
+        }
+        exchange.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
+    }
+}
