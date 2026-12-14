@@ -824,10 +824,14 @@ Playing on a television, without the JavaFX application
 -------------------------------------------------------
 
 Two headless programs share the application's non-UI code (the `core`
-module). Neither has a settings screen: both read one hand-written file,
-`tv.json`, from the data directory — `%APPDATA%\SimpleMediaCenter` on Windows,
-`~/.config/SimpleMediaCenter` on Linux — or from wherever `--config <file>`
-points. [`config.example.json`](config.example.json) lists every key.
+module). Both read one file, `tv.json`, from the data directory —
+`%APPDATA%\SimpleMediaCenter` on Windows, `~/.config/SimpleMediaCenter` on
+Linux, `~/Library/Application Support/SimpleMediaCenter` on macOS — or from
+wherever `--config <file>` points. The server writes a new one when there is
+none, naming no library yet: its page then shows only **Settings**, where the
+library's folders are added. [`config.example.json`](config.example.json)
+lists every key. The ingest tool needs a library to file into, so it refuses a
+file that names none.
 
 ### The television server
 
