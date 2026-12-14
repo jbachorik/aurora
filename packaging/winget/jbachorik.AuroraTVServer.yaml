@@ -1,0 +1,7 @@
+# The version manifest. The release workflow fills in {VERSION}; submit the
+# three files with: wingetcreate submit <folder> (see running-and-deploying.md).
+PackageIdentifier: jbachorik.AuroraTVServer
+PackageVersion: {VERSION}
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.6.0
