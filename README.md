@@ -839,7 +839,19 @@ server/build/install/aurora-tv-server/bin/aurora-tv-server --config tv.json
 An HTTP server (port 8642 by default) that shows the library exactly as the
 folders are on disk and lets a television's browser play the files directly.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
-plays, Back goes up.
+plays, Back goes up. The television's page lives at `/tv/`; a television asking
+for `/` is sent there, so the address stays the same on it.
+
+The same address on a tablet, a phone or a computer opens the **web app**,
+made for touch and a mouse: the library as posters or a list, a video's page
+with Resume, Play and Mark as watched, playing in the browser with the next
+episode offered at the end, photographs with swiping, music that keeps
+playing while you browse, **every** setting, and the status. Watched marks
+and resume points are the server's, so a film stopped on the television goes
+on from there on the tablet. A file the television cannot play is tried in
+the browser, which may play it; where it cannot, converting is offered as on
+the television. The plan for the web app is
+[docs/development/web-app-plan.md](docs/development/web-app-plan.md).
 
 Each film and folder row has a menu: open it with its "⋯" button, the right
 arrow or a right click, and close it with the left arrow or Back. Where the row
@@ -1148,7 +1160,7 @@ off.
 #### Settings page
 
 The settings worth changing from the sofa can be changed at
-`http://<this machine>:8642/settings`, or with **⚙ Settings** at the top
+`http://<this machine>:8642/tv/settings`, or with **⚙ Settings** at the top
 right of the library: **Up** from a folder's first line reaches it, and **OK**
 opens it. The page has these tabs:
 
@@ -1167,8 +1179,10 @@ opens it. The page has these tabs:
 
 Every other setting (the server's address and port, the state folder, the
 models, services and prices, caches, timeouts, ffmpeg's paths, the ingest
-tool) is set in `tv.json` itself, as text, and read when the server starts;
-the page keeps whatever it does not show as it is.
+tool) is set in the web app's settings (`http://<this machine>:8642/#/settings`
+on a tablet or computer), or in `tv.json` itself, as text, read when the
+server starts; the television's page keeps whatever it does not show as it
+is.
 
 The page works with the television's remote as well as with a phone or a
 computer:

@@ -282,9 +282,12 @@ class TvServerTest {
     @DisplayName("a near miss of the settings address leads there; other addresses offer the way back")
     void forgivesMistypedAddresses() throws Exception {
         for (String typed : List.of("/setting", "/settings/", "/Settings", "/SETTING/")) {
-            HttpResponse<byte[]> response = get(typed);
+            HttpResponse<byte[]> response = get(typed, "User-Agent", SAMSUNG);
             assertEquals(302, response.statusCode(), typed);
-            assertEquals(Optional.of("/settings"), response.headers().firstValue("Location"), typed);
+            assertEquals(Optional.of("/tv/settings"), response.headers().firstValue("Location"), typed);
+            HttpResponse<byte[]> browser = get(typed);
+            assertEquals(302, browser.statusCode(), typed);
+            assertEquals(Optional.of("/#/settings"), browser.headers().firstValue("Location"), typed);
         }
 
         HttpResponse<byte[]> missing = get("/nowhere");
@@ -292,6 +295,30 @@ class TvServerTest {
         String page = new String(missing.body(), StandardCharsets.UTF_8);
         assertTrue(page.contains("href=\"/\""), page);
         assertTrue(page.contains("href=\"/settings\""), page);
+    }
+
+    /** What the Samsung television's browser calls itself. */
+    private static final String SAMSUNG = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36"
+            + " (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36";
+
+    @Test
+    @DisplayName("a television asking for the root is sent to its own page; any other browser gets the web app")
+    void televisionsGetTheirOwnPage() throws Exception {
+        HttpResponse<byte[]> television = get("/", "User-Agent", SAMSUNG);
+        assertEquals(302, television.statusCode());
+        assertEquals(Optional.of("/tv/"), television.headers().firstValue("Location"));
+
+        HttpResponse<byte[]> browser = get("/");
+        assertEquals(200, browser.statusCode());
+        assertTrue(new String(browser.body(), StandardCharsets.UTF_8).contains("app/app.js"));
+
+        HttpResponse<byte[]> page = get("/tv/", "User-Agent", SAMSUNG);
+        assertEquals(200, page.statusCode());
+        assertTrue(new String(page.body(), StandardCharsets.UTF_8).contains("app.js"));
+        assertEquals(Optional.of("/tv/"), get("/tv").headers().firstValue("Location"));
+        // Where the television's files were, for a page loaded before they moved.
+        assertEquals(200, get("/app.js").statusCode());
+        assertEquals(200, get("/tv/keepawake.mp4").statusCode());
     }
 
     @Test

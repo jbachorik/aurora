@@ -174,6 +174,13 @@ public final class MediaMirror {
         return copy(source, 0);
     }
 
+    /** The copy of this file under way now, if one is. */
+    public Optional<MirrorTask> running(Path source) {
+        synchronized (lock) {
+            return Optional.ofNullable(running.get(key(source)));
+        }
+    }
+
     /**
      * Starts copying a file into the mirror, or joins the copy already running
      * for it — the running copy keeps its own pace. Empty when the mirror is

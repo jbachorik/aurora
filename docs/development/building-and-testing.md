@@ -57,8 +57,14 @@ as lambdas, fixed clocks); none reads the real library, the network or a real
 settings file. JavaScript has no tests; at least check it parses:
 
 ```bash
-node -e "new Function(require('fs').readFileSync('server/src/main/resources/mediacenter/server/web/app.js','utf8'))"
+node --check server/src/main/resources/mediacenter/server/web/tv/app.js
+node --check server/src/main/resources/mediacenter/server/web/tv/settings.js
+node --input-type=module --check < server/src/main/resources/mediacenter/server/web/app/app.js
+node --input-type=module --check < server/src/main/resources/mediacenter/server/web/app/settings.js
 ```
+
+The server serves the pages from its build: after changing one, run
+`:server:installDist` again and restart the development server.
 
 ## CI
 

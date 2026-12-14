@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1118">
+<title>Aurora</title>
+<link rel="stylesheet" href="app/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/browse/">Aurora</a>
+  <nav>
+    <a href="#/browse/" data-section="browse">Library</a>
+    <a href="#/settings" data-section="settings">Settings</a>
+    <a href="#/status" data-section="status">Status</a>
+  </nav>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<div id="player" class="overlay" hidden>
+  <video id="video" controls playsinline preload="metadata"></video>
+  <div id="player-bar">
+    <button type="button" id="player-close" class="ghost">✕ Close</button>
+    <span id="player-title"></span>
+    <button type="button" id="player-next" class="primary" hidden></button>
+  </div>
+  <div id="player-message" hidden></div>
+</div>
+
+<div id="viewer" class="overlay" hidden>
+  <img id="viewer-image" alt="">
+  <button type="button" id="viewer-prev" class="viewer-step" aria-label="Previous">‹</button>
+  <button type="button" id="viewer-next" class="viewer-step" aria-label="Next">›</button>
+  <div id="viewer-bar">
+    <button type="button" id="viewer-close" class="ghost">✕ Close</button>
+    <span id="viewer-caption"></span>
+  </div>
+</div>
+
+<div id="music" hidden>
+  <img id="music-art" alt="">
+  <div id="music-text"><div id="music-title"></div><div id="music-where"></div></div>
+  <button type="button" id="music-prev" class="ghost" aria-label="Previous track">⏮</button>
+  <button type="button" id="music-play" class="ghost" aria-label="Pause">⏸</button>
+  <button type="button" id="music-next" class="ghost" aria-label="Next track">⏭</button>
+  <button type="button" id="music-stop" class="ghost" aria-label="Stop">✕</button>
+  <audio id="audio" preload="none"></audio>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<script type="module" src="app/app.js"></script>
+</body>
+</html>

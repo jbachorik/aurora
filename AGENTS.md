@@ -10,7 +10,7 @@ guides it links are about building, testing, running and changing them.
 | --- | --- |
 | `core` | Everything the heads share, with no UI: media model and scanning (`mediacenter.media`), watched and resume state (`history`), settings (`config`), the JSON library (`json`), titles and metadata (`scrape`), ffmpeg conversion (`convert`), logging. |
 | `app` | The JavaFX 10-foot media center that hands files to VLC. Its behaviour does not change because of the other heads. |
-| `server` | The television server: an HTTP server and the page a Samsung (Tizen) television's browser uses, for videos, photographs and music. |
+| `server` | The television server: an HTTP server, the page a Samsung (Tizen) television's browser uses (`/tv/`), and a web app for tablets, phones and computers (`/`), for videos, photographs and music. |
 | `ingest` | Files new downloads into the library, converting them; dry-run unless told otherwise. |
 | `packaging/tv-app` | The Tizen app that opens the server's page full screen. |
 | `packaging/windows` | Running the server with Windows: the WinSW service definition, and the older scheduled-task script. |
