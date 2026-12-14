@@ -41,6 +41,7 @@
         retry: null,           // timer for a listing that is still loading
         playing: null,         // the entry in the player
         queue: [],             // what plays after it: the rest of a series' folder, or "Play all"
+        carryFrom: null,       // the season's folder whose next season follows once the queue is done
         lastReported: 0,
         dialog: null,          // { options: [...], focus: n }
         waiting: null,         // { path, timer }: a conversion being waited for
@@ -958,8 +959,9 @@
         if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
         if (entry.type === 'nowplaying') { openMusicView(); return; }
         // In a TV root, or a folder of episodes anywhere, the next one follows.
-        state.queue = state.folder.rootType === 'tv' || state.folder.episodes
-            ? videosAfter(state.folder, state.focus) : [];
+        var series = state.folder.rootType === 'tv' || state.folder.episodes;
+        state.queue = series ? videosAfter(state.folder, state.focus) : [];
+        state.carryFrom = series && isSeason(state.folder.name) ? state.folder.path : null;
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
             if (entry.convertible) { convert(entry); } else { toast('Not converted for the television (' + entry.reason + ')'); }
@@ -2454,6 +2456,7 @@
                 return;
             }
             state.queue = videos;
+            state.carryFrom = null;   // all of it is in the queue already
             playNext();
         }).catch(function () { toast('The server is not answering'); });
     }
@@ -2497,18 +2500,61 @@
         }
     }
 
+    /** "Season 2", "S02", "2. řada", "Staffel 3", "2": a folder that is one season of a series. */
+    var SEASON_NAME = /(?:^|[^\p{L}])(?:(?:season|series|serie|série|saison|staffel|temporada|stagione|sezona|sezóna|řada)[\s._-]*|s)\d{1,2}(?!\d)|(?:^|\s)\d{1,2}\.?\s*(?:řada|serie|série|season|staffel)|^\s*\d{1,2}\s*$/iu;
+
+    function isSeason(name) {
+        return SEASON_NAME.test(name || '');
+    }
+
+    /**
+     * The videos of the season after the one just finished: the next folder
+     * beside it that is a season too; none at the last, or outside a series.
+     */
+    function nextSeason(path) {
+        return fetch('/api/ls?path=' + encodeURIComponent(path))
+            .then(function (response) { return response.json(); })
+            .then(function (season) {
+                if (season.parent === null || season.parent === undefined) { return null; }
+                return listing(season.parent, 20).then(function (series) {
+                    var at = series.entries.findIndex(function (entry) { return entry.path === path; });
+                    var next = at < 0 ? null : series.entries.slice(at + 1).find(function (entry) {
+                        return entry.type === 'dir';
+                    });
+                    if (!next || !isSeason(next.name)) { return null; }
+                    return collectVideos(next.path, 0).then(function (videos) {
+                        return videos.length ? { path: next.path, name: next.title || next.name, videos: videos } : null;
+                    });
+                });
+            })
+            .catch(function () { return null; });
+    }
+
     /** At the end of a video: the next one starts after a countdown that OK skips and Back stops. */
-    function offerNext() {
+    function offerNext(newSeason) {
         var next = state.queue[0];
+        if (!next && state.carryFrom) {
+            // The season is done: the next one carries on, from its first episode.
+            var finished = state.carryFrom;
+            state.carryFrom = null;
+            nextSeason(finished).then(function (season) {
+                if (!season || state.playing || state.queue.length) { return; }
+                tvLog('series: on into ' + season.path);
+                state.queue = season.videos;
+                state.carryFrom = season.path;
+                offerNext(season.name);
+            });
+            return;
+        }
         if (!next) { return; }
         var left = UP_NEXT_SECONDS;
         var options = [
             { label: '', run: function () { clearInterval(timer); playNext(); } },
-            { label: 'Stop here', run: function () { clearInterval(timer); state.queue = []; } }
+            { label: 'Stop here', run: function () { clearInterval(timer); state.queue = []; state.carryFrom = null; } }
         ];
         function label() { return 'Play now (starts in ' + left + ' s)'; }
         options[0].label = label();
-        ask('Up next: ' + next.title, options, function () { clearInterval(timer); state.queue = []; });
+        ask('Up next: ' + (newSeason ? newSeason + ' · ' : '') + next.title, options, function () { clearInterval(timer); state.queue = []; state.carryFrom = null; });
         var dialog = state.dialog;
         var timer = setInterval(function () {
             if (state.dialog !== dialog) { clearInterval(timer); return; }
@@ -2715,7 +2761,7 @@
 
     function stop(finished) {
         if (!state.playing) { return; }
-        if (!finished) { state.queue = []; }
+        if (!finished) { state.queue = []; state.carryFrom = null; }
         report(finished ? lengthOf(state.playing) : video.currentTime);
         state.playing = null;
         video.pause();
