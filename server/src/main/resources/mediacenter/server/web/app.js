@@ -26,7 +26,7 @@
     ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
         'bar-fill', 'overlay-time', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
-        'photo-about', 'photo-what', 'photo-where', 'photo-when',
+        'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
         'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics'].forEach(function (id) {
         el[id] = document.getElementById(id);
@@ -537,7 +537,7 @@
 
     var HINTS = {
         list: [['▲▼', 'Move'], ['OK', 'Open / Play'], ['⋯ or ▶', 'Menu'], ['Back', 'Up']],
-        row: [['▲▼', 'Move'], ['OK', '*'], ['▶', 'Details'], ['Back', 'Up']],
+        row: [['▲▼', 'Move'], ['OK', '*'], ['▶', 'Menu'], ['CH ▲▼', 'Details'], ['Back', 'Up']],
         details: [['▲▼', 'Scroll'], ['OK', '*'], ['▶', 'Menu'], ['◀ or Back', 'To the list']]
     };
     var shownHints = 'list';
@@ -817,11 +817,25 @@
         }
     }
 
+    /**
+     * Scrolls the details beside the list by most of what shows, from the list itself:
+     * the channel keys, since the right arrow is the row's menu. Held still while read;
+     * they drift again once the focus moves on.
+     */
+    function scrollDetails(direction) {
+        if (!document.querySelector('aside').classList.contains('for-details')) { return; }
+        var box = el['detail-overview'];
+        drift('detail-overview', null);
+        box.scrollBy({ top: direction * 0.6 * box.clientHeight, behavior: 'smooth' });
+    }
+
     /** The keys while the details are read. */
     function detailsKey(code) {
         var box = el['detail-overview'];
         var line = parseFloat(getComputedStyle(box).lineHeight) || 20;
         switch (code) {
+            case KEY.CHANNEL_UP: scrollDetails(-1); break;
+            case KEY.CHANNEL_DOWN: scrollDetails(1); break;
             case KEY.UP: box.scrollBy({ top: -3 * line, behavior: 'smooth' }); break;
             case KEY.DOWN: box.scrollBy({ top: 3 * line, behavior: 'smooth' }); break;
             case KEY.PAGE_UP: case KEY.REWIND: box.scrollBy({ top: -0.9 * box.clientHeight, behavior: 'smooth' }); break;
@@ -1896,6 +1910,7 @@
                 }
                 var audio = pageAudio();
                 viewing.music = { audio: audio, tracks: tracks, index: -1, failures: 0, mood: list.mood };
+                photoKeys(viewing);
                 audio.addEventListener('ended', function () {
                     tvLog('slideshow track ended');
                     var music = viewing.music;
@@ -1935,6 +1950,7 @@
         var timing = { mix: list.mix, parts: list.parts, complete: true, elapsed: 0, since: null, reported: false, done: false };
         viewing.music = { audio: audio, tracks: list.parts.map(function (part) { return part.track; }), index: -1,
             failures: 0, mood: list.mood, timing: timing, mix: list.mix };
+        photoKeys(viewing);
         var music = viewing.music;
         audio.addEventListener('ended', function () {
             if (viewing.music !== music) { return; }
@@ -2058,6 +2074,7 @@
         if (!viewing.music) { return; }
         viewing.musicHeld = !viewing.musicHeld;
         musicFollows(viewing);
+        photoKeys(viewing);
         caption(viewing.musicHeld ? '♪  Music paused · Down to play it again'
             : viewing.playing ? '♪  Music playing' : '♪  The music plays when the slideshow does', false);
     }
@@ -2102,6 +2119,7 @@
         el.photos.hidden = false;
         openLayer();
         keepAwake(playing);
+        photoKeys(state.viewing);
         if (photos.length) { showPhoto(); } else { caption('Gathering the photographs…', true); }
     }
 
@@ -2115,7 +2133,7 @@
         keepAwake(false);
         state.viewing = null;
         el.photos.hidden = true;
-        el.photos.classList.remove('ending');
+        el.photos.classList.remove('ending', 'paused');
         ['photo-a', 'photo-b'].forEach(function (id) {
             el[id].onload = el[id].onerror = null;
             el[id].classList.remove('shown');
@@ -2355,6 +2373,7 @@
         clearTimeout(viewing.timer);
         clearTimeout(viewing.captionTimer);
         el.photos.classList.add('ending');
+        photoKeys(viewing);
         ['photo-a', 'photo-b'].forEach(function (id) { el[id].classList.remove('shown'); });
         el['photo-caption'].classList.remove('visible');
         el['photo-about'].classList.remove('visible');
@@ -2376,12 +2395,35 @@
         }
     }
 
+    /** Paused, the keys in a thin line along the bottom; moving on by itself, nothing in the way. */
+    function photoKeys(viewing) {
+        var paused = !!viewing && !viewing.playing && !viewing.ending;
+        el.photos.classList.toggle('paused', paused);
+        if (!paused) { return; }
+        var keys = [['OK', 'Play'], ['◀ ▶', 'Previous / next']];
+        if (viewing.music) {
+            keys.push(['▼', viewing.musicHeld ? 'Music on' : 'Music off']);
+            keys.push(['CH ▲▼', 'Track']);
+        }
+        keys.push(['Back', 'Close']);
+        var line = el['photo-keys'];
+        line.textContent = '';
+        keys.forEach(function (key) {
+            var span = document.createElement('span');
+            var name = document.createElement('b');
+            name.textContent = key[0];
+            span.appendChild(name);
+            span.appendChild(document.createTextNode(key[1]));
+            line.appendChild(span);
+        });
+    }
+
     /** The arrows' names, for the television's report of what was pressed. */
     var ARROWS = { 37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down' };
 
     /**
-     * The photographs' keys: Left and Right step through them, Up pauses and plays
-     * the slideshow, Down the music alone.
+     * The photographs' keys: Left and Right step through them, OK pauses and plays
+     * the slideshow, Down the music alone, the channel keys skip a track.
      * @param repeated a key held down, sent again: the pauses are not toggled back by it
      */
     function photoKey(code, repeated) {
@@ -2394,13 +2436,13 @@
             if (code === KEY.STOP || isBack(code)) { closePhotos(); }
             return;
         }
-        var toggles = code === KEY.ENTER || code === KEY.SPACE || code === KEY.UP || code === KEY.DOWN
+        var toggles = code === KEY.ENTER || code === KEY.SPACE || code === KEY.DOWN
             || code === KEY.PLAY_PAUSE;
         if (repeated && toggles) { return; }
         switch (code) {
             case KEY.RIGHT: case KEY.FAST_FORWARD: case KEY.PAGE_DOWN: stepPhoto(1); break;
             case KEY.LEFT: case KEY.REWIND: case KEY.PAGE_UP: stepPhoto(-1); break;
-            case KEY.ENTER: case KEY.SPACE: case KEY.UP: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
+            case KEY.ENTER: case KEY.SPACE: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
                 viewing.playing = code === KEY.PLAY ? true : code === KEY.PAUSE ? false : !viewing.playing;
                 // Paused, it says what is being looked at, and what is playing.
                 caption(viewing.playing ? 'Slideshow, every ' + viewing.seconds + ' s'
@@ -2409,6 +2451,7 @@
                             ? '   ♪  ' + trackName(viewing.music.tracks[viewing.music.index]) : ''), false);
                 schedule(viewing);
                 musicFollows(viewing);
+                photoKeys(viewing);
                 break;
             case KEY.DOWN:
                 if (viewing.music) { holdMusic(viewing); break; }
@@ -2919,8 +2962,6 @@
     function listKey(code) {
         if (musicKey(code, state.folder && state.folder.entries[state.focus])) { return; }
         if (state.readingDetails) { detailsKey(code); return; }
-        var focused = state.folder && state.folder.entries[state.focus];
-        if (code === KEY.RIGHT && detailsOf(focused)) { readingDetails(true); return; }
         var page = Math.max(1, Math.floor(el.list.clientHeight / (el.list.firstChild ? el.list.firstChild.offsetHeight : 1)) - 1);
         switch (code) {
             case KEY.UP: focus(state.focus - 1, false); break;
@@ -2930,6 +2971,8 @@
             case KEY.ENTER: case KEY.PLAY: case KEY.PLAY_PAUSE: activate(); break;
             case KEY.RIGHT: menuOrOpen(); break;
             case KEY.LEFT: up(); break;
+            case KEY.CHANNEL_UP: scrollDetails(-1); break;
+            case KEY.CHANNEL_DOWN: scrollDetails(1); break;
             default: if (isBack(code)) { back(); }
         }
     }

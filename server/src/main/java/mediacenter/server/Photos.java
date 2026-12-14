@@ -252,9 +252,14 @@ final class Photos {
         Optional<About> about = known(photo);
         String known = about.map(found -> known(photo, found.place(), found.taken())).orElse("");
         // Made afresh, not kept: tens of thousands of copies would push the slideshows' out of the cache.
-        Optional<PhotoLabeller.Label> label = resizer.resize(photo, DESCRIBED_SIZE, DESCRIBED_SIZE,
-                        turns.turn(key.get()).orElse(0))
-                .flatMap(jpeg -> labeller.label(jpeg, known));
+        Optional<byte[]> jpeg = resizer.resize(photo, DESCRIBED_SIZE, DESCRIBED_SIZE,
+                turns.turn(key.get()).orElse(0));
+        if (jpeg.isEmpty()) {
+            // Not a picture that can be read: nothing for the model to look at, and no failure of
+            // the model's, so not one to rest after.
+            return true;
+        }
+        Optional<PhotoLabeller.Label> label = labeller.label(jpeg.get(), known);
         if (label.isEmpty()) {
             return false;
         }

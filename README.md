@@ -843,8 +843,8 @@ plays, Back goes up.
 
 Each film and folder row has a menu: open it with its "⋯" button, the right
 arrow or a right click, and close it with the left arrow or Back. Where the row
-has details beside the list (photographs and music), the right arrow first
-moves into them and once more opens the menu.
+has details beside the list (photographs and music), the channel keys (CH ▲▼)
+scroll them while the focus stays on the row.
 
 A folder's menu plays everything in it and in its folders, in order, from the
 start or from the first video not yet watched. Videos are in the order they
@@ -983,7 +983,8 @@ A root of the kind `photos` shows its folders' photographs (JPEG, PNG, GIF,
 BMP, and through ffmpeg HEIC, HEIF, WebP, AVIF and TIFF) after their folders.
 OK on one shows it full screen, Left and Right step through the folder's,
 stopping at the first and the last, and OK, Play or Pause starts and stops
-them moving on by themselves. Every folder
+them moving on by themselves. Stopped, a thin line along the bottom names the
+keys. Every folder
 starts with a "Slideshow" row, also in a folder's menu, that shows every
 photograph in it and in its folders in the order they were taken: the date
 taken in a JPEG's EXIF header, else the file's time. The slideshow starts once
@@ -995,9 +996,9 @@ Beside the list, a photograph's pane shows it small and, below, all that is
 known about it: what the vision model saw (its line, tags and how many people),
 where and when it was taken, the labels given it by hand, what its camera wrote
 (camera and lens, exposure, focal length, size, position and altitude) and the
-file. Right moves into those details, where Up and Down scroll them, Page Up and
-Down a page at a time, Right again opens the photograph's menu, and Left or Back
-goes back to the list; with a pointer, the wheel scrolls them. Nothing is asked
+file. The channel keys scroll those details from the list, and Right opens the
+photograph's menu as on any row. With a pointer, the wheel scrolls them, and a
+click holds them for Up and Down to scroll until Left or Back. Nothing is asked
 of the model for them (`/api/photo-details`).
 
 Music has the same pane (`/api/music-details`). Beside an album's folder: its
@@ -1038,8 +1039,8 @@ A slideshow can have music: `photos.soundtrack` names a folder whose tracks
 (MP3, AAC, FLAC, Ogg, Opus, WAV), and those of its folders, play shuffled
 while it runs, fading in and out, pausing with it. Down pauses the music
 alone, to talk over the photographs, and plays it again; Channel Up and
-Down skip a track forward and back. Up, like OK, pauses the slideshow and
-plays it on, saying, paused, which photograph and track it is at. Only that folder's files are served.
+Down skip a track forward and back. OK pauses the slideshow and plays it on,
+saying, paused, which photograph and track it is at. Only that folder's files are served.
 
 With Ollama set up, the music is chosen to suit the photographs
 (`music.smartSoundtrack`, on by default). Ollama's text model labels each
