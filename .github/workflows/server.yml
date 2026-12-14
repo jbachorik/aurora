@@ -1,0 +1,344 @@
+name: TV server packages
+
+# The television server, ready to install: the native executable for Windows,
+# Linux (x64 and arm64) and macOS (arm64), the Windows installer, and the
+# container image. Every run builds and tries them; a run given a release tag
+# also attaches them to that release and pushes the image.
+#
+#   pull request touching packaging  →  build and try, nothing published
+#   run by hand                      →  the same, as workflow artifacts
+#   run by release.yml, with release →  also publish to that release
+on:
+  pull_request:
+    paths:
+      - "packaging/windows/**"
+      - "packaging/linux/**"
+      - "packaging/macos/**"
+      - "packaging/docker/**"
+      - "packaging/winget/**"
+      - "server/build.gradle.kts"
+      - "server/src/main/resources/META-INF/native-image/**"
+      - ".github/workflows/server.yml"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: >-
+          A release tag (v1.2.3) to attach the packages to and push the image
+          for. Leave empty to only build and try them.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.release }}
+  cancel-in-progress: false
+
+env:
+  WINSW_VERSION: "2.15.0"
+  WINSW_SHA256: "224bc2a25e9a7897cd465fa77e1e042d8fe317e48ab45c6f8ae1f15452f8f99a"
+  WIX_VERSION: "5.0.2"
+
+jobs:
+  version:
+    name: Work out the version
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      upgrade: ${{ steps.version.outputs.upgrade }}
+    steps:
+      - id: version
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -e
+          if [ -n "$RELEASE" ]; then
+            if ! [[ "$RELEASE" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              echo "::error::$RELEASE is not a release tag like v1.2.3"
+              exit 1
+            fi
+            version="${RELEASE#v}"
+          else
+            # Windows Installer wants three numbers; a build that is not a release
+            # is told apart by its run number.
+            version="0.0.$GITHUB_RUN_NUMBER"
+          fi
+          IFS=. read -r major minor patch <<< "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # The installer's test upgrades to the same build with a higher version.
+          echo "upgrade=$major.$minor.$((patch + 1))" >> "$GITHUB_OUTPUT"
+          echo "Packaging $version"
+
+  native:
+    name: ${{ matrix.platform }} native server
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            os: windows-2022
+          - platform: linux-x64
+            os: ubuntu-22.04
+          - platform: linux-arm64
+            os: ubuntu-22.04-arm
+          - platform: macos-arm64
+            os: macos-15
+    env:
+      ARCHIVE_BASE: Aurora-TV-server-${{ needs.version.outputs.version }}-${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up GraalVM 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "25"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the native server
+        shell: bash
+        run: ./gradlew --no-daemon :server:nativeCompile
+
+      - name: Start it with no settings and ask it for the library
+        shell: bash
+        run: |
+          set -e
+          dir="$RUNNER_TEMP/first-start"
+          mkdir -p "$dir"
+          echo '{"mediaRoots":[],"server":{"port":8650}}' > "$dir/tv.json"
+          exe=server/build/native/nativeCompile/aurora-tv-server
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe" --config "$dir/tv.json" > "$dir/log.txt" 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8650/api/ls > /dev/null; then
+              echo "It answers."
+              kill $pid || true
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$dir/log.txt"
+          kill $pid || true
+          exit 1
+
+      - name: Put the server and its service files together
+        shell: bash
+        run: |
+          set -e
+          stage="$RUNNER_TEMP/$ARCHIVE_BASE"
+          mkdir -p "$stage"
+          cp -R server/build/native/nativeCompile/. "$stage/"
+          rm -f "$stage"/*.txt "$stage"/*.args
+          case "${{ matrix.platform }}" in
+            windows-*) cp packaging/windows/aurora-tv-service.xml "$stage/" ;;
+            linux-*)   cp packaging/linux/aurora-tv-server.service packaging/linux/install.sh "$stage/"
+                       chmod +x "$stage/install.sh" "$stage/aurora-tv-server" ;;
+            macos-*)   cp packaging/macos/aurora-tv-server.plist packaging/macos/install.sh "$stage/"
+                       chmod +x "$stage/install.sh" "$stage/aurora-tv-server" ;;
+          esac
+          cp LICENSE "$stage/LICENSE.txt"
+          ls -l "$stage"
+          mkdir -p dist
+          case "${{ matrix.platform }}" in
+            windows-*) (cd "$RUNNER_TEMP" && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/dist/$ARCHIVE_BASE.zip" "$ARCHIVE_BASE") ;;
+            *)         tar -C "$RUNNER_TEMP" -czf "dist/$ARCHIVE_BASE.tar.gz" "$ARCHIVE_BASE" ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  msi:
+    name: Windows installer
+    needs: [version, native]
+    runs-on: windows-2022
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      UPGRADE: ${{ needs.version.outputs.upgrade }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-windows-x64
+          path: native-archive
+
+      - name: Unpack the native server
+        shell: pwsh
+        run: |
+          Expand-Archive native-archive\*.zip -DestinationPath native
+          $folder = Get-ChildItem native -Directory | Select-Object -First 1
+          Remove-Item (Join-Path $folder.FullName 'aurora-tv-service.xml'), (Join-Path $folder.FullName 'LICENSE.txt')
+          "NATIVE_DIR=$($folder.FullName)" >> $env:GITHUB_ENV
+
+      - name: Fetch WinSW ${{ env.WINSW_VERSION }} and check it
+        shell: pwsh
+        run: |
+          $base = "https://github.com/winsw/winsw/releases/download/v$env:WINSW_VERSION"
+          Invoke-WebRequest "$base/WinSW-x64.exe" -OutFile WinSW-x64.exe
+          $hash = (Get-FileHash WinSW-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:WINSW_SHA256) { throw "WinSW-x64.exe is not the expected file: $hash" }
+          Invoke-WebRequest "https://raw.githubusercontent.com/winsw/winsw/v$env:WINSW_VERSION/LICENSE.txt" -OutFile WinSW-LICENSE.txt
+
+      - name: Set up WiX ${{ env.WIX_VERSION }}
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version $env:WIX_VERSION
+          wix extension add --global "WixToolset.UI.wixext/$env:WIX_VERSION" "WixToolset.Util.wixext/$env:WIX_VERSION" "WixToolset.Firewall.wixext/$env:WIX_VERSION"
+
+      - name: Build the installer, and a higher version of it to upgrade to
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist, upgrade | Out-Null
+          packaging\windows\installer\build.ps1 -NativeDir $env:NATIVE_DIR -WinSW WinSW-x64.exe -WinSWLicense WinSW-LICENSE.txt -Version $env:VERSION -Output "dist\Aurora-TV-server-$env:VERSION-windows-x64.msi"
+          packaging\windows\installer\build.ps1 -NativeDir $env:NATIVE_DIR -WinSW WinSW-x64.exe -WinSWLicense WinSW-LICENSE.txt -Version $env:UPGRADE -Output "upgrade\upgrade.msi"
+
+      - name: Install, upgrade and remove it
+        shell: pwsh
+        run: packaging\windows\installer\test-install.ps1 -Installer "dist\Aurora-TV-server-$env:VERSION-windows-x64.msi" -Upgrade upgrade\upgrade.msi
+
+      - name: Keep the installer's logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-logs
+          path: |
+            install-logs
+            C:\ProgramData\Aurora TV server\logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-windows-installer
+          path: dist/*.msi
+          if-no-files-found: error
+          retention-days: 14
+
+  image:
+    name: Container image
+    needs: [version, native]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-linux-*
+          path: archives
+          merge-multiple: true
+
+      - name: Lay out each architecture's server
+        shell: bash
+        run: |
+          set -e
+          context="$RUNNER_TEMP/image"
+          for pair in x64:amd64 arm64:arm64; do
+            platform="${pair%%:*}"; arch="${pair##*:}"
+            mkdir -p "$context/linux/$arch" "$RUNNER_TEMP/unpack-$arch"
+            tar -C "$RUNNER_TEMP/unpack-$arch" -xzf archives/*-linux-$platform.tar.gz
+            cp "$RUNNER_TEMP"/unpack-$arch/*/aurora-tv-server "$context/linux/$arch/"
+            find "$RUNNER_TEMP"/unpack-$arch -name '*.so' -exec cp {} "$context/linux/$arch/" \;
+          done
+          cp packaging/docker/Dockerfile "$context/"
+          echo "CONTEXT=$context" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/aurora-tv-server" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the x64 image and try it
+        shell: bash
+        run: |
+          set -e
+          docker buildx build --platform linux/amd64 --load -t aurora-tv-server:try "$CONTEXT"
+          mkdir -p "$RUNNER_TEMP/library/Films"
+          docker run -d --name try -p 8642:8642 -v "$RUNNER_TEMP/library:/media/library:ro" aurora-tv-server:try
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8642/api/ls > /dev/null; then
+              echo "It answers."
+              docker exec try sh -c 'ls /config/SimpleMediaCenter/tv.json && command -v ffmpeg'
+              docker rm -f try > /dev/null
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs try
+          exit 1
+
+      - name: Log in to the GitHub container registry
+        if: inputs.release != ''
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build both architectures, and push them for a release
+        shell: bash
+        run: |
+          set -e
+          if [ -n "${{ inputs.release }}" ]; then
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              -t "$IMAGE:$VERSION" -t "$IMAGE:latest" --push "$CONTEXT"
+          else
+            docker buildx build --platform linux/amd64,linux/arm64 "$CONTEXT"
+          fi
+
+  publish:
+    name: Attach to ${{ inputs.release }}
+    if: inputs.release != ''
+    needs: [version, native, msi, image]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-*
+          path: assets
+          merge-multiple: true
+
+      - name: Fill in the winget manifests
+        shell: bash
+        run: |
+          set -e
+          msi="Aurora-TV-server-$VERSION-windows-x64.msi"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$msi"
+          sha=$(sha256sum "assets/$msi" | cut -d' ' -f1)
+          out="$RUNNER_TEMP/winget/$VERSION"
+          mkdir -p "$out"
+          for file in packaging/winget/*.yaml; do
+            sed -e "s|{VERSION}|$VERSION|g" -e "s|{URL}|$url|g" -e "s|{SHA256}|$sha|g" "$file" > "$out/$(basename "$file")"
+          done
+          (cd "$RUNNER_TEMP/winget" && zip -qr "$GITHUB_WORKSPACE/assets/Aurora-TV-server-$VERSION-winget-manifests.zip" "$VERSION")
+          (cd assets && sha256sum Aurora-TV-server-* > "Aurora-TV-server-$VERSION-SHA256SUMS.txt")
+          ls -l assets
+
+      - name: Attach them to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" assets/* --clobber
