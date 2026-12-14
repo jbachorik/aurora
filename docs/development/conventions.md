@@ -11,9 +11,15 @@
   and closing waits for them (`Shutdown.now`). Anything slow (a share, ffmpeg,
   a model, a web service) never holds a request: answer with what is known and
   let the page ask again.
-- Every setting lives in `TvSettings` with its default, is read from and
-  written to `tv.json`, and has a field on the settings page (`settings.js`).
-  An online service's address is a setting too.
+- Every setting lives in `TvSettings` with its default and is read from and
+  written to `tv.json`. Only a setting someone would change from the sofa gets
+  a field on the settings page (`settings.js`); addresses, models, prices,
+  timeouts and paths are edited in the file. An online service's address is a
+  setting too.
+- A job that runs in the background keeps an `Activity` up to date (working n
+  of m, resting, waiting for its next pass) and is listed in
+  `TvServer.statusJobs`, with what turns it on when it is off, so that the
+  Status tab shows it.
 - Something looked up online is looked up once, in the background, kept in
   the state folder, and a miss is asked again only after a while (30 days for
   covers, lyrics and artists).

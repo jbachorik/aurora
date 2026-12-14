@@ -23,7 +23,7 @@
     var SEEK_FORWARD_SECONDS = 30;
 
     var el = {};
-    ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
+    ['title', 'crumbs', 'gear', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
         'bar-fill', 'overlay-time', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
         'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
@@ -261,14 +261,8 @@
             : state.remembered[folder.path];
         // The rows the page adds itself, put back afresh each time.
         folder.entries = folder.entries.filter(function (entry) {
-            return entry.type !== 'settings' && entry.type !== 'slideshow' && entry.type !== 'nowplaying'
-                && entry.type !== 'ffmpeg';
+            return entry.type !== 'slideshow' && entry.type !== 'nowplaying' && entry.type !== 'ffmpeg';
         });
-        if (folder.path === '') {
-            // The settings sit at the end of the top level, where the remote
-            // reaches them like any folder, even while a slow share is read.
-            folder.entries = folder.entries.concat([{ type: 'settings', name: 'Settings', title: 'Settings' }]);
-        }
         // A folder of photographs, or of folders of them, starts with its slideshow.
         if (folder.rootType === 'photos' && folder.entries.some(function (entry) {
             return entry.type === 'photo' || entry.type === 'dir';
@@ -393,7 +387,7 @@
 
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
-        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' || entry.type === 'ffmpeg' ? '⚙'
+        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -452,6 +446,7 @@
             more.textContent = '⋯';
             more.addEventListener('click', function (event) {
                 event.stopPropagation();
+                if (state.onGear) { onGear(false); }
                 focus(index, false);
                 openMenu();
             });
@@ -461,18 +456,21 @@
         // Pointing at a row is choosing it, and one click opens or plays it.
         node.addEventListener('mousemove', function (event) {
             if (!pointerMoved(event)) { return; }
+            if (state.onGear) { onGear(false); }
             if (state.focus !== index) { focus(index, false); }
             // A list inside the page does not scroll for a pointer pushed
             // against the screen's edge: the rows either side come into view.
             revealNeighbours(index);
         });
         node.addEventListener('click', function () {
+            if (state.onGear) { onGear(false); }
             focus(index, false);
             activate();
         });
         // A right click, or a held finger, opens the same menu the right arrow does.
         node.addEventListener('contextmenu', function (event) {
             event.preventDefault();
+            if (state.onGear) { onGear(false); }
             focus(index, false);
             openMenu();
         });
@@ -495,7 +493,8 @@
         index = Math.max(0, Math.min(rows.length - 1, index));
         if (rows[state.focus]) { rows[state.focus].classList.remove('focused'); }
         state.focus = index;
-        rows[index].classList.add('focused');
+        // While the settings button above has the focus, the line waits unmarked.
+        rows[index].classList.toggle('focused', !state.onGear);
         rows[index].scrollIntoView({ block: 'nearest' });
 
         var entry = state.folder.entries[index];
@@ -505,7 +504,7 @@
         el['detail-meta'].textContent = describe(entry);
         var detailed = detailsOf(entry);
         document.querySelector('aside').classList.toggle('for-details', !!detailed);
-        hints(detailed ? 'row' : 'list', detailed && detailed.ok);
+        hints(state.onGear ? 'gear' : detailed ? 'row' : 'list', detailed && detailed.ok);
         if (detailed) {
             showDetails(entry, detailed, instant);
         } else {
@@ -536,6 +535,7 @@
     }
 
     var HINTS = {
+        gear: [['OK', 'Settings and status'], ['▼ or Back', 'To the list']],
         list: [['▲▼', 'Move'], ['OK', 'Open / Play'], ['⋯ or ▶', 'Menu'], ['Back', 'Up']],
         row: [['▲▼', 'Move'], ['OK', '*'], ['▶', 'Menu'], ['CH ▲▼', 'Details'], ['Back', 'Up']],
         details: [['▲▼', 'Scroll'], ['OK', '*'], ['▶', 'Menu'], ['◀ or Back', 'To the list']]
@@ -877,7 +877,6 @@
         // The name on disk stays in sight wherever the line shows another.
         var onDisk = entry.title && entry.title !== entry.name ? entry.name : '';
         if (entry.type === 'dir') { return onDisk ? 'Folder  ·  ' + onDisk : 'Folder'; }
-        if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
         if (entry.type === 'ffmpeg') {
             return 'ffmpeg makes photographs ready to show and mixes music. OK opens Settings: turn on Converting '
                 + 'and save, and ffmpeg is fetched; or install ffmpeg yourself and give its path there.';
@@ -965,7 +964,7 @@
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
-        if (entry.type === 'settings' || entry.type === 'ffmpeg') { location.href = '/settings'; return; }
+        if (entry.type === 'ffmpeg') { location.href = '/settings#converting'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'photosearch') { openSearch('photos'); return; }
@@ -997,7 +996,7 @@
     // cannot be told from a short one: the menu is on the right arrow, which
     // pairs with the left arrow going up.
 
-    /** The menu where a row has one; the Settings row just opens. */
+    /** The menu where a row has one; a row without one just opens. */
     function menuOrOpen() {
         var entry = state.folder && state.folder.entries[state.focus];
         if (hasMenu(entry)) { openMenu(); } else { activate(); }
@@ -2959,7 +2958,32 @@
         return code === KEY.TIZEN_BACK || code === KEY.BACKSPACE || code === KEY.ESCAPE;
     }
 
+    // -- the way to the settings, above the list ------------------------------------------
+
+    /** Puts the focus on the settings button above the list, or back on the list. */
+    function onGear(on) {
+        state.onGear = on;
+        el.gear.classList.toggle('focused', on);
+        var row = el.list.children[state.focus];
+        if (row) { row.classList.toggle('focused', !on); }
+        hints(on ? 'gear' : 'list');
+        if (!on) { focus(state.focus, true); }
+    }
+
+    function gearKey(code) {
+        if (code === KEY.ENTER) { location.href = '/settings'; return; }
+        if (code === KEY.DOWN || isBack(code)) { onGear(false); }
+    }
+
+    el.gear.addEventListener('click', function () { location.href = '/settings'; });
+
     function listKey(code) {
+        if (state.onGear) { gearKey(code); return; }
+        // Up from the first line, or from an empty folder, reaches the settings above the list.
+        if (code === KEY.UP && !state.readingDetails && (state.focus <= 0 || !el.list.children.length)) {
+            onGear(true);
+            return;
+        }
         if (musicKey(code, state.folder && state.folder.entries[state.focus])) { return; }
         if (state.readingDetails) { detailsKey(code); return; }
         var page = Math.max(1, Math.floor(el.list.clientHeight / (el.list.firstChild ? el.list.firstChild.offsetHeight : 1)) - 1);

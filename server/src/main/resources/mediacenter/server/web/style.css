@@ -42,6 +42,16 @@ header {
     background: linear-gradient(var(--mc-header-top), var(--mc-page));
     border-bottom: 1px solid var(--mc-border);
 }
+header { position: relative; }
+#gear {
+    position: absolute; top: 1.6vw; right: 3vw; padding: 0.5vw 1.2vw; font: inherit; font-size: 1.3vw;
+    color: var(--mc-text-dim); background: var(--mc-surface); cursor: pointer;
+    border: 0.18vw solid transparent; border-radius: 0.8vw;
+}
+#gear.focused {
+    color: var(--mc-text); background: var(--mc-accent-soft); border-color: var(--mc-accent);
+    box-shadow: 0 0 1.2vw var(--mc-focus-glow);
+}
 h1 { margin: 0; font-size: 2.6vw; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #crumbs { color: var(--mc-text-dim); font-size: 1.2vw; margin-top: 0.3vw; min-height: 1.5vw;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -288,11 +298,19 @@ body.settings-page { display: block; max-width: 56em; margin: 0 auto; padding: 1
   content: ''; position: absolute; top: 0.45em; right: 0.35em; width: 0.45em; height: 0.45em; border-radius: 50%; background: var(--mc-accent);
 }
 .settings-panel { border: none; margin: 0; padding: 0; min-width: 0; }
-.settings-panel[hidden], .settings-more[hidden] { display: none; }
+.settings-panel[hidden], #save[hidden] { display: none; }
 .settings-group { margin: 1.2em 0 0.5em; font-size: 1.05em; font-weight: 600; color: var(--mc-accent); }
 .settings-group:first-child { margin-top: 0.2em; }
 .settings-toggle { margin: 1em 0 0.4em; }
-.settings-more { padding-top: 0.4em; border-top: 0.08em dashed var(--mc-border); }
+.status-line { margin: 0.5em 0 0.9em; max-width: 46em; }
+.status-head { display: flex; justify-content: space-between; gap: 1em; }
+.status-title { font-weight: 600; }
+.status-state { color: var(--mc-text-dim); white-space: nowrap; }
+.status-working .status-state, .status-converting .status-state { color: var(--mc-accent); }
+.status-failed .status-state, .status-resting .status-state { color: var(--mc-error); }
+.status-off .status-title { color: var(--mc-text-dim); }
+.status-bar { height: 0.35em; margin-top: 0.3em; border-radius: 0.2em; background: var(--mc-border); overflow: hidden; }
+.status-fill { height: 100%; background: var(--mc-accent); }
 .settings-row { margin-top: 0.9em; }
 .settings-row > label { display: block; margin-bottom: 0.3em; }
 .settings-bool { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5em; }

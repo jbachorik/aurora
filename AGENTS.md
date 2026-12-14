@@ -37,7 +37,8 @@ Details, and how to count what the tests did: [building and testing](docs/develo
   rotating every key. Read the one non-secret field you need, in code, and
   print only it, or only whether it is set.
 - **Nothing hardcoded.** Paths, addresses, ports and services come from the
-  settings, with defaults in `TvSettings` and a field on the settings page.
+  settings, with defaults in `TvSettings`; the ones worth changing from the
+  sofa also get a field on the settings page.
   Tests never depend on real paths or the network.
 - **No frameworks.** `com.sun.net.httpserver`, virtual threads, the project's
   own JSON library; no third-party runtime dependencies. This also keeps the
