@@ -983,7 +983,8 @@ A root of the kind `photos` shows its folders' photographs (JPEG, PNG, GIF,
 BMP, and through ffmpeg HEIC, HEIF, WebP, AVIF and TIFF) after their folders.
 OK on one shows it full screen, Left and Right step through the folder's,
 stopping at the first and the last, and OK, Play or Pause starts and stops
-them moving on by themselves. Every folder
+them moving on by themselves. Stopped, a thin line along the bottom names the
+keys. Every folder
 starts with a "Slideshow" row, also in a folder's menu, that shows every
 photograph in it and in its folders in the order they were taken: the date
 taken in a JPEG's EXIF header, else the file's time. The slideshow starts once
@@ -1038,8 +1039,8 @@ A slideshow can have music: `photos.soundtrack` names a folder whose tracks
 (MP3, AAC, FLAC, Ogg, Opus, WAV), and those of its folders, play shuffled
 while it runs, fading in and out, pausing with it. Down pauses the music
 alone, to talk over the photographs, and plays it again; Channel Up and
-Down skip a track forward and back. Up, like OK, pauses the slideshow and
-plays it on, saying, paused, which photograph and track it is at. Only that folder's files are served.
+Down skip a track forward and back. OK pauses the slideshow and plays it on,
+saying, paused, which photograph and track it is at. Only that folder's files are served.
 
 With Ollama set up, the music is chosen to suit the photographs
 (`music.smartSoundtrack`, on by default). Ollama's text model labels each
