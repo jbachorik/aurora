@@ -49,7 +49,12 @@ function Get-Account { (Get-CimInstance Win32_Service -Filter "Name='AuroraTV'")
 
 $user = 'aurora-ci'
 $password = 'A1' + [guid]::NewGuid().ToString('N') + '!z'
-& net user $user $password /add | Out-Null
+# Not `net user /add`: for a password this long it stops to ask a question nobody is there to answer.
+$account = ([ADSI]"WinNT://$env:COMPUTERNAME,computer").Create('User', $user)
+$account.SetPassword($password)
+$account.SetInfo()
+& net user $user | Out-Null
+Assert-That ($LASTEXITCODE -eq 0) "the user $user exists"
 $domain = $env:COMPUTERNAME
 $installerPath = (Resolve-Path $Installer).Path
 $upgradePath = (Resolve-Path $Upgrade).Path
