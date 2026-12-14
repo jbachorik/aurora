@@ -212,9 +212,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-logs
-          path: |
-            install-logs
-            C:\ProgramData\Aurora TV server\logs
+          path: install-logs
           if-no-files-found: ignore
           retention-days: 7
 

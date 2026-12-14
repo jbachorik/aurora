@@ -45,7 +45,13 @@ function Wait-Answer([int] $seconds = 90) {
     return $false
 }
 
-function Get-Account { (Get-CimInstance Win32_Service -Filter "Name='AuroraTV'").StartName }
+# The service's account, with a local one's ".\" spelled out as this computer's name.
+function Get-Account {
+    $name = (Get-CimInstance Win32_Service -Filter "Name='AuroraTV'").StartName
+    Write-Host "the service runs as $name"
+    if ($name -like '.\*') { $name = "$env:COMPUTERNAME\" + $name.Substring(2) }
+    return $name
+}
 
 $user = 'aurora-ci'
 $password = 'A1' + [guid]::NewGuid().ToString('N') + '!z'
@@ -90,5 +96,7 @@ try {
     Assert-That ((Invoke-Msi 'remove-local-service' @('/x', "`"$installerPath`"")) -eq 0) 'removes again'
     Assert-That ($null -eq (Get-Service AuroraTV -ErrorAction SilentlyContinue)) 'the service is gone again'
 } finally {
+    # Next to the installer's own logs, so CI keeps them together.
+    Copy-Item "$env:ProgramData\Aurora TV server\logs\*" $logs -ErrorAction SilentlyContinue
     & net user $user /delete | Out-Null
 }
