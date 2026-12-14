@@ -2,6 +2,7 @@ package mediacenter.server;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
@@ -15,6 +16,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.imageio.ImageIO;
 
@@ -79,6 +81,24 @@ class PhotosTest {
         assertEquals(100, turned.getHeight());
         BufferedImage back = ImageIO.read(new ByteArrayInputStream(PhotoResizer.jpeg(turned)));
         assertEquals(50, back.getWidth());
+    }
+
+    @Test
+    @DisplayName("a photograph that cannot be read is not the model's failure; one the model does not answer for is")
+    void unreadableIsNotAFailure() throws IOException {
+        Path broken = library.resolve("IMG_0001.jpg");
+        Files.write(broken, new byte[] {1, 2, 3, 4});
+        picture("fine.jpg", 40, 30);
+        AtomicInteger asked = new AtomicInteger();
+        PhotoLabeller.Labeller silent = (jpeg, known) -> {
+            asked.incrementAndGet();
+            return Optional.empty();
+        };
+        Photos photos = photos();
+        assertTrue(photos.label(broken, silent));
+        assertEquals(0, asked.get());
+        assertFalse(photos.label(library.resolve("fine.jpg"), silent));
+        assertEquals(1, asked.get());
     }
 
     @Test
