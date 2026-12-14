@@ -989,6 +989,16 @@ Down a page at a time, Right again opens the photograph's menu, and Left or Back
 goes back to the list; with a pointer, the wheel scrolls them. Nothing is asked
 of the model for them (`/api/photo-details`).
 
+Music has the same pane (`/api/music-details`). Beside an album's folder: its
+cover, then artist, album, year, genre, number of tracks and size from its
+files; what the model made of the album (moods, energy, genres, decade,
+language, what it suits); the labels given by hand; and each track with its
+moods, energy and tempo. An artist's folder lists its albums, each as the model
+labelled it. Beside a track: what the model made of it, its measured tempo,
+loudness and liveliness, its album's label, the labels given by hand and the
+moods and energy the mixes use for it. Only the slideshows' music folder is
+labelled by the model.
+
 In a corner beside each photograph are a line about it, where it was taken
 and when; one whose GPS position names its place has that and no line. The
 line is written by Ollama's vision model (`scraping.ollamaVisionModel`)

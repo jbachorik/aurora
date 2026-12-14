@@ -31,6 +31,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -60,6 +62,7 @@ import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
 import mediacenter.media.ArtworkResolver;
+import mediacenter.media.AudioTags;
 import mediacenter.media.DisplayNames;
 import mediacenter.media.EpisodeOrder;
 import mediacenter.media.ExifDetails;
@@ -292,6 +295,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
         server.createContext("/api/photo-details", guarded(this::handlePhotoDetails));
+        server.createContext("/api/music-details", guarded(this::handleMusicDetails));
         server.createContext("/api/soundtrack", guarded(this::handleSoundtrackList));
         server.createContext("/api/tracks", guarded(this::handleTracks));
         server.createContext("/api/lyrics", guarded(this::handleLyrics));
@@ -716,16 +720,165 @@ public final class TvServer implements AutoCloseable {
 
     /** What a track's album was labelled with, where it is in the slideshows' music folder. */
     private Optional<SmartSoundtrack.Mood> albumMood(Path track) {
+        Path parent = track.toAbsolutePath().normalize().getParent();
+        return parent == null ? Optional.empty() : folderMood(parent);
+    }
+
+    /** What an album's folder was labelled with, where it is in the slideshows' music folder. */
+    private Optional<SmartSoundtrack.Mood> folderMood(Path folder) {
         if (smartSoundtrack.isEmpty() || soundtrackFolder.isEmpty()) {
             return Optional.empty();
         }
         Path base = soundtrackFolder.get();
-        Path file = track.toAbsolutePath().normalize();
-        if (!file.startsWith(base) || file.getParent() == null) {
+        Path album = folder.toAbsolutePath().normalize();
+        if (!album.startsWith(base) || album.equals(base)) {
             return Optional.empty();
         }
-        String album = base.relativize(file.getParent()).toString().replace('\\', '/');
-        return smartSoundtrack.get().labelOf(base, album);
+        return smartSoundtrack.get().labelOf(base, base.relativize(album).toString().replace('\\', '/'));
+    }
+
+    // -- the details beside a music folder or track ---------------------------------------
+
+    /** Tracks listed one by one in an album's details. */
+    private static final int DETAILED_TRACKS = 60;
+
+    /** Tracks whose tags are read for an album's genres. */
+    private static final int TAGGED_TRACKS = 4;
+
+    private static final Pattern FOLDER_YEAR = Pattern.compile("(?<!\\d)((?:19|20)\\d{2})(?!\\d)");
+
+    /**
+     * All that is known about a music folder or track, for the pane beside
+     * the list: for a folder, what its files say (artist, album, year,
+     * genres, tracks) and what the model made of it and of each track; for a
+     * track, what the model and the measuring made of it. Nothing is asked
+     * of the model, nor measured, for it.
+     */
+    private void handleMusicDetails(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        boolean music = location.flatMap(found -> library.rootOf(found.relative())).map(MediaRoot::type)
+                .filter(MediaRootType.MUSIC::equals).isPresent();
+        if (location.isEmpty() || !music || !Files.exists(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such music"));
+            return;
+        }
+        Path path = location.get().path();
+        String clientPath = location.get().relative();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("labels", strings(manualLabels.all(clientPath)));
+        if (Files.isDirectory(path)) {
+            body.put("kind", new JsonString("album"));
+            albumDetails(path, clientPath, body);
+        } else {
+            body.put("kind", new JsonString("track"));
+            trackDetails(path).forEach(body::put);
+            albumMood(path).ifPresent(mood -> body.put("album", moodJson(mood)));
+            trackMood(path).ifPresent(mood -> body.put("mixedAs", moodJson(mood)));
+        }
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    private void albumDetails(Path folder, String clientPath, Map<String, JsonValue> body) {
+        List<String> tracks = MusicFiles.below(folder, TRACKS_DEPTH, MOST_TRACKS, settings::isHidden);
+        List<String> folders = new ArrayList<>(List.of(clientPath.split("/")));
+        if (!folders.isEmpty()) {
+            folders.removeFirst();
+        }
+        Optional<Path> first = tracks.isEmpty() ? Optional.empty() : Optional.of(folder.resolve(tracks.getFirst()));
+        MusicIdentity.album(folders, first).ifPresent(album -> {
+            body.put("artist", new JsonString(album.artist()));
+            body.put("title", new JsonString(album.album()));
+        });
+        Matcher year = FOLDER_YEAR.matcher(folder.getFileName() == null ? "" : folder.getFileName().toString());
+        if (year.find()) {
+            body.put("year", new JsonString(year.group(1)));
+        }
+        Set<String> genres = new LinkedHashSet<>();
+        for (String track : tracks.subList(0, Math.min(TAGGED_TRACKS, tracks.size()))) {
+            AudioTags.read(folder.resolve(track)).genre().filter(genre -> !genre.isBlank()).ifPresent(genres::add);
+        }
+        body.put("genres", strings(List.copyOf(genres)));
+        long bytes = 0;
+        for (String track : tracks) {
+            try {
+                bytes += Files.size(folder.resolve(track));
+            } catch (IOException e) {
+                // A file gone since: left out of the sum.
+            }
+        }
+        body.put("tracks", new JsonNumber(tracks.size()));
+        body.put("size", new JsonNumber(bytes));
+        folderMood(folder).ifPresent(mood -> body.put("mood", moodJson(mood)));
+        // An artist's folder, or one of several discs: the albums below, each as the model labelled it.
+        List<JsonValue> albums = new ArrayList<>();
+        for (String album : SmartSoundtrack.albums(tracks).keySet()) {
+            if (album.isEmpty() || albums.size() >= DETAILED_TRACKS) {
+                continue;
+            }
+            Map<String, JsonValue> found = new LinkedHashMap<>();
+            found.put("name", new JsonString(album));
+            folderMood(folder.resolve(album)).ifPresent(mood -> found.put("mood", moodJson(mood)));
+            albums.add(new JsonObject(found));
+        }
+        body.put("albums", new JsonArray(albums));
+        List<JsonValue> each = new ArrayList<>();
+        int labelled = 0;
+        for (String track : tracks) {
+            Path file = folder.resolve(track);
+            Map<String, JsonValue> details = trackDetails(file);
+            if (details.containsKey("own")) {
+                labelled++;
+            }
+            if (each.size() < DETAILED_TRACKS) {
+                details.put("title", new JsonString(MusicFiles.title(file.getFileName().toString())));
+                each.add(new JsonObject(details));
+            }
+        }
+        body.put("labelledTracks", new JsonNumber(labelled));
+        body.put("each", new JsonArray(each));
+    }
+
+    /** What the model and the measuring made of one track, as far as it was done. */
+    private Map<String, JsonValue> trackDetails(Path track) {
+        Map<String, JsonValue> details = new LinkedHashMap<>();
+        trackMoods.flatMap(labels -> labels.of(track)).ifPresent(label -> {
+            Map<String, JsonValue> own = new LinkedHashMap<>();
+            own.put("moods", strings(label.moods()));
+            own.put("energy", new JsonNumber(label.energy()));
+            details.put("own", new JsonObject(own));
+        });
+        tempos.known(track).filter(tempo -> tempo > 0)
+                .ifPresent(tempo -> details.put("tempo", new JsonNumber(Math.round(tempo))));
+        tempos.sound(track).ifPresent(sound -> {
+            if (Double.isFinite(sound.loudness()) && sound.loudness() < 0) {
+                details.put("loudness", new JsonNumber(Math.round(sound.loudness() * 10) / 10.0));
+            }
+        });
+        tempos.energy(track).ifPresent(energy -> details.put("measuredEnergy", new JsonNumber(energy)));
+        return details;
+    }
+
+    private static JsonObject moodJson(SmartSoundtrack.Mood mood) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("moods", strings(mood.moods()));
+        members.put("energy", new JsonNumber(mood.energy()));
+        if (!mood.genres().isEmpty()) {
+            members.put("genres", strings(mood.genres()));
+        }
+        if (!mood.decade().isBlank()) {
+            members.put("decade", new JsonString(mood.decade()));
+        }
+        if (!mood.language().isBlank()) {
+            members.put("language", new JsonString(mood.language()));
+        }
+        if (!mood.occasions().isEmpty()) {
+            members.put("occasions", strings(mood.occasions()));
+        }
+        return new JsonObject(members);
     }
 
     /**

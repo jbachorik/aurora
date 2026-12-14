@@ -502,10 +502,11 @@
         readingDetails(false);
         el['detail-name'].textContent = shownName(entry);
         el['detail-meta'].textContent = describe(entry);
-        document.querySelector('aside').classList.toggle('for-photo', entry.type === 'photo');
-        hints(entry.type === 'photo' ? 'photo' : 'list');
-        if (entry.type === 'photo') {
-            photoDetails(entry, instant);
+        var detailed = detailsOf(entry);
+        document.querySelector('aside').classList.toggle('for-details', !!detailed);
+        hints(detailed ? 'row' : 'list', detailed && detailed.ok);
+        if (detailed) {
+            showDetails(entry, detailed, instant);
         } else {
             // A file's story fills the poster's place; a folder's goes below its poster.
             el['detail-overview'].textContent = description(entry) ? '' : entry.overview || '';
@@ -517,22 +518,38 @@
         posterTimer = setTimeout(function () { poster(entry); }, instant ? 0 : 180);
     }
 
-    // -- a photograph's details, beside the list ---------------------------------------
+    // -- a photograph's, an album's or a track's details, beside the list ---------------------
+
+    /**
+     * Where the row has details to read beside the list: where they are asked
+     * for, how they are laid out, and what OK does to the row; none where not.
+     */
+    function detailsOf(entry) {
+        if (!entry) { return null; }
+        if (entry.type === 'photo') { return { url: '/api/photo-details', lay: factsOf, ok: 'Show' }; }
+        if (entry.type === 'track') { return { url: '/api/music-details', lay: musicFactsOf, ok: 'Play' }; }
+        if (entry.type === 'dir' && state.folder && state.folder.rootType === 'music') {
+            return { url: '/api/music-details', lay: musicFactsOf, ok: 'Open' };
+        }
+        return null;
+    }
 
     var HINTS = {
         list: [['▲▼', 'Move'], ['OK', 'Open / Play'], ['⋯ or ▶', 'Menu'], ['Back', 'Up']],
-        photo: [['▲▼', 'Move'], ['OK', 'Show'], ['▶', 'Details'], ['Back', 'Up']],
-        details: [['▲▼', 'Scroll'], ['OK', 'Show'], ['▶', 'Menu'], ['◀ or Back', 'To the list']]
+        row: [['▲▼', 'Move'], ['OK', '*'], ['▶', 'Details'], ['Back', 'Up']],
+        details: [['▲▼', 'Scroll'], ['OK', '*'], ['▶', 'Menu'], ['◀ or Back', 'To the list']]
     };
     var shownHints = 'list';
 
-    /** The keys the footer names, for where the focus is. */
-    function hints(kind) {
-        if (shownHints === kind || !HINTS[kind]) { return; }
-        shownHints = kind;
+    /** The keys the footer names, for where the focus is; {@code ok} what OK does there. */
+    function hints(kind, ok) {
+        var shown = kind + '|' + (ok || '');
+        if (shownHints === shown || !HINTS[kind]) { return; }
+        shownHints = shown;
         var footer = document.getElementById('hints');
         footer.textContent = '';
         HINTS[kind].forEach(function (hint) {
+            hint = [hint[0], hint[1] === '*' ? ok || 'Open' : hint[1]];
             var span = document.createElement('span');
             var key = document.createElement('b');
             key.textContent = hint[0];
@@ -545,8 +562,8 @@
     var detailsTimer = null;
     var detailsToken = 0;
 
-    /** Asks for all that is known about the focused photograph, a moment after the focus settles. */
-    function photoDetails(entry, instant) {
+    /** Asks for all that is known about the focused row, a moment after the focus settles. */
+    function showDetails(entry, detailed, instant) {
         var box = el['detail-overview'];
         var token = ++detailsToken;
         drift('detail-overview', null);
@@ -554,20 +571,20 @@
         box.scrollTop = 0;
         clearTimeout(detailsTimer);
         detailsTimer = setTimeout(function () {
-            fetch('/api/photo-details?path=' + encodeURIComponent(entry.path))
+            fetch(detailed.url + '?path=' + encodeURIComponent(entry.path))
                 .then(function (response) { return response.ok ? response.json() : null; })
                 .then(function (details) {
                     if (token !== detailsToken || !details) { return; }
                     box.textContent = '';
-                    box.appendChild(factsOf(details));
+                    box.appendChild(detailed.lay(details));
                     if (!state.readingDetails) { drift('detail-overview', box); }
                 })
                 .catch(function () { });
         }, instant ? 0 : 250);
     }
 
-    /** The details laid out: what it shows, where and when, the labels, the camera, the file. */
-    function factsOf(details) {
+    /** A box of details, and the ways of filling it: headings, lines, pairs and tags. */
+    function factsBox() {
         var facts = document.createElement('div');
         facts.className = 'facts';
         function heading(text) {
@@ -606,6 +623,13 @@
             });
             facts.appendChild(box);
         }
+        return { root: facts, heading: heading, line: line, pairs: pairs, tags: tags };
+    }
+
+    /** A photograph's details laid out: what it shows, where and when, the labels, the camera, the file. */
+    function factsOf(details) {
+        var box = factsBox();
+        var facts = box.root, heading = box.heading, line = box.line, pairs = box.pairs, tags = box.tags;
 
         var label = details.label;
         var seen = details.description || (label && label.description);
@@ -643,19 +667,120 @@
         return facts;
     }
 
+    var ENERGY_WORDS = ['', 'very quiet', 'quiet', 'moderate', 'lively', 'loud and fast'];
+
+    /** "4 of 5, lively". */
+    function energyText(energy) {
+        return energy ? energy + ' of 5' + (ENERGY_WORDS[energy] ? ', ' + ENERGY_WORDS[energy] : '') : '';
+    }
+
+    function sizeText(bytes) {
+        if (bytes >= 1073741824) { return (bytes / 1073741824).toFixed(1) + ' GB'; }
+        return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' kB';
+    }
+
+    /** "calm, dreamy  ·  energy 2  ·  96 BPM", what is known of a track, in a line. */
+    function trackLine(track) {
+        var parts = [];
+        if (track.own) {
+            if (track.own.moods.length) { parts.push(track.own.moods.join(', ')); }
+            parts.push('energy ' + track.own.energy);
+        } else if (track.measuredEnergy) {
+            parts.push('energy ' + track.measuredEnergy + ' (measured)');
+        }
+        if (track.tempo) { parts.push(track.tempo + ' BPM'); }
+        return parts.join('  ·  ') || 'not looked at yet';
+    }
+
+    /** An album's or a track's details laid out: what its files say, what the model and the measuring made of it. */
+    function musicFactsOf(details) {
+        var box = factsBox();
+        function mood(label, title, empty) {
+            box.heading(title);
+            if (!label) { box.line(empty, 'waiting'); return; }
+            if (label.moods && label.moods.length) { box.tags(label.moods); }
+            box.pairs([['Energy', energyText(label.energy)],
+                ['Genres', (label.genres || []).join(', ')],
+                ['Decade', label.decade || ''],
+                ['Sung in', label.language || '']]);
+            if (label.occasions && label.occasions.length) {
+                box.pairs([['Suits', label.occasions.join(', ')]]);
+            }
+        }
+        if (details.kind === 'album') {
+            box.heading('Album');
+            box.pairs([['Artist', details.artist || ''], ['Album', details.title || ''], ['Year', details.year || ''],
+                ['Genre', (details.genres || []).join(', ')],
+                ['Tracks', details.tracks ? String(details.tracks) : ''],
+                ['Size', details.size ? sizeText(details.size) : '']]);
+            var albums = details.albums || [];
+            if (details.mood || !albums.length) {
+                mood(details.mood, 'What the model made of it',
+                    'Not labelled by the model: only the slideshows\' music folder is');
+            }
+            if (albums.length) {
+                box.heading('Albums');
+                box.pairs(albums.map(function (album) {
+                    var label = album.mood;
+                    return [album.name, label ? [label.moods.join(', '), 'energy ' + label.energy]
+                        .concat(label.genres || []).filter(Boolean).join('  ·  ') : 'not labelled'];
+                }));
+            }
+            if (details.labels && details.labels.length) {
+                box.heading('Your labels');
+                box.tags(details.labels);
+            }
+            var each = details.each || [];
+            if (each.length) {
+                box.heading('Tracks');
+                if (details.tracks) {
+                    box.line(details.labelledTracks + ' of ' + details.tracks + ' labelled by the model', 'waiting');
+                }
+                box.pairs(each.map(function (track) { return [track.title, trackLine(track)]; }));
+                if (details.tracks > each.length) {
+                    box.line('and ' + (details.tracks - each.length) + ' more', 'waiting');
+                }
+            }
+        } else {
+            mood(details.own, 'What the model made of it', 'Not labelled by the model yet');
+            box.heading('Measured');
+            var measured = [['Tempo', details.tempo ? details.tempo + ' BPM' : ''],
+                ['Loudness', details.loudness ? details.loudness + ' dB' : ''],
+                ['Liveliness', energyText(details.measuredEnergy)]];
+            if (measured.some(function (pair) { return pair[1]; })) {
+                box.pairs(measured);
+            } else {
+                box.line('Not measured yet', 'waiting');
+            }
+            if (details.album) { mood(details.album, 'Its album', ''); }
+            if (details.labels && details.labels.length) {
+                box.heading('Your labels');
+                box.tags(details.labels);
+            }
+            if (details.mixedAs) {
+                box.heading('Mixed as');
+                if (details.mixedAs.moods && details.mixedAs.moods.length) { box.tags(details.mixedAs.moods); }
+                box.pairs([['Energy', energyText(details.mixedAs.energy)]]);
+            }
+        }
+        return box.root;
+    }
+
     /** Whether the keys scroll the photograph's details rather than move through the list. */
     function readingDetails(on) {
         var aside = document.querySelector('aside');
-        on = !!on && aside.classList.contains('for-photo');
+        on = !!on && aside.classList.contains('for-details');
         if (state.readingDetails === on) { return; }
         state.readingDetails = on;
         aside.classList.toggle('reading', on);
         if (on) {
             // Held still while being read; it drifts again from the top once left.
             drift('detail-overview', null);
-            hints('details');
+            var detailed = detailsOf(state.folder && state.folder.entries[state.focus]);
+            hints('details', detailed && detailed.ok);
         } else {
-            hints(aside.classList.contains('for-photo') ? 'photo' : 'list');
+            var row = detailsOf(state.folder && state.folder.entries[state.focus]);
+            hints(row ? 'row' : 'list', row && row.ok);
             var box = el['detail-overview'];
             if (box.firstChild) { drift('detail-overview', box); }
         }
@@ -679,7 +804,7 @@
 
     // The pointer reads them as it likes: the wheel scrolls, a click holds them still to be read.
     el['detail-overview'].addEventListener('wheel', function () {
-        if (document.querySelector('aside').classList.contains('for-photo')) { drift('detail-overview', null); }
+        if (document.querySelector('aside').classList.contains('for-details')) { drift('detail-overview', null); }
     }, { passive: true });
     el['detail-overview'].addEventListener('click', function () { readingDetails(true); });
 
@@ -864,7 +989,7 @@
                 toast(answer.own.length ? 'Labelled ' + answer.own.join(', ') : 'Labels taken away');
                 // A photograph's details beside the list name its labels: they are asked for again.
                 var focused = state.folder && state.folder.entries[state.focus];
-                if (focused && focused.path === entry.path && entry.type === 'photo') { photoDetails(entry, true); }
+                if (focused && focused.path === entry.path && detailsOf(entry)) { showDetails(entry, detailsOf(entry), true); }
             })
             .catch(function () { toast('The server is not answering'); });
     }
@@ -2719,7 +2844,7 @@
         if (musicKey(code, state.folder && state.folder.entries[state.focus])) { return; }
         if (state.readingDetails) { detailsKey(code); return; }
         var focused = state.folder && state.folder.entries[state.focus];
-        if (code === KEY.RIGHT && focused && focused.type === 'photo') { readingDetails(true); return; }
+        if (code === KEY.RIGHT && detailsOf(focused)) { readingDetails(true); return; }
         var page = Math.max(1, Math.floor(el.list.clientHeight / (el.list.firstChild ? el.list.firstChild.offsetHeight : 1)) - 1);
         switch (code) {
             case KEY.UP: focus(state.focus - 1, false); break;
