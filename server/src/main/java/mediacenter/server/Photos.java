@@ -27,6 +27,7 @@ import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 import mediacenter.config.TvSettings;
+import mediacenter.media.ExifDetails;
 import mediacenter.media.ExifOrientation;
 import mediacenter.server.Listings.Entry;
 import mediacenter.server.Listings.Listing;
@@ -265,6 +266,42 @@ final class Photos {
     void saveLabels() {
         notes.saveLabels();
         turns.save();
+    }
+
+    // -- all that is known, for the details beside a photograph ------------------------
+
+    /**
+     * Everything known about a photograph, nothing asked of the model.
+     *
+     * @param label  what the model saw in it, where it was labelled
+     * @param turn   how far it is turned to stand upright, besides its EXIF; 0 when not
+     * @param camera what its camera wrote, in lines
+     */
+    record Details(About about, Optional<PhotoNotes.Labelled> label, int turn, List<ExifDetails.Fact> camera,
+            long size, long modified) {
+    }
+
+    Optional<Details> details(Path photo) {
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(photo, BasicFileAttributes.class);
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+        if (!attributes.isRegularFile()) {
+            return Optional.empty();
+        }
+        Optional<About> about = known(photo);
+        if (about.isEmpty()) {
+            return Optional.empty();
+        }
+        String key = photo + "|" + attributes.size() + "|" + attributes.lastModifiedTime().toMillis();
+        // Everything the model wrote is shown here, also where the place alone is shown beside the photograph.
+        About everything = new About(about.get().taken(), about.get().place(),
+                about.get().description().or(() -> notes.written(key).filter(line -> !line.isBlank())), false);
+        return Optional.of(new Details(everything, Optional.ofNullable(notes.labels().get(key)),
+                turns.turn(key).orElse(0), ExifDetails.read(photo), attributes.size(),
+                attributes.lastModifiedTime().toMillis()));
     }
 
     // -- photographs stored turned ---------------------------------------------------

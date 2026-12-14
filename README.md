@@ -980,6 +980,15 @@ every photograph is found and dated; the dates are kept beside the small copies
 (`dates.json`), so the next time only new photographs are read. In the
 television app the screen saver stays off while a slideshow moves on by itself.
 
+Beside the list, a photograph's pane shows it small and, below, all that is
+known about it: what the vision model saw (its line, tags and how many people),
+where and when it was taken, the labels given it by hand, what its camera wrote
+(camera and lens, exposure, focal length, size, position and altitude) and the
+file. Right moves into those details, where Up and Down scroll them, Page Up and
+Down a page at a time, Right again opens the photograph's menu, and Left or Back
+goes back to the list; with a pointer, the wheel scrolls them. Nothing is asked
+of the model for them (`/api/photo-details`).
+
 In a corner beside each photograph are a line about it, where it was taken
 and when; one whose GPS position names its place has that and no line. The
 line is written by Ollama's vision model (`scraping.ollamaVisionModel`)

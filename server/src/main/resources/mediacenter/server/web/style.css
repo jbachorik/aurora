@@ -116,6 +116,24 @@ aside { width: 24vw; flex: none; display: flex; flex-direction: column; overflow
 #detail-overview { margin-top: 0.8vw; color: var(--mc-text-dim); font-size: 1.1vw; line-height: 1.4;
   flex: 1 1 auto; min-height: 0; overflow: hidden; }
 
+/* A photograph's: a smaller picture, and below it all that is known, to be read and scrolled. */
+aside.for-photo #poster { height: 17vw; }
+aside.for-photo #detail-overview { overflow-y: auto; scrollbar-width: none; padding: 0.4vw 0.6vw 1vw;
+  border: 0.15vw solid transparent; border-radius: 0.8vw; }
+aside.for-photo #detail-overview::-webkit-scrollbar { display: none; }
+aside.for-photo.reading #detail-overview { border-color: var(--mc-accent); background: var(--mc-surface); }
+.facts h3 { margin: 0.9vw 0 0.3vw; font-size: 0.95vw; font-weight: 600; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--mc-accent); }
+.facts h3:first-child { margin-top: 0; }
+.facts p { margin: 0 0 0.3vw; color: var(--mc-text); }
+.facts dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.15vw 0.8vw; }
+.facts dt { color: var(--mc-text-dim); white-space: nowrap; }
+.facts dd { margin: 0; color: var(--mc-text); overflow-wrap: anywhere; }
+.facts .tags { display: flex; flex-wrap: wrap; gap: 0.3vw; }
+.facts .tag { padding: 0.1vw 0.5vw; border-radius: 0.6vw; background: var(--mc-accent-soft); color: var(--mc-text);
+  font-size: 0.95vw; }
+.facts .waiting { color: var(--mc-text-dim); font-style: italic; }
+
 footer {
     display: flex; justify-content: center; gap: 3vw;
     padding: 0.8vw; background: var(--mc-footer); border-top: 1px solid var(--mc-border);

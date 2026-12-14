@@ -34,6 +34,7 @@
 
     var state = {
         path: '',
+        readingDetails: false, // the keys scroll a photograph's details beside the list
         folder: null,          // the last listing received
         focus: 0,
         remembered: {},        // folder path -> the name that had the focus there
@@ -498,16 +499,189 @@
 
         var entry = state.folder.entries[index];
         state.remembered[state.folder.path] = entry.name;
+        readingDetails(false);
         el['detail-name'].textContent = shownName(entry);
         el['detail-meta'].textContent = describe(entry);
-        // A file's story fills the poster's place; a folder's goes below its poster.
-        el['detail-overview'].textContent = description(entry) ? '' : entry.overview || '';
-        drift('detail-overview', el['detail-overview'].textContent ? el['detail-overview'] : null);
+        document.querySelector('aside').classList.toggle('for-photo', entry.type === 'photo');
+        hints(entry.type === 'photo' ? 'photo' : 'list');
+        if (entry.type === 'photo') {
+            photoDetails(entry, instant);
+        } else {
+            // A file's story fills the poster's place; a folder's goes below its poster.
+            el['detail-overview'].textContent = description(entry) ? '' : entry.overview || '';
+            drift('detail-overview', el['detail-overview'].textContent ? el['detail-overview'] : null);
+        }
         // The poster follows the focus a moment later, so holding an arrow
         // down does not ask for every poster on the way.
         clearTimeout(posterTimer);
         posterTimer = setTimeout(function () { poster(entry); }, instant ? 0 : 180);
     }
+
+    // -- a photograph's details, beside the list ---------------------------------------
+
+    var HINTS = {
+        list: [['▲▼', 'Move'], ['OK', 'Open / Play'], ['⋯ or ▶', 'Menu'], ['Back', 'Up']],
+        photo: [['▲▼', 'Move'], ['OK', 'Show'], ['▶', 'Details'], ['Back', 'Up']],
+        details: [['▲▼', 'Scroll'], ['OK', 'Show'], ['▶', 'Menu'], ['◀ or Back', 'To the list']]
+    };
+    var shownHints = 'list';
+
+    /** The keys the footer names, for where the focus is. */
+    function hints(kind) {
+        if (shownHints === kind || !HINTS[kind]) { return; }
+        shownHints = kind;
+        var footer = document.getElementById('hints');
+        footer.textContent = '';
+        HINTS[kind].forEach(function (hint) {
+            var span = document.createElement('span');
+            var key = document.createElement('b');
+            key.textContent = hint[0];
+            span.appendChild(key);
+            span.appendChild(document.createTextNode(' ' + hint[1]));
+            footer.appendChild(span);
+        });
+    }
+
+    var detailsTimer = null;
+    var detailsToken = 0;
+
+    /** Asks for all that is known about the focused photograph, a moment after the focus settles. */
+    function photoDetails(entry, instant) {
+        var box = el['detail-overview'];
+        var token = ++detailsToken;
+        drift('detail-overview', null);
+        box.textContent = '';
+        box.scrollTop = 0;
+        clearTimeout(detailsTimer);
+        detailsTimer = setTimeout(function () {
+            fetch('/api/photo-details?path=' + encodeURIComponent(entry.path))
+                .then(function (response) { return response.ok ? response.json() : null; })
+                .then(function (details) {
+                    if (token !== detailsToken || !details) { return; }
+                    box.textContent = '';
+                    box.appendChild(factsOf(details));
+                    if (!state.readingDetails) { drift('detail-overview', box); }
+                })
+                .catch(function () { });
+        }, instant ? 0 : 250);
+    }
+
+    /** The details laid out: what it shows, where and when, the labels, the camera, the file. */
+    function factsOf(details) {
+        var facts = document.createElement('div');
+        facts.className = 'facts';
+        function heading(text) {
+            var h = document.createElement('h3');
+            h.textContent = text;
+            facts.appendChild(h);
+        }
+        function line(text, className) {
+            var p = document.createElement('p');
+            p.textContent = text;
+            if (className) { p.className = className; }
+            facts.appendChild(p);
+        }
+        function pairs(list) {
+            list = list.filter(function (pair) { return pair[1]; });
+            if (!list.length) { return; }
+            var dl = document.createElement('dl');
+            list.forEach(function (pair) {
+                var dt = document.createElement('dt');
+                dt.textContent = pair[0];
+                var dd = document.createElement('dd');
+                dd.textContent = pair[1];
+                dl.appendChild(dt);
+                dl.appendChild(dd);
+            });
+            facts.appendChild(dl);
+        }
+        function tags(words) {
+            var box = document.createElement('div');
+            box.className = 'tags';
+            words.forEach(function (word) {
+                var tag = document.createElement('span');
+                tag.className = 'tag';
+                tag.textContent = word;
+                box.appendChild(tag);
+            });
+            facts.appendChild(box);
+        }
+
+        var label = details.label;
+        var seen = details.description || (label && label.description);
+        heading('What it shows');
+        if (seen) { line(seen); }
+        if (label && label.tags && label.tags.length) { tags(label.tags); }
+        if (label) {
+            pairs([['People', label.people ? String(label.people) : 'none seen'],
+                ['Turned upright', details.turned ? details.turned + '°, by the model' : '']]);
+        } else if (!seen) {
+            line(details.place ? 'Its place says it; nothing more written' : 'Not looked at by the model yet', 'waiting');
+        }
+
+        var camera = details.camera || [];
+        var position = camera.filter(function (fact) { return fact.name === 'Position' || fact.name === 'Altitude'; });
+        heading('Where and when');
+        pairs([['Taken', details.taken ? takenText(details.taken) : ''], ['Place', details.place || '']]
+            .concat(position.map(function (fact) { return [fact.name, fact.value]; })));
+
+        if (details.labels && details.labels.length) {
+            heading('Your labels');
+            tags(details.labels);
+        }
+
+        var rest = camera.filter(function (fact) { return position.indexOf(fact) < 0; });
+        if (rest.length) {
+            heading('Camera');
+            pairs(rest.map(function (fact) { return [fact.name, fact.value]; }));
+        }
+
+        heading('File');
+        pairs([['Size', details.size >= 1048576 ? (details.size / 1048576).toFixed(1) + ' MB'
+            : Math.max(1, Math.round(details.size / 1024)) + ' kB'],
+            ['Changed', details.modified ? takenText(details.modified) : '']]);
+        return facts;
+    }
+
+    /** Whether the keys scroll the photograph's details rather than move through the list. */
+    function readingDetails(on) {
+        var aside = document.querySelector('aside');
+        on = !!on && aside.classList.contains('for-photo');
+        if (state.readingDetails === on) { return; }
+        state.readingDetails = on;
+        aside.classList.toggle('reading', on);
+        if (on) {
+            // Held still while being read; it drifts again from the top once left.
+            drift('detail-overview', null);
+            hints('details');
+        } else {
+            hints(aside.classList.contains('for-photo') ? 'photo' : 'list');
+            var box = el['detail-overview'];
+            if (box.firstChild) { drift('detail-overview', box); }
+        }
+    }
+
+    /** The keys while the details are read. */
+    function detailsKey(code) {
+        var box = el['detail-overview'];
+        var line = parseFloat(getComputedStyle(box).lineHeight) || 20;
+        switch (code) {
+            case KEY.UP: box.scrollBy({ top: -3 * line, behavior: 'smooth' }); break;
+            case KEY.DOWN: box.scrollBy({ top: 3 * line, behavior: 'smooth' }); break;
+            case KEY.PAGE_UP: case KEY.REWIND: box.scrollBy({ top: -0.9 * box.clientHeight, behavior: 'smooth' }); break;
+            case KEY.PAGE_DOWN: case KEY.FAST_FORWARD: box.scrollBy({ top: 0.9 * box.clientHeight, behavior: 'smooth' }); break;
+            case KEY.ENTER: case KEY.PLAY: case KEY.PLAY_PAUSE: readingDetails(false); activate(); break;
+            case KEY.RIGHT: readingDetails(false); openMenu(); break;
+            case KEY.LEFT: readingDetails(false); break;
+            default: if (isBack(code)) { readingDetails(false); }
+        }
+    }
+
+    // The pointer reads them as it likes: the wheel scrolls, a click holds them still to be read.
+    el['detail-overview'].addEventListener('wheel', function () {
+        if (document.querySelector('aside').classList.contains('for-photo')) { drift('detail-overview', null); }
+    }, { passive: true });
+    el['detail-overview'].addEventListener('click', function () { readingDetails(true); });
 
     function conversionLabel(entry) {
         var conversion = entry.conversion;
@@ -688,6 +862,9 @@
             .then(function (answer) {
                 if (answer.error) { toast(answer.error); return; }
                 toast(answer.own.length ? 'Labelled ' + answer.own.join(', ') : 'Labels taken away');
+                // A photograph's details beside the list name its labels: they are asked for again.
+                var focused = state.folder && state.folder.entries[state.focus];
+                if (focused && focused.path === entry.path && entry.type === 'photo') { photoDetails(entry, true); }
             })
             .catch(function () { toast('The server is not answering'); });
     }
@@ -2540,6 +2717,9 @@
 
     function listKey(code) {
         if (musicKey(code, state.folder && state.folder.entries[state.focus])) { return; }
+        if (state.readingDetails) { detailsKey(code); return; }
+        var focused = state.folder && state.folder.entries[state.focus];
+        if (code === KEY.RIGHT && focused && focused.type === 'photo') { readingDetails(true); return; }
         var page = Math.max(1, Math.floor(el.list.clientHeight / (el.list.firstChild ? el.list.firstChild.offsetHeight : 1)) - 1);
         switch (code) {
             case KEY.UP: focus(state.focus - 1, false); break;

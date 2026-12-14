@@ -62,6 +62,7 @@ import mediacenter.json.JsonValue.JsonString;
 import mediacenter.media.ArtworkResolver;
 import mediacenter.media.DisplayNames;
 import mediacenter.media.EpisodeOrder;
+import mediacenter.media.ExifDetails;
 import mediacenter.media.MediaRoot;
 import mediacenter.media.MediaRootType;
 import mediacenter.media.ParentPrefixes;
@@ -290,6 +291,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/photo", guarded(this::handlePhoto));
         server.createContext("/api/photos", guarded(this::handlePhotos));
         server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
+        server.createContext("/api/photo-details", guarded(this::handlePhotoDetails));
         server.createContext("/api/soundtrack", guarded(this::handleSoundtrackList));
         server.createContext("/api/tracks", guarded(this::handleTracks));
         server.createContext("/api/lyrics", guarded(this::handleLyrics));
@@ -936,6 +938,48 @@ public final class TvServer implements AutoCloseable {
         about.get().place().ifPresent(place -> body.put("place", new JsonString(place)));
         about.get().description().ifPresent(line -> body.put("description", new JsonString(line)));
         body.put("describing", new JsonBoolean(about.get().describing()));
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * Everything known about a photograph, for the pane beside the list: what
+     * its camera wrote, where and when, what the model saw in it, the labels
+     * given it by hand. Nothing is asked of the model for it.
+     */
+    private void handlePhotoDetails(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<Location> location = library.resolve(query(exchange).getOrDefault("path", ""));
+        Optional<Photos.Details> details = location.flatMap(found -> photos.details(found.path()));
+        if (details.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such photograph"));
+            return;
+        }
+        Photos.Details found = details.get();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("taken", new JsonNumber(found.about().taken()));
+        found.about().place().ifPresent(place -> body.put("place", new JsonString(place)));
+        found.about().description().ifPresent(line -> body.put("description", new JsonString(line)));
+        found.label().ifPresent(label -> {
+            Map<String, JsonValue> seen = new LinkedHashMap<>();
+            if (!label.description().isBlank()) {
+                seen.put("description", new JsonString(label.description()));
+            }
+            seen.put("tags", strings(label.tags()));
+            seen.put("people", new JsonNumber(label.people()));
+            body.put("label", new JsonObject(seen));
+        });
+        body.put("labels", strings(manualLabels.all(location.get().relative())));
+        body.put("turned", new JsonNumber(found.turn()));
+        List<JsonValue> camera = new ArrayList<>();
+        for (ExifDetails.Fact fact : found.camera()) {
+            camera.add(new JsonObject(Map.of("name", new JsonString(fact.name()), "value", new JsonString(fact.value()))));
+        }
+        body.put("camera", new JsonArray(camera));
+        body.put("size", new JsonNumber(found.size()));
+        body.put("modified", new JsonNumber(found.modified()));
         respondJson(exchange, 200, new JsonObject(body));
     }
 
