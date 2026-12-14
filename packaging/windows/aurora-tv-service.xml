@@ -1,0 +1,30 @@
+<!--
+  The Aurora television server as a Windows service, run by WinSW 2.x
+  (https://github.com/winsw/winsw), saved beside it as aurora-tv-service.exe.
+  The server is the native executable in the same folder; its settings are
+  tv.json in the folder above. Install from an elevated prompt with
+  "aurora-tv-service.exe install", then set the service to log on as the user
+  whose network shares and settings it uses (services.msc, Log On tab).
+-->
+<service>
+  <id>AuroraTV</id>
+  <name>Aurora TV server</name>
+  <description>Serves the media library to the television on port 8642.</description>
+  <executable>%BASE%\aurora-tv-server.exe</executable>
+  <arguments>--config "%BASE%\..\tv.json"</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+  <!-- Started once the network and the shares are likely up. -->
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="2 min"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <!-- What the server writes to its console; its own log stays in its state folder. -->
+  <logpath>%BASE%\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+</service>
