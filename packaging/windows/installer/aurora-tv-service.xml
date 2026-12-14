@@ -1,0 +1,18 @@
+<!--
+  WinSW's part of the installed service. The installer registers the service
+  itself (account, start with Windows, restarts on failure), so only how to
+  run the server is said here. No settings file is named: the server keeps
+  tv.json in its account's profile, and makes one on first start.
+-->
+<service>
+  <id>AuroraTV</id>
+  <name>Aurora TV server</name>
+  <description>Serves the media library to the television.</description>
+  <executable>%BASE%\aurora-tv-server.exe</executable>
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>%ProgramData%\Aurora TV server\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+</service>
