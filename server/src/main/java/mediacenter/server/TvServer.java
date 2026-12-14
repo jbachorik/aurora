@@ -290,6 +290,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/settings", guarded(this::handleSettings));
         server.createContext("/api/browse", guarded(this::handleBrowse));
         server.createContext("/api/usage", guarded(this::handleUsage));
+        server.createContext("/api/status", guarded(this::handleStatus));
         server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
         server.createContext("/api/track-length", guarded(this::handleTrackLength));
         server.createContext("/music-video", guarded(this::handleMusicVideo));
@@ -2031,6 +2032,39 @@ public final class TvServer implements AutoCloseable {
             LOG.info(() -> "Television: " + line);
         }
         respondJson(exchange, 200, new JsonObject(Map.of()));
+    }
+
+    /** What the server is doing in the background, for the settings page's status tab. */
+    private void handleStatus(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        respondJson(exchange, 200, StatusReport.of(statusJobs(), conversions.all(),
+                withoutFfmpeg("Some of the server's work cannot be done")));
+    }
+
+    /** The background jobs, each with why it is off where it is. */
+    private List<StatusReport.Job> statusJobs() {
+        String noModel = "It needs the Ollama key, on the Titles and keys tab";
+        String noMusic = "No slideshow music folder is set, on the Photographs tab";
+        String noChoosing = "Turn on \u201cChoose slideshow music to suit the photographs\u201d, on the Music tab";
+        String labelling = !settings.photos().labelAll()
+                ? "Turn on \u201cLabel every photograph\u201d, on the Photographs tab"
+                : !settings.photos().describe()
+                ? "It also needs \u201cDescribe each photograph\u201d, on the Photographs tab"
+                : noModel;
+        String music = settings.photos().soundtrackFolder().isEmpty() ? noMusic
+                : !settings.music().smartSoundtrack() ? noChoosing : noModel;
+        return List.of(
+                new StatusReport.Job("photos", "Labelling photographs", labeller.map(PhotoLabeller::activity),
+                        labelling),
+                new StatusReport.Job("tempo", "Measuring the music's tempo",
+                        soundtrack.configured() ? Optional.of(tempoPass.activity()) : Optional.empty(), noMusic),
+                new StatusReport.Job("albums", "Labelling the music's albums",
+                        smartSoundtrack.map(SmartSoundtrack::activity), music),
+                new StatusReport.Job("tracks", "Labelling the music's tracks", trackMoods.map(TrackMoods::activity),
+                        music));
     }
 
     /**

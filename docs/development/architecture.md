@@ -78,6 +78,7 @@ state folder and can be closed.
 | `GET /api/photos`, `/api/photo-search`, `/api/soundtrack` | Slideshows and their music |
 | `GET /api/playlist`, `/api/mix`, `/mix/` | Playlists and mixes |
 | `GET/POST /api/settings`, `/api/browse` | The settings page and its folder picker |
+| `GET /api/status`, `GET/POST /api/usage` | The settings page's Status tab: background jobs, conversions, model use |
 | `POST /api/tv-log` | Lines the television's page logs into the server's log |
 
 ### The page

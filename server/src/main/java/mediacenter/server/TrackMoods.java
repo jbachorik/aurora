@@ -58,6 +58,7 @@ final class TrackMoods {
     private final SmartSoundtrack.Model model;
     private final Supplier<Soundtrack.Tracks> tracks;
     private final Map<String, Label> labels = new ConcurrentHashMap<>();
+    private final Activity activity = new Activity();
     private volatile Thread thread;
 
     /**
@@ -81,6 +82,11 @@ final class TrackMoods {
         return Optional.ofNullable(labels.get(folder.relativize(file).toString().replace('\\', '/')));
     }
 
+    /** What the labelling is doing, for the status page. */
+    Activity activity() {
+        return activity;
+    }
+
     void start() {
         thread = Thread.ofVirtual().name("track-moods").start(this::run);
     }
@@ -97,18 +103,23 @@ final class TrackMoods {
             while (!Thread.currentThread().isInterrupted()) {
                 Soundtrack.Tracks found = tracks.get();
                 if (!found.complete()) {
+                    activity.working("Looking through the slideshows' music for its tracks", 0, 0);
                     Thread.sleep(Duration.ofSeconds(30));
                     continue;
                 }
+                int all = found.tracks().size();
                 List<String> unlabelled = found.tracks().stream().filter(track -> !labels.containsKey(track)).toList();
                 int done = 0;
                 int failures = 0;
                 for (int from = 0; from < unlabelled.size(); from += BATCH) {
                     List<String> batch = unlabelled.subList(from, Math.min(unlabelled.size(), from + BATCH));
+                    activity.working(String.format("%,d of %,d tracks labelled", labelled(found), all),
+                            labelled(found), all);
                     Map<String, Label> answered = label(batch);
                     if (answered.isEmpty()) {
                         if (++failures >= 3) {
                             LOG.info("The model is not labelling tracks; trying again later");
+                            activity.resting("The model is not labelling tracks; it is let be for a while", RESTING);
                             Thread.sleep(RESTING);
                             failures = 0;
                         }
@@ -124,11 +135,18 @@ final class TrackMoods {
                 if (labelled > 0) {
                     LOG.info(() -> "Labelled " + labelled + " tracks with their own moods");
                 }
+                activity.waiting(String.format("%,d of %,d tracks labelled; the music is looked through again"
+                        + " for new ones", labelled(found), all), labelled(found), all, Optional.of(AGAIN));
                 Thread.sleep(AGAIN);
             }
         } catch (InterruptedException e) {
             // Stopped with the server; what was labelled is kept.
         }
+    }
+
+    /** How many of the tracks found have a label. */
+    private long labelled(Soundtrack.Tracks found) {
+        return found.tracks().stream().filter(labels::containsKey).count();
     }
 
     /** Asks about one batch; the labels answered, by track. */
