@@ -537,7 +537,7 @@
 
     var HINTS = {
         list: [['▲▼', 'Move'], ['OK', 'Open / Play'], ['⋯ or ▶', 'Menu'], ['Back', 'Up']],
-        row: [['▲▼', 'Move'], ['OK', '*'], ['▶', 'Details'], ['Back', 'Up']],
+        row: [['▲▼', 'Move'], ['OK', '*'], ['▶', 'Menu'], ['CH ▲▼', 'Details'], ['Back', 'Up']],
         details: [['▲▼', 'Scroll'], ['OK', '*'], ['▶', 'Menu'], ['◀ or Back', 'To the list']]
     };
     var shownHints = 'list';
@@ -817,11 +817,25 @@
         }
     }
 
+    /**
+     * Scrolls the details beside the list by most of what shows, from the list itself:
+     * the channel keys, since the right arrow is the row's menu. Held still while read;
+     * they drift again once the focus moves on.
+     */
+    function scrollDetails(direction) {
+        if (!document.querySelector('aside').classList.contains('for-details')) { return; }
+        var box = el['detail-overview'];
+        drift('detail-overview', null);
+        box.scrollBy({ top: direction * 0.6 * box.clientHeight, behavior: 'smooth' });
+    }
+
     /** The keys while the details are read. */
     function detailsKey(code) {
         var box = el['detail-overview'];
         var line = parseFloat(getComputedStyle(box).lineHeight) || 20;
         switch (code) {
+            case KEY.CHANNEL_UP: scrollDetails(-1); break;
+            case KEY.CHANNEL_DOWN: scrollDetails(1); break;
             case KEY.UP: box.scrollBy({ top: -3 * line, behavior: 'smooth' }); break;
             case KEY.DOWN: box.scrollBy({ top: 3 * line, behavior: 'smooth' }); break;
             case KEY.PAGE_UP: case KEY.REWIND: box.scrollBy({ top: -0.9 * box.clientHeight, behavior: 'smooth' }); break;
@@ -2919,8 +2933,6 @@
     function listKey(code) {
         if (musicKey(code, state.folder && state.folder.entries[state.focus])) { return; }
         if (state.readingDetails) { detailsKey(code); return; }
-        var focused = state.folder && state.folder.entries[state.focus];
-        if (code === KEY.RIGHT && detailsOf(focused)) { readingDetails(true); return; }
         var page = Math.max(1, Math.floor(el.list.clientHeight / (el.list.firstChild ? el.list.firstChild.offsetHeight : 1)) - 1);
         switch (code) {
             case KEY.UP: focus(state.focus - 1, false); break;
@@ -2930,6 +2942,8 @@
             case KEY.ENTER: case KEY.PLAY: case KEY.PLAY_PAUSE: activate(); break;
             case KEY.RIGHT: menuOrOpen(); break;
             case KEY.LEFT: up(); break;
+            case KEY.CHANNEL_UP: scrollDetails(-1); break;
+            case KEY.CHANNEL_DOWN: scrollDetails(1); break;
             default: if (isBack(code)) { back(); }
         }
     }

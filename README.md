@@ -843,8 +843,8 @@ plays, Back goes up.
 
 Each film and folder row has a menu: open it with its "⋯" button, the right
 arrow or a right click, and close it with the left arrow or Back. Where the row
-has details beside the list (photographs and music), the right arrow first
-moves into them and once more opens the menu.
+has details beside the list (photographs and music), the channel keys (CH ▲▼)
+scroll them while the focus stays on the row.
 
 A folder's menu plays everything in it and in its folders, in order, from the
 start or from the first video not yet watched. Videos are in the order they
@@ -995,9 +995,9 @@ Beside the list, a photograph's pane shows it small and, below, all that is
 known about it: what the vision model saw (its line, tags and how many people),
 where and when it was taken, the labels given it by hand, what its camera wrote
 (camera and lens, exposure, focal length, size, position and altitude) and the
-file. Right moves into those details, where Up and Down scroll them, Page Up and
-Down a page at a time, Right again opens the photograph's menu, and Left or Back
-goes back to the list; with a pointer, the wheel scrolls them. Nothing is asked
+file. The channel keys scroll those details from the list, and Right opens the
+photograph's menu as on any row. With a pointer, the wheel scrolls them, and a
+click holds them for Up and Down to scroll until Left or Back. Nothing is asked
 of the model for them (`/api/photo-details`).
 
 Music has the same pane (`/api/music-details`). Beside an album's folder: its
