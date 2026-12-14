@@ -261,6 +261,23 @@ final class Conversions implements AutoCloseable {
         return Optional.ofNullable(jobs.get(source)).map(Job::status);
     }
 
+    /** One conversion asked for since the server started: its video, and how it is going. */
+    record Listed(Path source, Status status) {
+    }
+
+    /** Every conversion asked for since the server started, those still to finish first. */
+    List<Listed> all() {
+        return jobs.values().stream()
+                .map(job -> new Listed(job.source, job.status()))
+                .sorted(Comparator.comparing((Listed listed) -> switch (listed.status().state()) {
+                    case CONVERTING, VERIFYING, FILING -> 0;
+                    case QUEUED -> 1;
+                    case FAILED -> 2;
+                    case DONE -> 3;
+                }).thenComparing(listed -> listed.source().getFileName().toString()))
+                .toList();
+    }
+
     /** The file that took this one's place, when a conversion replaced it. */
     Optional<Path> replacement(Path source) {
         return Optional.ofNullable(replacements.get(source));

@@ -30,6 +30,7 @@ final class TempoPass {
     private final Supplier<Soundtrack.Tracks> tracks;
     private final Function<String, Optional<Path>> files;
     private final TrackTempo tempos;
+    private final Activity activity = new Activity();
     private volatile Thread thread;
 
     /**
@@ -40,6 +41,11 @@ final class TempoPass {
         this.tracks = tracks;
         this.files = files;
         this.tempos = tempos;
+    }
+
+    /** What the pass is doing, for the status page. */
+    Activity activity() {
+        return activity;
     }
 
     void start() {
@@ -59,6 +65,7 @@ final class TempoPass {
             while (!Thread.currentThread().isInterrupted()) {
                 Soundtrack.Tracks found = tracks.get();
                 if (!found.complete()) {
+                    activity.working("Looking through the slideshows' music for its tracks", 0, 0);
                     Thread.sleep(Duration.ofSeconds(30));
                     continue;
                 }
@@ -66,11 +73,15 @@ final class TempoPass {
                 // A random order: an interrupted pass still leaves every part of the music with some.
                 Collections.shuffle(order);
                 int done = 0;
+                int looked = 0;
                 for (String track : order) {
+                    looked++;
                     Optional<Path> file = files.apply(track);
                     if (file.isEmpty() || tempos.measured(file.get())) {
                         continue;
                     }
+                    activity.working(String.format("Measuring tracks: %,d of %,d looked at, %,d measured in this pass",
+                            looked, order.size(), done), looked, order.size());
                     tempos.measure(file.get());
                     done++;
                     Thread.sleep(REST);
@@ -78,6 +89,8 @@ final class TempoPass {
                 tempos.save();
                 int finished = done;
                 LOG.info(() -> "Tempos found for " + finished + " more tracks");
+                activity.waiting(String.format("Every one of the %,d tracks measured; the music is looked through"
+                        + " again for new ones", order.size()), order.size(), order.size(), Optional.of(AGAIN));
                 Thread.sleep(AGAIN);
             }
         } catch (InterruptedException e) {

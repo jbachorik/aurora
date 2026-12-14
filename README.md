@@ -889,7 +889,7 @@ folder, under `scraped/`, one small folder per title (a `subject.txt` in each
 says which). The media is only ever read, and no file is moved.
 
 The keys live in the `scraper` section of `tv.json`, or on the settings page's
-Scraping tab. A TMDB or TheTVDB key is the one that is needed; keys a file
+Titles and keys tab. A TMDB or TheTVDB key is the one that is needed; keys a file
 still keeps under `ingest`, where they used to be, are read from there and
 move on the next save.
 
@@ -935,12 +935,12 @@ and where there are not, the Ollama model is asked to pair them by their
 titles. It is asked only where TMDB names the episodes, and again only when
 the files or TMDB's list change.
 
-The settings page's Scraping tab counts what the language models were asked:
+The settings page's Status tab counts what the language models were asked:
 requests and tokens per service and model, kept in `model-usage.json` in the
 state folder, with a button to start counting afresh. Ollama reports its
 tokens; for Jev they are guessed from the length of the text, about four
 characters to a token, unless it reports them. The cost is the tokens at the
-prices set beside the keys (`ollamaPricePerMillionTokens`, 0 for a
+prices set in `tv.json` beside the keys (`ollamaPricePerMillionTokens`, 0 for a
 subscription; `jevPricePerMillionTokens`, DefAPI's 0.084 dollars). With
 `ollamaPriceOnDefapiPerMillionTokens` set, the table also says what Ollama's
 work would have cost on DefAPI.
@@ -970,6 +970,7 @@ a page.
 | `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 | `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
+| `GET /api/status` | what runs in the background: labelling, the music's passes, conversions, ffmpeg |
 
 Folders whose names start with `_`, and the names under `hiddenFolderNames`,
 are not listed. Watched marks live in the same `watched.json` the JavaFX
@@ -1146,10 +1147,31 @@ off.
 
 #### Settings page
 
-Every setting in `tv.json` can also be changed at
-`http://<this machine>:8642/settings`, or from the Settings row at the end of
-the library's top level. It works with the television's remote as well as
-with a phone or a computer:
+The settings worth changing from the sofa can be changed at
+`http://<this machine>:8642/settings`, or with **⚙ Settings** at the top
+right of the library: **Up** from a folder's first line reaches it, and **OK**
+opens it. The page has these tabs:
+
+- **Library**: the media roots and the hidden folders.
+- **Photographs**: the slideshow's pace and music, describing, labelling,
+  turning and placing photographs.
+- **Music**: covers, lyrics, artists, and choosing music to suit a slideshow.
+- **Converting**: converting on or off, and which folders are only streamed
+  or never converted.
+- **Titles and keys**: finding titles and posters, and the API keys.
+- **Status**: what the server is doing in the background, refreshed every
+  few seconds: how many photographs are labelled and of about how many, the
+  music's tempo and labelling passes, each conversion asked for since the
+  server started, whether ffmpeg is there, and what the language models were
+  asked. A job that is off says what turns it on.
+
+Every other setting (the server's address and port, the state folder, the
+models, services and prices, caches, timeouts, ffmpeg's paths, the ingest
+tool) is set in `tv.json` itself, as text, and read when the server starts;
+the page keeps whatever it does not show as it is.
+
+The page works with the television's remote as well as with a phone or a
+computer:
 
 - **Up and down** move between fields; **left and right** move along a line.
 - **OK** opens a field for typing, ticks a box or presses a button. OK again,
@@ -1174,9 +1196,8 @@ Saving does the following:
 API keys are shown only as `********`. Leave the mask to keep a key, type a
 new one to replace it, or empty the field to remove it.
 
-Anyone on the network can change settings. Changing the ffmpeg path or
-download address decides what the server runs, and the conversion settings
-decide which originals get replaced, so keep it to a network you trust. A
+Anyone on the network can change settings. The conversion settings decide
+which originals get replaced, so keep it to a network you trust. A
 page from another website cannot change settings behind your back: a save has
 to come from the server's own page.
 

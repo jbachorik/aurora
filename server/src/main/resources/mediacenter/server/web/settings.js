@@ -1,5 +1,7 @@
 /*
- * The settings page: every setting in tv.json, edited in a form.
+ * The settings page: the settings worth changing from the sofa, edited in a
+ * form, and a status tab with what the server is doing in the background.
+ * Every other setting is in the settings file, edited as text.
  *
  * It works the same with a television's remote as with a mouse or keyboard:
  * up and down move from line to line, left and right along a line, OK edits
@@ -8,8 +10,8 @@
  * moving past one does not bring up the television's keyboard.
  *
  * The server sends the settings with every default written out; this page
- * shows the ones it knows, in sections, and sends the whole document back.
- * Settings it does not know are sent back as they came. No framework and no
+ * shows the ones it offers, in tabs, and sends the whole document back.
+ * Settings it does not show are sent back as they came. No framework and no
  * build step: this file is served as it is.
  */
 (function () {
@@ -19,9 +21,10 @@
     var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACKSPACE: 8, ESCAPE: 27, TIZEN_BACK: 10009,
         IME_DONE: 65376, IME_CANCEL: 65385 };
 
-    // One tab at a time; on each, the settings most often changed come first
-    // and the rest (more: true) wait behind "More settings". A group says
-    // which part of tv.json its fields live in (key; null for the top level).
+    // One tab at a time, with the settings worth changing from the sofa. The
+    // rest are in the settings file, read when the server starts, and are
+    // sent back as they came. A group says which part of the file its fields
+    // live in (key; null for the top level).
     // type: text, number, bool, list (one entry per line), roots, secret
     var TABS = [
         { id: 'library', title: 'Library', groups: [
@@ -30,29 +33,25 @@
                   help: 'The folders the television shows, exactly as they are on disk.' },
                 { key: 'hiddenFolderNames', type: 'list', label: 'Hidden folders', item: 'folder name',
                   help: 'Folder names never shown. Names starting with _ are always hidden.' }
-            ] },
-            { key: 'photos', title: 'Photographs', fields: [
+            ] }
+        ] },
+        { id: 'photos', title: 'Photographs', groups: [
+            { key: 'photos', fields: [
                 { key: 'slideshowSeconds', type: 'number', label: 'Slideshow: seconds per photograph' },
-                { key: 'cacheMegabytes', type: 'number', label: 'Room for small copies (MB)',
-                  help: 'Photographs are made small enough for the television when first shown, and kept on this computer; past this, the ones looked at longest ago go.' },
                 { key: 'soundtrack', type: 'text', label: 'Slideshow music folder', browse: true,
-                  help: 'Played shuffled during slideshows, from this folder and the folders in it. Leave empty for none. Down skips a track.' },
+                  help: 'Played shuffled during slideshows, from this folder and the folders in it. Leave empty for none.' },
                 { key: 'describe', type: 'bool', label: 'Describe each photograph',
-                  help: 'Ollama\'s vision model writes a line about each photograph when it is first shown; the photograph is sent to it, small. Counted under model usage.' },
+                  help: 'Ollama\'s vision model writes a line about each photograph when it is first shown; the photograph is sent to it, small.' },
                 { key: 'labelAll', type: 'bool', label: 'Label every photograph, for finding them',
-                  help: 'In the background, Ollama\'s vision model tags every photograph in the photo roots with what it shows and how many people are in it, so a slideshow can be made of what you ask for. Takes days for a large collection; counted under model usage.' },
+                  help: 'In the background, the vision model tags every photograph with what it shows, so a slideshow can be made of what you ask for. Takes days for a large collection; the Status tab shows how far it is.' },
                 { key: 'turnByModel', type: 'bool', label: 'Turn photographs the right way up',
-                  help: 'While labelling, the vision model also finds photographs stored on their side or upside down without saying so; they are shown the right way up. The files are not changed.' },
-                { key: 'labellingMegabits', type: 'number', label: 'Network the labelling may take (Mbit/s)',
-                  help: 'Reading the photographs from their share is held to this, so the rest of the house keeps its network.' },
+                  help: 'While labelling, the vision model also finds photographs stored on their side or upside down; they are shown the right way up. The files are not changed.' },
                 { key: 'places', type: 'bool', label: 'Name where photographs were taken',
-                  help: 'From their GPS position and a list of towns downloaded once to this computer; the positions stay here.' },
-                { key: 'placesUrl', type: 'text', label: 'List of towns', more: true,
-                  help: 'GeoNames\' places of a thousand people or more (CC BY 4.0), or another file in its format.' },
-                { key: 'cacheDirectory', type: 'text', label: 'Small copies folder', more: true, browse: true,
-                  help: 'On this computer\'s own disk.' }
-            ] },
-            { key: 'music', title: 'Music', fields: [
+                  help: 'From their GPS position and a list of towns downloaded once to this computer; the positions stay here.' }
+            ] }
+        ] },
+        { id: 'music', title: 'Music', groups: [
+            { key: 'music', fields: [
                 { key: 'coverArt', type: 'bool', label: 'Look up covers for music folders without a picture',
                   help: 'From Deezer\'s catalogue, by artist and album; kept on this computer.' },
                 { key: 'lyrics', type: 'bool', label: 'Look up lyrics',
@@ -60,61 +59,20 @@
                 { key: 'smartSoundtrack', type: 'bool', label: 'Choose slideshow music to suit the photographs',
                   help: 'Ollama\'s model labels the music once, then picks what fits each slideshow.' },
                 { key: 'artistInfo', type: 'bool', label: 'Look up artists on Wikipedia',
-                  help: 'Shown beside an artist\'s folder, with facts Ollama\'s model picks out of the article; kept on this computer.' },
-                { key: 'coverArtUrl', type: 'text', label: 'Music catalogue', more: true },
-                { key: 'lyricsUrl', type: 'text', label: 'Lyrics service', more: true },
-                { key: 'artistInfoUrl', type: 'text', label: 'Wikipedia', more: true }
+                  help: 'Shown beside an artist\'s folder, with facts Ollama\'s model picks out of the article.' }
             ] }
         ] },
         { id: 'converting', title: 'Converting', groups: [
             { key: 'conversion', fields: [
                 { key: 'enabled', type: 'bool', label: 'Convert videos the television cannot play',
-                  help: 'The converted MP4 replaces the original, which is deleted once the result has passed every check.' },
+                  help: 'The converted MP4 replaces the original, which is deleted once the result has passed every check. Also lets the server download ffmpeg when this computer has none.' },
                 { key: 'streamOnlyFolders', type: 'list', label: 'Stream-only folders', item: 'folder',
                   help: 'Converted only to watch; the originals are never touched. Relative to a media root, e.g. camera.' },
                 { key: 'excludedFolders', type: 'list', label: 'Never-convert folders', item: 'folder',
-                  help: 'Relative to a media root.' },
-                { key: 'minimumFreeSpaceGb', type: 'number', label: 'Keep free on the library (GB)' },
-                { key: 'subtitleCharset', type: 'text', label: 'Subtitle encoding',
-                  help: 'Assumed for subtitle files that are not UTF-8, e.g. windows-1250.' },
-                { key: 'verifyDecode', type: 'bool', label: 'Decode the result end to end before the original goes', more: true },
-                { key: 'timeoutMinutes', type: 'number', label: 'Longest conversion (minutes)', more: true },
-                { key: 'workDirectory', type: 'text', label: 'Work folder', more: true,
-                  help: 'Local disk for the live stream and the result.', browse: true },
-                { key: 'ffmpegPath', type: 'text', label: 'ffmpeg', more: true,
-                  help: 'Leave empty to use the ingest tool\'s, one found on this machine, or one downloaded.' },
-                { key: 'ffprobePath', type: 'text', label: 'ffprobe', more: true, help: 'Leave empty for the one beside ffmpeg.' },
-                { key: 'downloadFfmpeg', type: 'bool', label: 'Download ffmpeg when it is not on this machine', more: true },
-                { key: 'ffmpegDownloadUrl', type: 'text', label: 'ffmpeg download from', more: true,
-                  help: 'A release folder holding the archives and their checksums.sha256.' }
+                  help: 'Relative to a media root.' }
             ] }
         ] },
-        { id: 'ingest', title: 'Ingest tool', groups: [
-            { key: 'ingest', title: 'Filing downloads', fields: [
-                { key: 'watchedFolders', type: 'list', label: 'Download folders', item: 'folder', browse: true },
-                { key: 'libraryRoot', type: 'text', label: 'Library', browse: true },
-                { key: 'seriesFolder', type: 'text', label: 'Series folder' },
-                { key: 'moviesFolder', type: 'text', label: 'Films folder' },
-                { key: 'excludedFolders', type: 'list', label: 'Never file into', item: 'folder' },
-                { key: 'inboxFolder', type: 'text', label: 'Unsure files go to' },
-                { key: 'originalsFolder', type: 'text', label: 'In-place originals go to' },
-                { key: 'ingestedFolder', type: 'text', label: 'Processed downloads go to', more: true,
-                  help: 'A folder inside each download folder.' },
-                { key: 'stableMinutes', type: 'number', label: 'Finished downloading after (minutes untouched)', more: true },
-                { key: 'pollSeconds', type: 'number', label: 'Watch mode looks every (seconds)', more: true },
-                { key: 'workDirectory', type: 'text', label: 'Work folder', more: true, browse: true },
-                { key: 'ledgerFile', type: 'text', label: 'Ledger file', more: true },
-                { key: 'ffmpegPath', type: 'text', label: 'ffmpeg', more: true },
-                { key: 'ffprobePath', type: 'text', label: 'ffprobe', more: true },
-                { key: 'ffmpegTimeoutMinutes', type: 'number', label: 'Longest ffmpeg run (minutes)', more: true },
-                { key: 'subtitleCharset', type: 'text', label: 'Subtitle encoding', more: true }
-            ] },
-            { key: 'ingest', title: 'Recognising titles', fields: [
-                { key: 'confidenceThreshold', type: 'number', label: 'Trust the model from (0–1)', step: 0.05,
-                  help: 'The keys and the model are on the Scraping tab.' }
-            ] }
-        ] },
-        { id: 'scraping', title: 'Scraping', groups: [
+        { id: 'keys', title: 'Titles and keys', groups: [
             { key: 'scraper', title: 'Titles and posters', fields: [
                 { key: 'enabled', type: 'bool', label: 'Find titles and posters for TV and movie roots',
                   help: 'Kept in the state folder: the media is only read.' },
@@ -122,41 +80,14 @@
                 { key: 'tvdbApiKey', type: 'secret', label: 'TheTVDB API key',
                   help: 'One of the two is needed; TheTVDB is used when both are set.' }
             ] },
-            { key: 'scraper', title: 'Reading messy names (Ollama)', fields: [
-                { key: 'ollamaApiKey', type: 'secret', label: 'Ollama API key' },
-                { key: 'ollamaModel', type: 'text', label: 'Ollama model', more: true },
-                { key: 'ollamaVisionModel', type: 'text', label: 'Ollama model that looks at frames', more: true,
-                  help: 'Tells a cartoon from a live-action film of the same name.' },
-                { key: 'ollamaEndpoint', type: 'text', label: 'Ollama address', more: true },
-                { key: 'ollamaPricePerMillionTokens', type: 'number', label: 'Ollama price per million tokens ($)',
-                  step: 0.001, more: true, help: 'For the cost shown below; 0 for a subscription.' },
-                { key: 'ollamaPriceOnDefapiPerMillionTokens', type: 'number',
-                  label: 'Same work on DefAPI, price per million tokens ($)', step: 0.001, more: true,
-                  help: 'Adds what Ollama\'s tokens would have cost on DefAPI to the table below; 0 leaves it out.' }
-            ] },
-            { key: 'scraper', title: 'Second opinion on unsure matches (Jev)', fields: [
+            { key: 'scraper', title: 'Language models', fields: [
+                { key: 'ollamaApiKey', type: 'secret', label: 'Ollama API key',
+                  help: 'For reading messy names, and for everything above that mentions Ollama.' },
                 { key: 'jevApiKey', type: 'secret', label: 'Jev API key',
-                  help: 'Asked only when a title cannot be settled otherwise.' },
-                { key: 'jevModel', type: 'text', label: 'Jev model', more: true },
-                { key: 'jevEndpoint', type: 'text', label: 'Jev address', more: true },
-                { key: 'jevPricePerMillionTokens', type: 'number', label: 'Jev price per million tokens ($)',
-                  step: 0.001, more: true }
+                  help: 'A second opinion, asked only when a title cannot be settled otherwise.' }
             ] }
-        ], usage: true },
-        { id: 'server', title: 'Server', groups: [
-            { key: 'server', fields: [
-                { key: 'bindAddress', type: 'text', label: 'Listen on', help: '0.0.0.0 is every network.' },
-                { key: 'port', type: 'number', label: 'Port', step: 1 },
-                { key: 'listingTimeoutSeconds', type: 'number', label: 'Folder wait (seconds)', more: true,
-                  help: 'How long a request waits for a slow folder before the page shows "loading".' },
-                { key: 'listingMaxAgeSeconds', type: 'number', label: 'Folder freshness (seconds)', more: true,
-                  help: 'How long a folder listing is served from memory before it is read again.' }
-            ] },
-            { key: null, fields: [
-                { key: 'stateDirectory', type: 'text', label: 'State folder', browse: true,
-                  help: 'Where watched marks, history, caches and logs are kept.' }
-            ] }
-        ] }
+        ] },
+        { id: 'status', title: 'Status', status: true }
     ];
 
     var ROOT_TYPES = ['general', 'movies', 'tv', 'photos', 'music'];
@@ -407,34 +338,104 @@
                 if (event.target.closest && event.target.closest('[data-changes]')) { changed(); }
             });
 
-            var more = element('div', 'settings-more');
-            more.hidden = true;
-            tab.groups.forEach(function (group) {
-                var values = group.key ? (document_[group.key] || {}) : document_;
-                var basics = group.fields.filter(function (field) { return !field.more; });
-                var extras = group.fields.filter(function (field) { return field.more; });
-                var heading = group.title ? element('h2', 'settings-group', group.title) : null;
-                if (heading) { panel.appendChild(heading); }
-                basics.forEach(function (field) { panel.appendChild(row(group, field, values[field.key])); });
-                if (extras.length) {
-                    if (group.title) { more.appendChild(element('h2', 'settings-group', group.title)); }
-                    extras.forEach(function (field) { more.appendChild(row(group, field, values[field.key])); });
-                }
-            });
-            if (more.children.length) {
-                var toggleLine = element('div', 'nav-line settings-toggle');
-                var toggle = button('More settings', 'settings-small', function () {
-                    more.hidden = !more.hidden;
-                    toggle.textContent = more.hidden ? 'More settings' : 'Fewer settings';
-                    if (!more.hidden) { focusFirst(lines()[lines().indexOf(toggleLine) + 1]); }
-                }, true);
-                toggleLine.appendChild(toggle);
-                panel.appendChild(toggleLine);
-                panel.appendChild(more);
+            if (tab.status) {
+                panel.appendChild(statusBlock());
+                panel.appendChild(usageBlock());
+            } else {
+                tab.groups.forEach(function (group) {
+                    var values = group.key ? (document_[group.key] || {}) : document_;
+                    if (group.title) { panel.appendChild(element('h2', 'settings-group', group.title)); }
+                    group.fields.forEach(function (field) { panel.appendChild(row(group, field, values[field.key])); });
+                });
             }
-            if (tab.usage) { panel.appendChild(usageBlock()); }
             container.appendChild(panel);
         });
+    }
+
+    // -- what the server is doing in the background --------------------------------------
+
+    var statusTimer = null;
+
+    function statusBlock() {
+        var block = element('div', 'settings-status');
+        block.id = 'status-block';
+        block.appendChild(element('div', 'settings-help', 'Loading…'));
+        return block;
+    }
+
+    /** Asks for the status now, and again every few seconds while its tab is shown. */
+    function refreshStatus() {
+        clearTimeout(statusTimer);
+        if (activeTab !== 'status') { return; }
+        fetch('/api/status')
+            .then(function (response) { return response.json(); })
+            .then(drawStatus)
+            .catch(function () {
+                var block = document.getElementById('status-block');
+                if (block) { block.textContent = 'The server is not answering.'; }
+            })
+            .then(function () {
+                if (activeTab === 'status') { statusTimer = setTimeout(refreshStatus, 3000); }
+            });
+    }
+
+    var STATES = { starting: 'Starting', working: 'Working', resting: 'Resting', waiting: 'Done for now',
+        off: 'Off' };
+    var CONVERSION_STATES = { queued: 'Waiting', converting: 'Converting', verifying: 'Checking the result',
+        filing: 'Putting it in place', done: 'Done', failed: 'Failed' };
+
+    function drawStatus(report) {
+        var block = document.getElementById('status-block');
+        if (!block) { return; }
+        block.innerHTML = '';
+        block.appendChild(element('h2', 'settings-group', 'Background work'));
+        if (report.ffmpeg && !report.ffmpeg.ready) {
+            block.appendChild(statusLine('ffmpeg', 'off', report.ffmpeg.problem));
+        }
+        report.jobs.forEach(function (job) {
+            var state = STATES[job.state] || job.state;
+            if (job.until) {
+                state = job.state === 'resting' ? 'Resting until ' + clockTime(job.until)
+                    : 'Done for now; again at ' + clockTime(job.until);
+            }
+            block.appendChild(statusLine(job.title, job.state, job.note || '', state, job.done, job.total));
+        });
+        block.appendChild(element('h2', 'settings-group', 'Conversions'));
+        if (!report.conversions.length) {
+            block.appendChild(element('div', 'settings-help', 'None asked for since the server started.'));
+        }
+        report.conversions.forEach(function (conversion) {
+            var running = conversion.state === 'converting';
+            var state = CONVERSION_STATES[conversion.state] || conversion.state;
+            if (running) { state += ' ' + Math.round(100 * conversion.progress) + '%'; }
+            block.appendChild(statusLine(conversion.name, conversion.state,
+                conversion.reason || conversion.folder, state, running ? conversion.progress : 0, running ? 1 : 0));
+        });
+    }
+
+    /** A job's line: its name and state, what it is doing, and a bar where it counts. */
+    function statusLine(title, kind, note, state, done, total) {
+        var line = element('div', 'status-line status-' + kind);
+        var head = element('div', 'status-head');
+        head.appendChild(element('span', 'status-title', title));
+        head.appendChild(element('span', 'status-state', state || STATES[kind] || kind));
+        line.appendChild(head);
+        if (total > 0) {
+            var bar = element('div', 'status-bar');
+            var fill = element('div', 'status-fill');
+            fill.style.width = Math.min(100, 100 * done / total).toFixed(1) + '%';
+            bar.appendChild(fill);
+            line.appendChild(bar);
+        }
+        if (note) { line.appendChild(element('div', 'settings-help', note)); }
+        return line;
+    }
+
+    function clockTime(millis) {
+        var at = new Date(millis);
+        var sameDay = at.toDateString() === new Date().toDateString();
+        var time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return sameDay ? time : at.toLocaleDateString([], { weekday: 'short' }) + ' ' + time;
     }
 
     // -- what the language models were used for, and what it cost ------------------------
@@ -526,6 +527,9 @@
             tabButton.setAttribute('aria-selected', shown ? 'true' : 'false');
         });
         try { history.replaceState(null, '', '#' + id); } catch (ignored) { /* a file: page */ }
+        // The status changes nothing, so there is nothing to save on its tab.
+        document.getElementById('save').hidden = id === 'status';
+        refreshStatus();
     }
 
     function row(section, field, value) {
@@ -789,7 +793,8 @@
             .then(function (body) {
                 loaded = body.settings;
                 document.getElementById('file').textContent = body.file
-                    ? 'Saved to ' + body.file
+                    ? 'Saved to ' + body.file + '. The settings not shown here are set in that file, as text;'
+                        + ' the server reads it when it starts.'
                     : 'This server was not started from a file it can change; the settings can only be looked at.';
                 render(loaded, body.editable);
                 showTab(activeTab || location.hash.replace(/^#/, ''));

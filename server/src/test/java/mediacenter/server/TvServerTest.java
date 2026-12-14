@@ -215,6 +215,10 @@ class TvServerTest {
         assertArrayEquals(Arrays.copyOf(episode, 10), played.body());
         assertArrayEquals(clip, Files.readAllBytes(camera.resolve("clip.mkv")));
         assertEquals(List.of("clip.mkv"), names(listWhenChecked("Video/camera")));
+
+        JsonObject listed = status().objectArray("conversions").getFirst();
+        assertEquals("clip.mkv", listed.string("name").orElseThrow());
+        assertEquals("done", listed.string("state").orElseThrow());
     }
 
     private JsonObject conversion(String path, Predicate<JsonObject> until) throws Exception {
@@ -230,6 +234,29 @@ class TvServerTest {
             Thread.sleep(20);
         }
         throw new AssertionError("the conversion never got there");
+    }
+
+    // -- the status ----------------------------------------------------------------------
+
+    @Test
+    @DisplayName("the status names each background job, says why one is off, and lists no conversion yet")
+    void statusSaysWhatIsOffAndWhy() throws Exception {
+        JsonObject status = status();
+
+        List<JsonObject> jobs = status.objectArray("jobs");
+        assertEquals(List.of("photos", "tempo", "albums", "tracks"),
+                jobs.stream().map(job -> job.string("id").orElseThrow()).toList());
+        for (JsonObject job : jobs) {
+            assertEquals("off", job.string("state").orElseThrow());
+            assertFalse(job.string("note").orElseThrow().isBlank(), job.toString());
+        }
+        assertTrue(status.objectArray("conversions").isEmpty());
+    }
+
+    private JsonObject status() throws Exception {
+        HttpResponse<byte[]> response = get("/api/status");
+        assertEquals(200, response.statusCode());
+        return Json.parseObject(new String(response.body(), StandardCharsets.UTF_8));
     }
 
     // -- listing ---------------------------------------------------------------------

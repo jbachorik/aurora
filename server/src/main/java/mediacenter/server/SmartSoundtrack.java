@@ -167,6 +167,7 @@ final class SmartSoundtrack {
         }
     };
     private boolean labelling;
+    private final Activity activity = new Activity();
     private Instant labelledAt;
 
     SmartSoundtrack(Path stateDirectory, Model model, Clock clock) {
@@ -174,6 +175,7 @@ final class SmartSoundtrack {
         this.model = model;
         this.clock = clock;
         read();
+        activity.waiting("Starts when a slideshow plays music", 0, 0, Optional.empty());
     }
 
     // -- the albums --------------------------------------------------------------------
@@ -215,9 +217,17 @@ final class SmartSoundtrack {
         });
     }
 
+    /** What the albums' labelling is doing, for the status page. */
+    Activity activity() {
+        return activity;
+    }
+
     private void labelAll(Path folder, List<String> tracks) {
         int done = 0;
-        for (Map.Entry<String, List<String>> album : albums(tracks).entrySet()) {
+        Map<String, List<String>> albums = albums(tracks);
+        int looked = 0;
+        for (Map.Entry<String, List<String>> album : albums.entrySet()) {
+            looked++;
             String key = key(folder, album.getKey());
             synchronized (this) {
                 // Labelled before with moods only: labelled again, the old label kept until then.
@@ -226,6 +236,8 @@ final class SmartSoundtrack {
                     continue;
                 }
             }
+            activity.working(String.format("Labelling albums: %,d of %,d looked at", looked, albums.size()),
+                    looked, albums.size());
             Optional<Mood> mood = labelAlbum(folder, album.getKey(), album.getValue());
             if (mood.isPresent()) {
                 synchronized (this) {
@@ -241,6 +253,9 @@ final class SmartSoundtrack {
             int labelled = done;
             LOG.info(() -> "Labelled " + labelled + " albums of the slideshows' music");
         }
+        activity.waiting(String.format("%,d albums looked at, %,d labelled now; looked at again when a slideshow"
+                + " plays music, at most every %d minutes", albums.size(), done, LABELLING_EVERY.toMinutes()),
+                albums.size(), albums.size(), Optional.empty());
     }
 
     private Optional<Mood> labelAlbum(Path folder, String relative, List<String> tracks) {
