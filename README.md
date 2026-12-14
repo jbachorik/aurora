@@ -839,16 +839,24 @@ Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up.
 
 Each film and folder row has a menu: open it with its "⋯" button, the right
-arrow or a right click, and close it with the left arrow or Back.
+arrow or a right click, and close it with the left arrow or Back. Where the row
+has details beside the list (photographs and music), the right arrow first
+moves into them and once more opens the menu.
 
 A folder's menu plays everything in it and in its folders, in order, from the
 start or from the first video not yet watched. Videos are in the order they
 are watched: where every video in a folder names its place (`S01E02`, `1x02`,
 `Episode 2`, `1. díl`, a leading `02 - `, or `201` for season 2, episode 1),
-by season and episode; otherwise by name, numbers read as numbers. In such a
-folder, and anywhere in a root of the kind `tv`, the next video follows the
-one that ends: "Up next" counts ten seconds, OK starts it at once and Back
-stops.
+by season and episode; otherwise by name, numbers read as numbers. In a folder
+of films below a `movies` root, a trilogy's say, the films (and, apart from
+them, the folders) are in the order they came out where every one has its year
+from TMDB; a root's own list stays by name. In a folder of episodes, and
+anywhere in a root of the kind `tv`, the next video follows the one that ends:
+"Up next" counts ten seconds, OK starts it at once and Back stops. When a
+season's folder is done, the next folder beside it carries on from its first
+episode, where its name reads as a season ("Season 2", `S02`, "2. řada",
+"Staffel 3", or just "2"), and "Up next" names it; a folder of extras after the
+last season is not played.
 
 Samsung's TV browser may use the arrows to move a pointer, with OK clicking
 whatever is under it. The page works that way too: pointing at a row selects

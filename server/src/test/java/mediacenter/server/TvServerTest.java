@@ -625,6 +625,37 @@ class TvServerTest {
         return URLEncoder.encode(text, StandardCharsets.UTF_8);
     }
 
+    private static JsonObject row(String type, String name, Integer year) {
+        java.util.Map<String, JsonValue> members = new java.util.LinkedHashMap<>();
+        members.put("type", new JsonString(type));
+        members.put("name", new JsonString(name));
+        if (year != null) {
+            members.put("year", new JsonNumber(year));
+        }
+        return new JsonObject(members);
+    }
+
+    private static List<String> names(List<JsonValue> rows) {
+        return rows.stream().map(row -> ((JsonObject) row).nonBlankString("name").orElse("")).toList();
+    }
+
+    @Test
+    void filmsGoInTheOrderTheyCameOut() {
+        List<JsonValue> trilogy = List.of(row("video", "Fellowship", 2001), row("video", "Return of the King", 2003),
+                row("video", "Two Towers", 2002));
+        assertEquals(List.of("Fellowship", "Two Towers", "Return of the King"), names(TvServer.inReleaseOrder(trilogy)));
+
+        // Folders and videos are ordered each among their own; a year shared keeps the order by name.
+        List<JsonValue> mixed = List.of(row("dir", "B", 1999), row("dir", "A", 1977), row("video", "Z", 1980),
+                row("video", "Y", 1980), row("video", "X", 1979));
+        assertEquals(List.of("A", "B", "X", "Z", "Y"), names(TvServer.inReleaseOrder(mixed)));
+
+        // One without a year leaves its kind by name.
+        List<JsonValue> unknown = List.of(row("video", "Alien", 1979), row("video", "Aliens", null),
+                row("video", "Alien 3", 1992), row("dir", "Extras", null));
+        assertEquals(List.of("Alien", "Aliens", "Alien 3", "Extras"), names(TvServer.inReleaseOrder(unknown)));
+    }
+
     private static String quoted(Path path) {
         return "\"" + path.toString().replace("\\", "\\\\") + "\"";
     }

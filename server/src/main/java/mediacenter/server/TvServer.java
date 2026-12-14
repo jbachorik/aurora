@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1419,11 +1420,52 @@ public final class TvServer implements AutoCloseable {
                 entries.add(trackEntry(track, Library.child(location.relative(), track.name()), location.relative()));
             }
         }
+        // Films in a folder of their own, a trilogy's, play and are listed as they came out;
+        // a root's own list stays by name.
+        boolean films = library.rootOf(location.relative()).map(MediaRoot::type).filter(MediaRootType.MOVIES::equals)
+                .isPresent();
+        if (films && !foldersBelowRoot(location.relative()).isEmpty()) {
+            entries = inReleaseOrder(entries);
+        }
         // A run of episodes: one finished leads to the next, whatever the root.
         body.put("episodes", new JsonBoolean(listing.isPresent() && EpisodeOrder.isRun(listing.get().entries().stream()
                 .filter(entry -> !entry.directory()).map(Entry::name).toList())));
         body.put("entries", new JsonArray(entries));
         return new JsonObject(body);
+    }
+
+    /**
+     * The rows with the folders, and apart from them the videos, in the order
+     * of their years, where every one of them has a year and there are two or
+     * more; those of one year keep their order, and the rest stay as they were.
+     */
+    static List<JsonValue> inReleaseOrder(List<JsonValue> rows) {
+        List<JsonValue> ordered = new ArrayList<>(rows);
+        for (String type : List.of("dir", "video")) {
+            List<Integer> places = new ArrayList<>();
+            for (int i = 0; i < ordered.size(); i++) {
+                if (ordered.get(i) instanceof JsonObject row && row.nonBlankString("type").filter(type::equals).isPresent()) {
+                    places.add(i);
+                }
+            }
+            List<JsonValue> kind = places.stream().map(ordered::get).toList();
+            if (kind.size() < 2 || !kind.stream().allMatch(row -> yearOf(row).isPresent())) {
+                continue;
+            }
+            List<JsonValue> sorted = kind.stream().sorted(Comparator.comparingDouble(row -> yearOf(row).orElseThrow()))
+                    .toList();
+            for (int i = 0; i < places.size(); i++) {
+                ordered.set(places.get(i), sorted.get(i));
+            }
+        }
+        return ordered;
+    }
+
+    private static Optional<Double> yearOf(JsonValue row) {
+        return row instanceof JsonObject object
+                ? object.get("year").flatMap(year -> year instanceof JsonNumber(double value) && value > 0
+                        ? Optional.of(value) : Optional.empty())
+                : Optional.empty();
     }
 
     /** A row with what scraping learned about it: the title as the database knows it, and the year. */
