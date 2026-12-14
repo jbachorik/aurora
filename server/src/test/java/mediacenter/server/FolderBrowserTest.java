@@ -10,6 +10,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import mediacenter.json.JsonValue.JsonNull;
@@ -62,6 +64,7 @@ class FolderBrowserTest {
     }
 
     @Test
+    @EnabledOnOs(value = OS.WINDOWS, disabledReason = "\\\\server\\share paths are Windows' own")
     @DisplayName("network paths give their share, once each; local paths none")
     void findsTheSharesOfNetworkPaths() {
         List<Path> shares = FolderBrowser.shares(List.of(

@@ -347,6 +347,10 @@ final class Conversions implements AutoCloseable {
             job.state = State.FILING;
             Path target = swap(job, output);
             job.resultName = target.getFileName().toString();
+            // Gone before it is said to be done, for whoever looks then.
+            if (!job.watchable()) {
+                Files.deleteIfExists(output);
+            }
             job.state = State.DONE;
             LOG.log(Level.INFO, () -> "Replaced " + job.source + " with " + target);
         } catch (Refusal e) {
