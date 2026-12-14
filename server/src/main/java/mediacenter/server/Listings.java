@@ -201,7 +201,7 @@ final class Listings implements AutoCloseable {
 
     @Override
     public void close() {
-        executor.shutdownNow();
+        Shutdown.now(executor);
     }
 
     // -- reading a folder --------------------------------------------------------

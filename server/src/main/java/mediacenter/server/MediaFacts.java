@@ -189,7 +189,7 @@ final class MediaFacts implements AutoCloseable {
 
     @Override
     public void close() {
-        executor.shutdownNow();
+        Shutdown.now(executor);
         save();
     }
 }

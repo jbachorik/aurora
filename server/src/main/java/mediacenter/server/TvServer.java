@@ -1285,7 +1285,7 @@ public final class TvServer implements AutoCloseable {
         labeller.ifPresent(PhotoLabeller::stop);
         tempoPass.stop();
         trackMoods.ifPresent(TrackMoods::stop);
-        executor.shutdownNow();
+        Shutdown.now(executor);
         conversions.close();
         tools.ifPresent(ConversionTools::close);
         listings.close();

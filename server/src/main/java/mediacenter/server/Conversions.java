@@ -283,8 +283,7 @@ final class Conversions implements AutoCloseable {
 
     @Override
     public void close() {
-        worker.shutdownNow();
-        janitor.shutdownNow();
+        Shutdown.now(worker, janitor);
     }
 
     // -- one conversion ------------------------------------------------------------
