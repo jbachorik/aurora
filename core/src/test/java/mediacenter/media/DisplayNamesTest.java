@@ -118,6 +118,34 @@ class DisplayNamesTest {
     }
 
     @Test
+    @DisplayName("an episode tag hyphenated onto a nickname is dropped, since the grid already lays episodes out in order")
+    void dropsATrailingEpisodeTag() {
+        // A viewer's own rename of an episode file: the nickname is what matters,
+        // the tag at the end just repeats what the grid position already shows.
+        assertEquals("bad parents", DisplayNames.forFileName("bad parents-S07E03.avi"));
+        assertEquals("j springfield pirate",
+                DisplayNames.forFileName("j springfield pirate-S07E16.avi"));
+    }
+
+    @Test
+    @DisplayName("a release name's trailing tag stays: it is what tells its episodes apart")
+    void keepsAReleaseNamesTrailingTag() {
+        assertEquals("The Simpsons S01E01", DisplayNames.forFileName("The.Simpsons.S01E01.mp4"));
+        assertEquals("Interny s01e02", DisplayNames.forFileName("Interny.s01e02.avi"));
+        assertEquals("Show S01E01", DisplayNames.forFileName("Show S01E01.avi"));
+        assertEquals("Show - S01E01", DisplayNames.forFileName("Show - S01E01.avi"));
+    }
+
+    @Test
+    @DisplayName("an episode tag in the middle of a longer name is left alone")
+    void keepsAnEpisodeTagWithATitleAfterIt() {
+        // Something meaningful — the episode's own title — follows the tag here,
+        // so only a *trailing* tag is read as noise worth dropping.
+        assertEquals("My Name Is Earl - S01.E01 - Pilot",
+                DisplayNames.forFileName("My Name Is Earl - S01.E01 - Pilot.avi"));
+    }
+
+    @Test
     @DisplayName("brackets are left where dropping them would leave nothing behind")
     void keepsANameThatIsEntirelyBracketed() {
         // [REC] is a real film, and an empty caption says less than a bracket does.
