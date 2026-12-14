@@ -65,7 +65,9 @@ node -e "new Function(require('fs').readFileSync('server/src/main/resources/medi
 `.github/workflows/ci.yml` runs on every pull request and on `master`:
 "repository guards" (no JDK), then `./gradlew --no-daemon clean test jlink` on
 Windows, macOS (arm64) and Linux with Liberica 25 Full. A failing run uploads
-the test report. `release.yml` builds and publishes the app's images.
+the test report. `release.yml` builds and publishes the app's images, then
+starts `server.yml`, which builds, tries and attaches the server's packages (see
+[running and deploying](running-and-deploying.md#packages-and-releases)).
 
 GitHub's macOS arm64 runners are sometimes not to be had: a job that fails
 after 15 minutes with "The job was not acquired by Runner" ran nothing and

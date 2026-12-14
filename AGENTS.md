@@ -13,7 +13,8 @@ guides it links are about building, testing, running and changing them.
 | `server` | The television server: an HTTP server and the page a Samsung (Tizen) television's browser uses, for videos, photographs and music. |
 | `ingest` | Files new downloads into the library, converting them; dry-run unless told otherwise. |
 | `packaging/tv-app` | The Tizen app that opens the server's page full screen. |
-| `packaging/windows` | Running the server with Windows: the WinSW service definition, and the older scheduled-task script. |
+| `packaging/windows` | Running the server with Windows: the installer (`installer/`, WiX), the WinSW service definition for doing it by hand, and the older scheduled-task script. |
+| `packaging/linux`, `packaging/macos`, `packaging/docker`, `packaging/winget` | The server as a systemd service, a launchd agent, a container image and a winget package; built and tried by `.github/workflows/server.yml`. |
 
 ## The commands
 

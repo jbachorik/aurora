@@ -842,6 +842,8 @@ server/build/install/aurora-tv-server/bin/aurora-tv-server --config tv.json
 
 An HTTP server (port 8642 by default) that shows the library exactly as the
 folders are on disk and lets a television's browser play the files directly.
+Released versions come ready to install, for Windows, Linux, macOS and Docker;
+see *Installing it* below.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up.
 
@@ -1247,6 +1249,65 @@ written to `workDirectory` (local disk) before the result is copied to the
 share. A browser that cannot play HLS waits with a progress dialog and then
 plays the finished file.
 
+#### Installing it
+
+Each [release](https://github.com/jbachorik/aurora/releases) carries the
+server built for each system, started with the computer and again if it ever
+stops. On first start it makes its own settings, naming no library yet: open
+`http://<that machine>:8642/settings` from the television or any computer at
+home and add the library's folders there.
+
+**Windows.** Run `Aurora-TV-server-<version>-windows-x64.msi`. It asks which
+account the server runs as: the one that can open the library's folders and
+network shares, whose profile also keeps its settings
+(`%APPDATA%\SimpleMediaCenter`). Windows needs that account's password to
+start the server, and the installer does not keep it, so a new version asks
+again. With the password left empty the server runs as the local service
+account, which cannot open network shares. The installer lets the server
+through the firewall from the local network, and removing it in **Settings** →
+**Apps** removes the service; the settings and the state folder stay. Unattended:
+
+```powershell
+msiexec /i Aurora-TV-server-<version>-windows-x64.msi /qn SERVICEUSER=<user> SERVICEDOMAIN=<computer or domain> SERVICEPASSWORD=<password>
+```
+
+An unattended upgrade of a server that runs as a user needs `SERVICEPASSWORD`
+again (or `USELOCALSERVICE=1`); without it the upgrade is refused and the
+server left as it is. What the server writes to its console is kept in
+`%ProgramData%\Aurora TV server\logs`. The same installer can also come
+through winget, `winget install jbachorik.AuroraTVServer --interactive`, once
+its manifest is accepted there; `--interactive` is what lets it ask for the
+account.
+
+**Linux.** Unpack `Aurora-TV-server-<version>-linux-x64.tar.gz` (or
+`-linux-arm64`, for a Raspberry Pi or an ARM NAS) and run `sudo ./install.sh`
+in it. The server goes to `/opt/aurora-tv-server` and runs under systemd as
+the system user `aurora`, which must be able to read the library (add it to
+the files' group, or mount the share for it); its settings are in
+`/var/lib/aurora/.config/SimpleMediaCenter`. Install ffmpeg with the system's
+packages. `journalctl -u aurora-tv-server` shows what it writes; running
+`install.sh` from a newer release updates it.
+
+**macOS** (Apple silicon). Unpack `Aurora-TV-server-<version>-macos-arm64.tar.gz`
+and run `./install.sh` in it as yourself. The server runs whenever you are
+logged in, with your mounted shares and your settings
+(`~/Library/Application Support/SimpleMediaCenter`); ffmpeg comes from
+`brew install ffmpeg`. Its output is in `~/Library/Logs/aurora-tv-server.log`.
+
+**Docker**, for a NAS or a home server, x64 or ARM, with ffmpeg inside:
+
+```bash
+docker run -d --name aurora-tv --restart unless-stopped -p 8642:8642 \
+  -v /volume1/video:/media/video:ro -v /volume1/photo:/media/photo:ro \
+  -v aurora-tv:/config ghcr.io/jbachorik/aurora-tv-server
+```
+
+Mount the library under `/media`, read-only unless the server is to convert
+files in place, and add `/media/video` and the rest on the settings page. The
+settings and the state folder live in the `/config` volume. The server runs as
+user 1000 in the container; give it `--user <uid>:<gid>` when the files need
+another.
+
 #### As a single executable
 
 The server can also be built with GraalVM's `native-image` into one file that
@@ -1272,11 +1333,12 @@ be created in the temporary folder, `-Djdk.net.unixdomain.tmpdir=<short folder>`
 there is what lets the server start. `-D` options can also be given on its
 command line.
 
-#### Starting with Windows
+#### Starting with Windows, by hand
 
-On Windows the native executable runs as a service, started with Windows
-before anyone logs in, by [WinSW](https://github.com/winsw/winsw) 2.x. Lay it
-out like this:
+The installer above does all of this; this is the same done by hand, for a
+server built from these sources. On Windows the native executable runs as a
+service, started with Windows before anyone logs in, by
+[WinSW](https://github.com/winsw/winsw) 2.x. Lay it out like this:
 
 ```
 aurora-tv\
