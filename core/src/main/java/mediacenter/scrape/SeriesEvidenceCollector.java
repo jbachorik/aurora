@@ -48,14 +48,14 @@ public final class SeriesEvidenceCollector {
 
     /**
      * A season named inside a longer folder name, word first or number first:
-     * "Show Season 2 1080p", "01 Interny.(1.sezon.01-20.serii)", "Řada 3".
+     * "Show Season 2 1080p", "01 Ordinatory.(1.sezon.01-20.serii)", "Řada 3".
      */
     private static final Pattern SEASON_IN_NAME = Pattern.compile(
             "(?iu)(?<![\\p{L}\\p{N}])(?:season|series|staffel|saison|sezon|sezona|sezóna|řada|rada|série|serie"
                     + "|séria|seria|temporada|stagione|seizoen)\\.?[\\s._-]*(\\d{1,2})(?!\\p{N})"
                     + "|(?<![\\p{L}\\p{N}])(\\d{1,2})[\\s._-]*(?:season|sezon|sezona|sezóna|saison|staffel|řada|rada"
                     + "|série|séria|seria)(?![\\p{L}])"
-                    // "Interny.s7.2012.SATRip": a season, where "s07e01" is an episode.
+                    // "Ordinatory.s7.2012.SATRip": a season, where "s07e01" is an episode.
                     + "|(?<![\\p{L}\\p{N}])s(\\d{1,2})(?![\\p{L}\\p{N}])");
 
     /** A folder of extras beside the seasons, whatever season it names. */
@@ -141,7 +141,7 @@ public final class SeriesEvidenceCollector {
 
     /**
      * The season a folder inside a series names, its whole name or a part:
-     * "Season 1", and also "01 Interny.(1.sezon.01-20.serii)". Looser than
+     * "Season 1", and also "01 Ordinatory.(1.sezon.01-20.serii)". Looser than
      * {@link #seasonNumberOf}, so meant for folders already inside a series: a
      * download named "Chernobyl.Season.1.1080p" on a shelf is a title.
      */

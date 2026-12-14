@@ -337,6 +337,10 @@ Three steps, each falling back gracefully to the next:
    and yields the folder name, the file name, and the release year when
    either carries one ("(2017)", or the trailing year of a dotted name;
    never a leading one, so "2001 - A Space Odyssey" keeps its title).
+   A title cut into numbered files (`Part 1` … `Part 5`, `CD1`/`CD2`,
+   `1.of.2`, `1-ja.serija.iz.4`) is one title, looked up by its folder's
+   name and checked against the parts' running times together; a name such
+   as "Part 4" alone says nothing of which film it is.
    Anything that qualifies as neither is never sent anywhere.
 2. **What it is called.** An Ollama model reads those names into a clean
    title — `Breaking.Bad.S01-S05.COMPLETE.1080p.x265` becomes "Breaking

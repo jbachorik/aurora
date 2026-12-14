@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +39,27 @@ public final class MovieEvidenceCollector {
     private static final Pattern LABELLED_YEAR = Pattern.compile("[(\\[]((?:19|20)\\d{2})[)\\]]");
 
     /** A year standing alone between separators — the dotted-name convention. */
+    /**
+     * What marks a file as one piece of a title split across files: "CD2",
+     * "Disc 1", "1.of.2", and in Russian "1-ja.serija.iz.4" (part 1 of 4).
+     * Nothing else is called that.
+     */
+    private static final Pattern SPLIT_MARKER = Pattern.compile(
+            "(?iu)(?:(?<![\\p{L}])(?:cd|disc|disk|dvd)[\\s._-]*\\d{1,2}(?!\\d))"
+                    + "|(?:(?<!\\d)\\d{1,2}(?:-?[a-z]{1,2})?[\\s._-]*(?:seri[jy]?a[\\s._-]*)?(?:of|iz)"
+                    + "[\\s._-]*\\d{1,2}(?!\\d))");
+
+    /**
+     * A name that is nothing but a part's number: "Part 4", "Teil 2", and the
+     * Czech and Russian words for a part or an episode in Latin letters.
+     * "Part 1" after a title is that film's name ("… Deathly Hallows Part 1"),
+     * and does not count.
+     */
+    private static final Pattern BARE_PART = Pattern.compile(
+            "(?iu)[\\s._-]*(?:part|pt|reel|teil|d[ií]l|[cč]ast|chast|seri[jy]?a)?[\\s._-]*\\d{1,2}[\\s._-]*");
+
+    private static final Pattern DIGITS = Pattern.compile("\\d+");
+
     private static final Pattern BARE_YEAR = Pattern.compile("(?:^|[\\s._-])((?:19|20)\\d{2})(?=[\\s._-]|$)");
 
     private final MediaDurationProbe durationProbe;
@@ -100,6 +122,18 @@ public final class MovieEvidenceCollector {
         // shared folder's name — a trilogy's box title, say — rarely carries
         // one film's specific year.
         Optional<Integer> folderYear = yearHintOf(folderName.toString());
+        if (partsOfOne(filmVideoNames)) {
+            // "Part 1" to "Part 5" are one title cut into files: a name like
+            // "Part 4" says nothing of which, and asked alone it finds some
+            // other film. The folder's name is the title's, and the parts'
+            // running times together are its length.
+            String first = filmVideoNames.getFirst();
+            return List.of(new MovieEvidence(
+                    folderName.toString(),
+                    first,
+                    folderYear.or(() -> yearHintOf(first)),
+                    totalDuration(movieFolder, filmVideoNames)));
+        }
         List<MovieEvidence> evidence = new ArrayList<>();
         for (String videoName : filmVideoNames) {
             Optional<Integer> year = folderYear.or(() -> yearHintOf(videoName));
@@ -112,6 +146,46 @@ public final class MovieEvidenceCollector {
                     durationProbe.durationOf(movieFolder.resolve(videoName))));
         }
         return List.copyOf(evidence);
+    }
+
+    /**
+     * Whether these videos are the numbered parts of one title: two or more,
+     * named alike but for their numbers, and each either marked as a split
+     * ("CD1", "1 of 2") or named by its number alone ("Part 4"). "Shrek 2"
+     * beside "Shrek" is a sequel, and has neither.
+     */
+    static boolean partsOfOne(List<String> videoNames) {
+        if (videoNames.size() < 2) {
+            return false;
+        }
+        String pattern = null;
+        for (String name : videoNames) {
+            int dot = name.lastIndexOf('.');
+            String stem = dot > 0 ? name.substring(0, dot) : name;
+            if (!SPLIT_MARKER.matcher(stem).find() && !BARE_PART.matcher(stem).matches()) {
+                return false;
+            }
+            String alike = DIGITS.matcher(name.toLowerCase(Locale.ROOT)).replaceAll("#");
+            if (pattern == null) {
+                pattern = alike;
+            } else if (!pattern.equals(alike)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The parts' running times added up, or empty when any one is unknown. */
+    private Optional<Duration> totalDuration(Path folder, List<String> videoNames) {
+        Duration total = Duration.ZERO;
+        for (String name : videoNames) {
+            Optional<Duration> part = durationProbe.durationOf(folder.resolve(name));
+            if (part.isEmpty()) {
+                return Optional.empty();
+            }
+            total = total.plus(part.get());
+        }
+        return Optional.of(total);
     }
 
     /**

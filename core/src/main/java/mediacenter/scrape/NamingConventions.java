@@ -17,7 +17,7 @@ public final class NamingConventions {
             - Russian rips often write a bare S07 with no episode after it: that is episode ("serija") 7, \
             not season 7, and a folder named "Show.S01-16" holds episodes 1 to 16.
             - "Tom 3" (том, volume) and "vypusk 3" (выпуск, issue) are episode numbers too.
-            - Names may be transliterated Russian or Czech ("Nu.pogodi", "Gora.Samocvetov"): \
+            - Names may be transliterated Russian or Czech ("Lesnye.druzya", "Volshebny.les"): \
             answer with the title the series is officially known by.
             """;
 
@@ -28,9 +28,9 @@ public final class NamingConventions {
             a folder of such parts is one film, named by the folder.
             - "Part 2" can also belong to a sequel's own title ("Harry Potter and the Deathly Hallows: Part 2").
             - A folder may gather an anthology of separate films, each file its own film with its own year.
-            - Names may be transliterated Russian or Czech ("Charodei", "Mesto.vstrechi"): \
+            - Names may be transliterated Russian or Czech ("Dalnyaya.doroga", "Staraya.krepost"): \
             answer with the film's original title as released, in its own language and script \
-            ("Алиса в Стране чудес", not "Alisa v Strane Chudes"), which is how film databases list it.
+            ("Старая крепость", not "Staraya krepost"), which is how film databases list it.
             """;
 
     /** The series conventions in a sentence, for a short description of a folder. */

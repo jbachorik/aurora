@@ -57,7 +57,7 @@ public record ScrapedMetadata(
 
     /**
      * The name to show: a title in another language as it was released, its
-     * English title after it — "Быстрее, чем кролики (Faster Than Rabbits)";
+     * English title after it — "Старая крепость (The Old Fortress)";
      * an English title alone.
      */
     public String displayTitle() {
