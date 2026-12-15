@@ -71,7 +71,11 @@ native build:
 Stop-Service AuroraTV; Copy-Item "<repo>\server\build\native\nativeCompile\*" "C:\Users\<user>\aurora-tv\native\" -Force; Start-Service AuroraTV
 ```
 
-The television's page must be opened again afterwards to load the new one.
+A page left open on the television loads the new one by itself: it asks
+`/api/pages-version` (a fingerprint of the page files) when the app comes back
+from the background and every five minutes, and reloads once nothing is
+playing, no dialog is open and the remote has rested a minute (at once when
+the app has just come back).
 
 Installing the service once (elevated): put WinSW 2.x beside the executable as
 `aurora-tv-service.exe` with the XML, run `aurora-tv-service.exe install`, and

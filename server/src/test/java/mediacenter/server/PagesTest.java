@@ -11,6 +11,14 @@ import org.junit.jupiter.api.Test;
 
 class PagesTest {
 
+    @Test
+    @DisplayName("the pages have one fingerprint, the same each time it is asked for")
+    void fingerprint() {
+        String version = Pages.version();
+        assertTrue(version.matches("[0-9a-f]{16}"), version);
+        assertEquals(version, Pages.version());
+    }
+
     private static final String SAMSUNG = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36";
     private static final String IPAD = "Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15";
 

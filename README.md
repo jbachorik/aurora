@@ -1353,7 +1353,9 @@ packaging\tv-app\build.ps1 -Server http://<this machine>:8642 -Television <the t
 ```
 
 The app only opens the server's page, so a new server reaches the television
-without building the app again.
+without building the app again, and without opening the app again: the page
+notices that the server has new pages and loads them at the first moment
+nobody would notice — never during a film, a slideshow or music.
 
 ### The ingest tool
 

@@ -282,6 +282,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/usage", guarded(this::handleUsage));
         server.createContext("/api/status", guarded(this::handleStatus));
         server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
+        server.createContext("/api/pages-version", guarded(this::handlePagesVersion));
         server.createContext("/api/track-length", guarded(this::handleTrackLength));
         server.createContext("/music-video", guarded(this::handleMusicVideo));
         server.createContext("/api/photo-search", guarded(this::handlePhotoSearch));
@@ -2026,6 +2027,15 @@ public final class TvServer implements AutoCloseable {
     }
 
     /** What the server is doing in the background, for the settings page's status tab. */
+    /** {@code {"version": "…"}}: the pages' fingerprint, which a page left open compares with its own. */
+    private void handlePagesVersion(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        respondJson(exchange, 200, new JsonObject(Map.of("version", new JsonString(Pages.version()))));
+    }
+
     private void handleStatus(HttpExchange exchange) throws IOException {
         if (!isRead(exchange)) {
             respondJson(exchange, 405, error("Use GET"));
