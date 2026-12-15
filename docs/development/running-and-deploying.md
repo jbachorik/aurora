@@ -104,7 +104,9 @@ each package before anything is published:
   the Linux servers; the amd64 one is started and asked for the library.
 
 It runs on pull requests that touch packaging, and by hand (`gh workflow run
-server.yml --ref <branch>`), leaving everything as workflow artifacts. When a
+server.yml --ref <branch>`), leaving everything as workflow artifacts. A pull
+request's run leaves `macos-arm64` out, because GitHub's macOS arm64 runners are
+often not to be had; run it by hand to try the macOS server. When a
 tag is released, `release.yml` starts it with `release=<tag>`: then it also
 attaches the archives, the `.msi`, the winget manifests and `SHA256SUMS` to
 that release, and pushes `ghcr.io/<owner>/aurora-tv-server:<version>` and
