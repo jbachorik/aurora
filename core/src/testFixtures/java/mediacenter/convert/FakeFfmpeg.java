@@ -43,6 +43,9 @@ public final class FakeFfmpeg implements Converter.Tools {
     /** When set, a live run waits for it before finishing, so a test can look at it mid-way. */
     public CountDownLatch holdLive;
 
+    /** The longest a live conversion is held, whatever the conversion's timeout. */
+    private static final Duration HOLD_AT_MOST = Duration.ofSeconds(30);
+
     private boolean lastWasTolerant;
     private int lastSourceAudioTracks = 1;
 
@@ -133,7 +136,9 @@ public final class FakeFfmpeg implements Converter.Tools {
         }
         if (holdLive != null) {
             try {
-                if (!holdLive.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                // Never the conversion's own hours: a test that fails before
+                // letting go would otherwise hang the build until CI gives up.
+                if (!holdLive.await(Math.min(timeout.toMillis(), HOLD_AT_MOST.toMillis()), TimeUnit.MILLISECONDS)) {
                     return Optional.empty();
                 }
             } catch (InterruptedException e) {
