@@ -37,6 +37,7 @@ import mediacenter.media.EpisodeOrder;
 import mediacenter.media.VideoFiles;
 import mediacenter.scrape.EpisodeDetails;
 import mediacenter.scrape.EpisodeTags;
+import mediacenter.scrape.NamingConventions;
 import mediacenter.scrape.OllamaTitleService;
 import mediacenter.scrape.SeriesEvidenceCollector;
 import mediacenter.server.EpisodeAlignment.Slot;
@@ -293,7 +294,8 @@ final class SeriesAlignment {
                 .append("- A file may say its episode by its title, a number, or only its place.\n")
                 .append("- TMDB may lack episodes, number them differently or merge two into one; ")
                 .append("the files may skip some.\n")
-                .append("- Leave out a file you cannot place with some confidence.\n\n")
+                .append("- Leave out a file you cannot place with some confidence.\n")
+                .append(NamingConventions.SERIES).append('\n')
                 .append("Files:\n");
         for (int i = 0; i < videos.size(); i++) {
             prompt.append(i).append(": ").append(videos.get(i).path()).append('\n');

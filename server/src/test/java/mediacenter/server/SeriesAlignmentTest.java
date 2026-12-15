@@ -57,6 +57,7 @@ class SeriesAlignmentTest {
                 List.of(new Slot(4, 21, "Пилот")));
         assertTrue(prompt.contains("0: S10/Show.01.mkv"), prompt);
         assertTrue(prompt.contains("0: S4E21 \"Пилот\""), prompt);
+        assertTrue(prompt.contains("bare S07"), prompt);
         assertEquals(Map.of(0, 3, 2, 5),
                 SeriesAlignment.pairs(Json.parseObject("{\"pairs\": [[0, 3], [1], [2, 5], [0, 9], \"x\"]}")));
     }
