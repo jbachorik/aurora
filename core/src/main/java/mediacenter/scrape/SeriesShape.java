@@ -60,6 +60,9 @@ public final class SeriesShape {
             text.append("; and ").append(folders.size() - FOLDERS_QUOTED).append(" more");
         }
         text.append('.');
+        // What the code reads in these names, the model should read too.
+        text.append(" A folder named like \"Show.S01-16\" from a Russian rip holds episodes 1 to 16 of one show,"
+                + " not its first season; folders named after different shows make a collection.");
         if (!evidence.sampleEpisodeNames().isEmpty()) {
             text.append(" Some of the video files: ")
                     .append(String.join("; ", evidence.sampleEpisodeNames())).append('.');

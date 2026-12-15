@@ -71,6 +71,7 @@ class SeriesShapeTest {
         assertFalse(SeriesShape.isCollection(SHELF, Optional.of(seriesAfterAll)));
         assertTrue(seriesAfterAll.shown.get(0).contains("\"Animation\""));
         assertTrue(seriesAfterAll.shown.get(0).contains("Gus And Pip; Lesnye.druzya"));
+        assertTrue(seriesAfterAll.shown.get(0).contains("not its first season"));
 
         assertTrue(SeriesShape.isCollection(SERIES_WITH_SUBTITLES, Optional.of(new Answering(Optional.of(false)))));
     }
