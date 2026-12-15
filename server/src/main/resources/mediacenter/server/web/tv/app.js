@@ -965,6 +965,19 @@
 
     // -- acting on the focused line -------------------------------------------------
 
+    /**
+     * What plays after the video at this place in the folder, and before it:
+     * in a TV root, or a folder of episodes anywhere, the next one follows.
+     * Every way of starting a video from the list goes through here.
+     */
+    function lineUp(index) {
+        var series = state.folder.rootType === 'tv' || state.folder.episodes;
+        state.queue = series ? videosAfter(state.folder, index) : [];
+        state.played = series ? videosBefore(state.folder, index) : [];
+        state.lastEntry = null;
+        state.carryFrom = series && isSeason(state.folder.name) ? state.folder.path : null;
+    }
+
     function activate() {
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
@@ -976,12 +989,7 @@
         if (entry.type === 'playlist') { openSearch('music'); return; }
         if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
         if (entry.type === 'nowplaying') { openMusicView(); return; }
-        // In a TV root, or a folder of episodes anywhere, the next one follows.
-        var series = state.folder.rootType === 'tv' || state.folder.episodes;
-        state.queue = series ? videosAfter(state.folder, state.focus) : [];
-        state.played = series ? videosBefore(state.folder, state.focus) : [];
-        state.lastEntry = null;
-        state.carryFrom = series && isSeason(state.folder.name) ? state.folder.path : null;
+        lineUp(state.focus);
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
             if (entry.convertible) { convert(entry); } else { toast('Not converted for the television (' + entry.reason + ')'); }
@@ -1103,7 +1111,10 @@
             }
             if (entry.resume && entry.resume.position >= RESUME_WORTH_ASKING_SECONDS) {
                 if (entry.tvReady) {
-                    options.push({ label: 'Play from the beginning', run: function () { play(entry, 0); } });
+                    options.push({ label: 'Play from the beginning', run: function () {
+                        lineUp(state.folder.entries.indexOf(entry));
+                        play(entry, 0);
+                    } });
                 }
                 options.push({ label: 'Forget where it stopped (' + clock(entry.resume.position) + ')', run: function () {
                     mark(entry, { forgetResume: true }, function () { return 'It will start from the beginning'; });
