@@ -873,6 +873,17 @@ episode, where its name reads as a season ("Season 2", `S02`, "2. řada",
 "Staffel 3", or just "2"), and "Up next" names it; a folder of extras after the
 last season is not played.
 
+Paused, a video shows a row of controls under its time: Previous, −10 s,
+Resume, +30 s, Next, Stop, and, where there is a choice, Audio and Subtitles.
+Left and Right walk the row and OK uses the one in focus; Play, Rewind,
+Fast-forward, Stop and Back do what they always do. Previous goes back to the
+start of the video, or, in its first fifteen seconds, to the video before it
+in the folder; Next goes on to the one after, and each keeps where the other
+stopped. Every subtitle file beside the video is offered (`Film.vtt`,
+`Film.en.vtt`, `Film.cs.vtt`, named by their language), and Off; the choice,
+and the audio language, carry on to the next episodes. Audio tracks can be
+chosen only where the television's browser lets a page choose them.
+
 Samsung's TV browser may use the arrows to move a pointer, with OK clicking
 whatever is under it. The page works that way too: pointing at a row selects
 it, one click opens or plays it, and the "⋯" button opens the menu. It cannot

@@ -224,6 +224,16 @@ footer b { color: var(--mc-text); font-weight: 600; margin-right: 0.4vw; }
 #bar { height: 0.5vw; background: rgba(255, 255, 255, 0.25); border-radius: 0.3vw; }
 #bar-fill { height: 100%; width: 0; background: var(--mc-accent); border-radius: 0.3vw; }
 #overlay-time { margin-top: 0.7vw; color: var(--mc-text-dim); font-size: 1.3vw; }
+/* Paused, a row of controls under the time: the arrows walk it, OK uses one. */
+#controls { display: none; margin-top: 1.4vw; gap: 0.8vw; flex-wrap: wrap; }
+#overlay.paused #controls { display: flex; }
+.control {
+    padding: 0.7vw 1.2vw; border: 0.18vw solid rgba(255, 255, 255, 0.25); border-radius: 0.8vw;
+    background: rgba(0, 0, 0, 0.5); font-size: 1.5vw; white-space: nowrap;
+}
+.control.focused { background: var(--mc-accent); color: var(--mc-on-accent); border-color: var(--mc-accent); }
+.control.off { opacity: 0.45; }
+#player.pointing .control { cursor: pointer; }
 
 /* Photographs full screen, one fading into the next. */
 #photos { position: fixed; inset: 0; background: #000; z-index: 20; cursor: none; }
