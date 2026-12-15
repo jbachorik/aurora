@@ -53,6 +53,11 @@ jobs:
   # native image differs, so the Intel image is covered by release validation
   # rather than by every commit.
   #
+  # macOS runs only for master and for a run started by hand. GitHub's arm64
+  # macOS runners are often not to be had, and a job that waits 15 minutes for
+  # one and gives up turned pull requests red without running anything. A
+  # branch that needs macOS before it merges can be run by hand.
+  #
   # This stops at jlink deliberately. Linking is what catches a broken module
   # graph or a JDK without the JavaFX jmods, and it costs seconds. Building and
   # uploading the distributable images on every commit would not pay for itself,
@@ -63,13 +68,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2022
-            platform: windows-x64
-          - os: macos-15
-            platform: macos-aarch64
-          - os: ubuntu-22.04
-            platform: linux-x64
+        # Pull requests get Windows and Linux; master and manual runs add macOS.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"windows-2022","platform":"windows-x64"},{"os":"ubuntu-22.04","platform":"linux-x64"}]' || '[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15","platform":"macos-aarch64"},{"os":"ubuntu-22.04","platform":"linux-x64"}]') }}
     steps:
       - uses: actions/checkout@v4
 
