@@ -165,6 +165,8 @@ public final class TvServer implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Library library;
     private final TitleScraping scraping;
+    /** When the background work may read the shares: not while someone is using the server. */
+    private final ShareTurns turns;
     private final Listings listings;
     private final MediaFacts facts;
     private final ViewingState viewing;
@@ -223,8 +225,13 @@ public final class TvServer implements AutoCloseable {
             Function<BiConsumer<Path, Path>, Conversions> conversions) throws IOException {
         this.settings = settings;
         this.library = new Library(settings);
-        this.scraping = new TitleScraping(settings, this::durationOf,
-                new FrameGrabber(() -> tools.flatMap(ConversionTools::ffmpeg), this::durationOf));
+        this.turns = new ShareTurns(settings.server().backgroundQuiet(), settings.server().backgroundPercent());
+        // Identifying titles reads the videos in the background: a header for
+        // the running time, frames to tell a cartoon. Each read waits its turn.
+        FrameGrabber grabber = new FrameGrabber(() -> tools.flatMap(ConversionTools::ffmpeg), this::durationOf);
+        this.scraping = new TitleScraping(settings,
+                video -> turns.quietly(() -> durationOf(video), Optional.empty()),
+                (video, count) -> turns.quietly(() -> grabber.frames(video, count), List.of()));
         this.listings = listings;
         this.facts = facts;
         this.viewing = new ViewingState(settings.stateDirectory());
@@ -246,7 +253,7 @@ public final class TvServer implements AutoCloseable {
         this.tempos = new TrackTempo(settings.stateDirectory(), () -> tools.flatMap(ConversionTools::ffmpeg));
         this.mixes = new MusicMix(settings.stateDirectory().resolve(MusicMix.FOLDER),
                 () -> tools.flatMap(ConversionTools::ffmpeg), tempos, this::durationOf);
-        this.tempoPass = new TempoPass(soundtrack::tracks, soundtrack::file, tempos);
+        this.tempoPass = new TempoPass(soundtrack::tracks, soundtrack::file, tempos, turns);
         this.trackMoods = trackMoods(settings);
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
@@ -268,37 +275,37 @@ public final class TvServer implements AutoCloseable {
         this.server = HttpServer.create(
                 new InetSocketAddress(settings.server().bindAddress(), settings.server().port()), 0);
         server.setExecutor(executor);
-        server.createContext("/", guarded(this::handlePage));
-        server.createContext("/api/ls", guarded(this::handleList));
-        server.createContext("/api/progress", guarded(this::handleProgress));
-        server.createContext("/api/watched", guarded(this::handleWatched));
-        server.createContext("/api/labels", guarded(this::handleLabels));
-        server.createContext("/media", guarded(this::handleMedia));
-        server.createContext("/art", guarded(this::handleArtwork));
-        server.createContext("/api/convert", guarded(this::handleConvert));
-        server.createContext("/live/", guarded(this::handleLive));
-        server.createContext("/api/settings", guarded(this::handleSettings));
-        server.createContext("/api/browse", guarded(this::handleBrowse));
+        server.createContext("/", asked(this::handlePage));
+        server.createContext("/api/ls", asked(this::handleList));
+        server.createContext("/api/progress", asked(this::handleProgress));
+        server.createContext("/api/watched", asked(this::handleWatched));
+        server.createContext("/api/labels", asked(this::handleLabels));
+        server.createContext("/media", asked(this::handleMedia));
+        server.createContext("/art", asked(this::handleArtwork));
+        server.createContext("/api/convert", asked(this::handleConvert));
+        server.createContext("/live/", asked(this::handleLive));
+        server.createContext("/api/settings", asked(this::handleSettings));
+        server.createContext("/api/browse", asked(this::handleBrowse));
         server.createContext("/api/usage", guarded(this::handleUsage));
         server.createContext("/api/status", guarded(this::handleStatus));
         server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
         server.createContext("/api/pages-version", guarded(this::handlePagesVersion));
-        server.createContext("/api/track-length", guarded(this::handleTrackLength));
-        server.createContext("/music-video", guarded(this::handleMusicVideo));
-        server.createContext("/api/photo-search", guarded(this::handlePhotoSearch));
-        server.createContext("/api/playlist", guarded(this::handlePlaylist));
-        server.createContext("/mix/", guarded(this::handleMix));
-        server.createContext("/api/mix", guarded(this::handleFolderMix));
-        server.createContext("/api/progress-of", guarded(this::handleProgressOf));
-        server.createContext("/photo", guarded(this::handlePhoto));
-        server.createContext("/api/photos", guarded(this::handlePhotos));
-        server.createContext("/api/photo-info", guarded(this::handlePhotoInfo));
-        server.createContext("/api/photo-details", guarded(this::handlePhotoDetails));
-        server.createContext("/api/music-details", guarded(this::handleMusicDetails));
-        server.createContext("/api/soundtrack", guarded(this::handleSoundtrackList));
-        server.createContext("/api/tracks", guarded(this::handleTracks));
-        server.createContext("/api/lyrics", guarded(this::handleLyrics));
-        server.createContext("/soundtrack", guarded(this::handleSoundtrack));
+        server.createContext("/api/track-length", asked(this::handleTrackLength));
+        server.createContext("/music-video", asked(this::handleMusicVideo));
+        server.createContext("/api/photo-search", asked(this::handlePhotoSearch));
+        server.createContext("/api/playlist", asked(this::handlePlaylist));
+        server.createContext("/mix/", asked(this::handleMix));
+        server.createContext("/api/mix", asked(this::handleFolderMix));
+        server.createContext("/api/progress-of", asked(this::handleProgressOf));
+        server.createContext("/photo", asked(this::handlePhoto));
+        server.createContext("/api/photos", asked(this::handlePhotos));
+        server.createContext("/api/photo-info", asked(this::handlePhotoInfo));
+        server.createContext("/api/photo-details", asked(this::handlePhotoDetails));
+        server.createContext("/api/music-details", asked(this::handleMusicDetails));
+        server.createContext("/api/soundtrack", asked(this::handleSoundtrackList));
+        server.createContext("/api/tracks", asked(this::handleTracks));
+        server.createContext("/api/lyrics", asked(this::handleLyrics));
+        server.createContext("/soundtrack", asked(this::handleSoundtrack));
     }
 
     /** The size a photograph is made for when the page does not say. */
@@ -364,7 +371,7 @@ public final class TvServer implements AutoCloseable {
                 }) : Optional.empty(),
                 () -> library.roots().stream().filter(root -> root.type() == MediaRootType.PHOTOS)
                         .map(MediaRoot::path).toList(),
-                settings::isHidden, settings.photos().labellingMegabits()));
+                settings::isHidden, settings.photos().labellingMegabits(), turns));
     }
 
     /** Ollama's text model, where it is set up. */
@@ -2450,6 +2457,18 @@ public final class TvServer implements AutoCloseable {
 
     private interface Handler {
         void handle(HttpExchange exchange) throws IOException;
+    }
+
+    /**
+     * A request from someone using the server: the background work holds
+     * back from the shares while they do. The status page's own polling, the
+     * model counts and the television's log lines are not that.
+     */
+    private HttpHandler asked(Handler handler) {
+        return guarded(exchange -> {
+            turns.asked();
+            handler.handle(exchange);
+        });
     }
 
     /** Closes the exchange whatever happens, and keeps one request's failure to itself. */
