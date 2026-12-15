@@ -9,9 +9,9 @@ import java.util.regex.Pattern;
  * <p>Deliberately conservative: extensions are removed, separators become
  * spaces, an "01 - " ordering prefix is dropped — a leading "S01E05" episode
  * tag with it, being the same ordering in longer clothes — anything in square
- * brackets goes, and whitespace is tidied. Years and unbracketed quality
- * markers are left alone — guessing wrong is worse than showing the original
- * name.
+ * brackets goes, a "-S01E01" episode tag hyphenated onto the end goes, and
+ * whitespace is tidied. Years and unbracketed quality markers are left alone —
+ * guessing wrong is worse than showing the original name.
  */
 public final class DisplayNames {
 
@@ -74,12 +74,30 @@ public final class DisplayNames {
      */
     private static final Pattern BRACKETED_TAG = Pattern.compile("\\[[^\\[\\]]*\\]");
 
+    /**
+     * A "-S01E01" style episode tag stuck straight onto the end of a name by a
+     * hyphen — the shape a viewer's own rename leaves behind: "bad parents-S07E03".
+     * The nickname is what such a file is called; the tag only repeats what the
+     * grid position already shows.
+     *
+     * <p>Only that shape. A tag after a dot or a space — "The.Simpsons.S01E01" —
+     * is a release name's, and there the tag is the one thing telling episodes
+     * of the same series apart: what was recently played, and what the server
+     * reads as "Episode 1" when it knows nothing better. A tag in the middle of
+     * a longer name — "My Name Is Earl - S01.E01 - Pilot" — stays too.
+     *
+     * @see SeriesFolders the same tag shape, used there to detect a series folder
+     */
+    private static final Pattern TRAILING_EPISODE_TAG =
+            Pattern.compile("(?i)(?<=[\\p{L}\\p{N}])-(?:" + SeriesFolders.EPISODE_TAG_CORE + ")$");
+
     private static String clean(String rawName) {
         String name = rawName.replace('_', ' ');
         // Before the ordering prefix is looked for, so a tag in front of the
         // number does not hide it, and before the dots are touched, so that a
         // stripped name is judged on the separators it actually has left.
         name = BRACKETED_TAG.matcher(name).replaceAll(" ").trim();
+        name = TRAILING_EPISODE_TAG.matcher(name).replaceFirst("");
         // Before the dots are touched, so "01.Dead.Mans.Chest" still has its
         // separator to recognise — and the episode tag before the ordering
         // prefix, so "1x01" is never half-eaten as a number and a leftover.

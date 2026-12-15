@@ -57,21 +57,29 @@ as lambdas, fixed clocks); none reads the real library, the network or a real
 settings file. JavaScript has no tests; at least check it parses:
 
 ```bash
-node -e "new Function(require('fs').readFileSync('server/src/main/resources/mediacenter/server/web/app.js','utf8'))"
+node --check server/src/main/resources/mediacenter/server/web/tv/app.js
+node --check server/src/main/resources/mediacenter/server/web/tv/settings.js
+node --input-type=module --check < server/src/main/resources/mediacenter/server/web/app/app.js
+node --input-type=module --check < server/src/main/resources/mediacenter/server/web/app/settings.js
 ```
+
+The server serves the pages from its build: after changing one, run
+`:server:installDist` again and restart the development server.
 
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on `master`:
 "repository guards" (no JDK), then `./gradlew --no-daemon clean test jlink` on
-Windows, macOS (arm64) and Linux with Liberica 25 Full. A failing run uploads
-the test report. `release.yml` builds and publishes the app's images, then
-starts `server.yml`, which builds, tries and attaches the server's packages (see
+Windows and Linux with Liberica 25 Full, and on macOS (arm64) too for `master`
+and for a run started by hand (Actions → CI → Run workflow, on the branch). A
+failing run uploads the test report. `release.yml` builds and publishes the
+app's images, then starts `server.yml`, which builds, tries and attaches the
+server's packages (see
 [running and deploying](running-and-deploying.md#packages-and-releases)).
 
-GitHub's macOS arm64 runners are sometimes not to be had: a job that fails
-after 15 minutes with "The job was not acquired by Runner" ran nothing and
-only needs running again.
+Pull requests leave macOS out because GitHub's macOS arm64 runners are often
+not to be had: a job that fails after 15 minutes with "The job was not acquired
+by Runner" ran nothing and only needs running again.
 
 ## Failures that come from timing
 

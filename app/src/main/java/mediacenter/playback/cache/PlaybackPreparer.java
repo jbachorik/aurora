@@ -459,6 +459,10 @@ public final class PlaybackPreparer {
         Optional<NextTitle> plannedNext = playOnwards.isEmpty() ? Optional.empty()
                 : planNextTitle(playOnwards.getFirst());
 
+        // Read before the copy starts: only a copy already under way is a head
+        // start. One begun now, on a fast disk, could be done before it is
+        // asked, and would hide how long the share itself would take.
+        long headStart = mirror.running(mediaFile).map(MirrorTask::copiedBytes).orElse(0L);
         Optional<MirrorTask> started = mirror.copy(mediaFile);
         if (started.isEmpty()) {
             return Optional.of(new Prepared(mediaFile, substitute(playOnwards),
@@ -472,7 +476,7 @@ public final class PlaybackPreparer {
         // up on, or since a play-now — counts toward the head start, so coming
         // back to a film that has been downloading means a short wait, not the
         // full one all over again.
-        long stillNeeded = Math.max(0, mainLead + nextLead - mainTask.copiedBytes());
+        long stillNeeded = Math.max(0, mainLead + nextLead - headStart);
         long estimatedWaitSeconds = stillNeeded / Math.max(probedRate, 1);
         if (estimatedWaitSeconds > MAX_BUFFER_WAIT_SECONDS) {
             // Play now over the slow share; the copy keeps running so the

@@ -131,6 +131,55 @@ class MovieMatcherTest {
     }
 
     @Test
+    @DisplayName("a film years away from the year in the file's name is not that film, however alike the names")
+    void aDistantYearRulesACandidateOut() {
+        TitleCandidate newAlisa = candidate(1506724, "Alisa", 2025);
+        assertEquals(Optional.empty(), MovieMatcher.pick(
+                evidence("alisa", "Alisa.V.Strane.Chudes.Alisa.V.Zazerkalie.1981-1982.Xvid.DVDRip.avi", 1982),
+                Optional.empty(),
+                plain(newAlisa)));
+
+        // A year apart is still the same film: premiere and release straddle a new year.
+        TitleCandidate knightsMove = candidate(314946, "Tri bogatyrya: Khod konem", 2015);
+        assertEquals(Optional.of(knightsMove), MovieMatcher.pick(
+                evidence("Tri bogatyrya", "Tri.bogatyrya.Khod.konem.2014.mkv", 2014),
+                Optional.empty(),
+                plain(knightsMove)));
+    }
+
+    @Test
+    @DisplayName("a guess joining a film and its sequel is also read as the first film")
+    void twoTitlesInOneGuess() {
+        assertEquals(Optional.of(new TitleGuess("Alisa v Strane Chudes", Optional.of(1981))),
+                MovieScraper.firstOfTwo(new TitleGuess("Alisa v Strane Chudes. Alisa v Zazerkalie", Optional.of(1981))));
+        assertEquals(Optional.empty(), MovieScraper.firstOfTwo(new TitleGuess("Mr. Deeds", Optional.of(2002))));
+        assertEquals(Optional.empty(), MovieScraper.firstOfTwo(new TitleGuess("Dr. No", Optional.of(1962))));
+        assertEquals(Optional.empty(), MovieScraper.firstOfTwo(new TitleGuess("Inception", Optional.empty())));
+    }
+
+    @Test
+    @DisplayName("a shortened title wins with a running time that fits, and a film of the wrong length is out")
+    void aShortenedTitleAndItsRunningTime() {
+        MovieEvidence miniseries = new MovieEvidence("Mesto.vstrechi", "Part 1.avi", Optional.empty(),
+                Optional.of(Duration.ofMinutes(362)));
+        Optional<TitleGuess> guess = Optional.of(new TitleGuess("Mesto vstrechi", Optional.empty()));
+        TitleCandidate real = new TitleCandidate(67467, "The Meeting Place Cannot Be Changed",
+                List.of("Mesto vstrechi izmenit nelzya"), Optional.of(1979), Optional.empty(), Optional.empty(),
+                Optional.empty());
+        TitleCandidate sameName = new TitleCandidate(1533488, "The Spot of Time", List.of("Mesto vstrechi"),
+                Optional.of(2025), Optional.empty(), Optional.empty(), Optional.empty());
+
+        assertEquals(Optional.of(real), MovieMatcher.pick(miniseries, guess, List.of(
+                new MovieMatcher.Candidate(real, Optional.of(359)),
+                new MovieMatcher.Candidate(sameName, Optional.of(93)))));
+        // Without a running time to vouch for it, a shortened title alone does not win.
+        assertEquals(Optional.empty(), MovieMatcher.pick(miniseries, guess, List.of(
+                new MovieMatcher.Candidate(real, Optional.empty()))));
+        assertEquals(false, MovieMatcher.startsWithWhole("Alien", "Alien"));
+        assertEquals(false, MovieMatcher.startsWithWhole("Alien: Covenant", "Alien"), "one word is too little to go on");
+    }
+
+    @Test
     @DisplayName("a title that is itself a year still matches as a title")
     void aTitleThatIsAYearStillMatches() {
         // The film "2012" came out in 2009. Its folder name never reads as a

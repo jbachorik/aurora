@@ -55,6 +55,12 @@ final class PhotoLabeller {
     private final long bytesPerSecond;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicInteger failures = new AtomicInteger();
+    private final Activity activity = new Activity();
+    /** Photographs met in this pass, and labelled in it. */
+    private final AtomicInteger seen = new AtomicInteger();
+    private final AtomicInteger newly = new AtomicInteger();
+    /** How many photographs the last whole pass met; -1 before one has finished. */
+    private volatile int found = -1;
     private volatile Thread thread;
 
     /** @param megabits how much of the network reading photographs may take, in megabits a second */
@@ -77,6 +83,11 @@ final class PhotoLabeller {
         this.bytesPerSecond = Math.max(1, megabits) * 1_000_000L / 8;
     }
 
+    /** What the labelling is doing, for the status page. */
+    Activity activity() {
+        return activity;
+    }
+
     void start() {
         if (running.compareAndSet(false, true)) {
             thread = Thread.ofVirtual().name("photo-labeller").start(this::run);
@@ -96,11 +107,17 @@ final class PhotoLabeller {
         try {
             while (running.get()) {
                 int before = photos.labelledCount();
+                seen.set(0);
+                newly.set(0);
                 for (Path root : roots.get()) {
                     walk(root, 0);
                 }
                 photos.saveLabels();
                 int labelled = photos.labelledCount();
+                found = seen.get();
+                activity.waiting(String.format("%,d of the %,d photographs labelled; the photo roots are looked"
+                        + " through again for new ones", labelled, found), labelled, found,
+                        Optional.of(BETWEEN_PASSES));
                 long turned = photos.turnedCount();
                 LOG.info(() -> "Photographs labelled: " + labelled + ", " + (labelled - before) + " in this pass"
                         + (turner.isPresent() ? "; " + turned + " stored turned" : ""));
@@ -134,7 +151,11 @@ final class PhotoLabeller {
     private void label(Path photo, long size) throws InterruptedException {
         boolean labelling = !photos.labelled(photo);
         boolean turning = turner.isPresent() && !photos.turnKnown(photo);
+        int met = seen.incrementAndGet();
         if (!labelling && !turning) {
+            if (met % 100 == 0) {
+                report(met);
+            }
             return;
         }
         long started = System.nanoTime();
@@ -145,9 +166,15 @@ final class PhotoLabeller {
         }
         if (done) {
             failures.set(0);
+            if (labelling) {
+                newly.incrementAndGet();
+            }
+            report(met);
         } else if (failures.incrementAndGet() >= FAILURES_IN_A_ROW) {
             LOG.info(() -> "Labelling photographs failed " + FAILURES_IN_A_ROW + " times in a row; resting");
             failures.set(0);
+            activity.resting("The vision model failed " + FAILURES_IN_A_ROW + " times in a row; it is let be"
+                    + " for a while", AFTER_FAILURES);
             Thread.sleep(AFTER_FAILURES);
         }
         // The photograph was read whole, for its small copy and its header: no faster than the share allows.
@@ -156,5 +183,17 @@ final class PhotoLabeller {
         if (rest > 0) {
             Thread.sleep(Duration.ofNanos(rest));
         }
+    }
+
+    /** Tells the status page how far this pass has got. */
+    private void report(int met) {
+        int labelled = photos.labelledCount();
+        int known = found;
+        String note = known < 0
+                ? String.format("%,d labelled; %,d photographs met so far in the first pass through the roots,"
+                        + " %,d of them labelled now", labelled, met, newly.get())
+                : String.format("%,d of about %,d photographs labelled; %,d labelled in this pass",
+                        labelled, Math.max(known, met), newly.get());
+        activity.working(note, labelled, known < 0 ? 0 : Math.max(known, met));
     }
 }

@@ -23,10 +23,10 @@
     var SEEK_FORWARD_SECONDS = 30;
 
     var el = {};
-    ['title', 'crumbs', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
+    ['title', 'crumbs', 'gear', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
         'bar-fill', 'overlay-time', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
-        'photo-about', 'photo-what', 'photo-where', 'photo-when',
+        'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
         'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics'].forEach(function (id) {
         el[id] = document.getElementById(id);
@@ -261,14 +261,8 @@
             : state.remembered[folder.path];
         // The rows the page adds itself, put back afresh each time.
         folder.entries = folder.entries.filter(function (entry) {
-            return entry.type !== 'settings' && entry.type !== 'slideshow' && entry.type !== 'nowplaying'
-                && entry.type !== 'ffmpeg';
+            return entry.type !== 'slideshow' && entry.type !== 'nowplaying' && entry.type !== 'ffmpeg';
         });
-        if (folder.path === '') {
-            // The settings sit at the end of the top level, where the remote
-            // reaches them like any folder, even while a slow share is read.
-            folder.entries = folder.entries.concat([{ type: 'settings', name: 'Settings', title: 'Settings' }]);
-        }
         // A folder of photographs, or of folders of them, starts with its slideshow.
         if (folder.rootType === 'photos' && folder.entries.some(function (entry) {
             return entry.type === 'photo' || entry.type === 'dir';
@@ -393,7 +387,7 @@
 
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
-        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'settings' || entry.type === 'ffmpeg' ? '⚙'
+        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -452,6 +446,7 @@
             more.textContent = '⋯';
             more.addEventListener('click', function (event) {
                 event.stopPropagation();
+                if (state.onGear) { onGear(false); }
                 focus(index, false);
                 openMenu();
             });
@@ -461,18 +456,21 @@
         // Pointing at a row is choosing it, and one click opens or plays it.
         node.addEventListener('mousemove', function (event) {
             if (!pointerMoved(event)) { return; }
+            if (state.onGear) { onGear(false); }
             if (state.focus !== index) { focus(index, false); }
             // A list inside the page does not scroll for a pointer pushed
             // against the screen's edge: the rows either side come into view.
             revealNeighbours(index);
         });
         node.addEventListener('click', function () {
+            if (state.onGear) { onGear(false); }
             focus(index, false);
             activate();
         });
         // A right click, or a held finger, opens the same menu the right arrow does.
         node.addEventListener('contextmenu', function (event) {
             event.preventDefault();
+            if (state.onGear) { onGear(false); }
             focus(index, false);
             openMenu();
         });
@@ -495,7 +493,8 @@
         index = Math.max(0, Math.min(rows.length - 1, index));
         if (rows[state.focus]) { rows[state.focus].classList.remove('focused'); }
         state.focus = index;
-        rows[index].classList.add('focused');
+        // While the settings button above has the focus, the line waits unmarked.
+        rows[index].classList.toggle('focused', !state.onGear);
         rows[index].scrollIntoView({ block: 'nearest' });
 
         var entry = state.folder.entries[index];
@@ -505,7 +504,7 @@
         el['detail-meta'].textContent = describe(entry);
         var detailed = detailsOf(entry);
         document.querySelector('aside').classList.toggle('for-details', !!detailed);
-        hints(detailed ? 'row' : 'list', detailed && detailed.ok);
+        hints(state.onGear ? 'gear' : detailed ? 'row' : 'list', detailed && detailed.ok);
         if (detailed) {
             showDetails(entry, detailed, instant);
         } else {
@@ -536,8 +535,9 @@
     }
 
     var HINTS = {
+        gear: [['OK', 'Settings and status'], ['▼ or Back', 'To the list']],
         list: [['▲▼', 'Move'], ['OK', 'Open / Play'], ['⋯ or ▶', 'Menu'], ['Back', 'Up']],
-        row: [['▲▼', 'Move'], ['OK', '*'], ['▶', 'Details'], ['Back', 'Up']],
+        row: [['▲▼', 'Move'], ['OK', '*'], ['▶', 'Menu'], ['CH ▲▼', 'Details'], ['Back', 'Up']],
         details: [['▲▼', 'Scroll'], ['OK', '*'], ['▶', 'Menu'], ['◀ or Back', 'To the list']]
     };
     var shownHints = 'list';
@@ -817,11 +817,25 @@
         }
     }
 
+    /**
+     * Scrolls the details beside the list by most of what shows, from the list itself:
+     * the channel keys, since the right arrow is the row's menu. Held still while read;
+     * they drift again once the focus moves on.
+     */
+    function scrollDetails(direction) {
+        if (!document.querySelector('aside').classList.contains('for-details')) { return; }
+        var box = el['detail-overview'];
+        drift('detail-overview', null);
+        box.scrollBy({ top: direction * 0.6 * box.clientHeight, behavior: 'smooth' });
+    }
+
     /** The keys while the details are read. */
     function detailsKey(code) {
         var box = el['detail-overview'];
         var line = parseFloat(getComputedStyle(box).lineHeight) || 20;
         switch (code) {
+            case KEY.CHANNEL_UP: scrollDetails(-1); break;
+            case KEY.CHANNEL_DOWN: scrollDetails(1); break;
             case KEY.UP: box.scrollBy({ top: -3 * line, behavior: 'smooth' }); break;
             case KEY.DOWN: box.scrollBy({ top: 3 * line, behavior: 'smooth' }); break;
             case KEY.PAGE_UP: case KEY.REWIND: box.scrollBy({ top: -0.9 * box.clientHeight, behavior: 'smooth' }); break;
@@ -863,7 +877,6 @@
         // The name on disk stays in sight wherever the line shows another.
         var onDisk = entry.title && entry.title !== entry.name ? entry.name : '';
         if (entry.type === 'dir') { return onDisk ? 'Folder  ·  ' + onDisk : 'Folder'; }
-        if (entry.type === 'settings') { return 'Library folders, converting, the server and the ingest tool'; }
         if (entry.type === 'ffmpeg') {
             return 'ffmpeg makes photographs ready to show and mixes music. OK opens Settings: turn on Converting '
                 + 'and save, and ffmpeg is fetched; or install ffmpeg yourself and give its path there.';
@@ -951,7 +964,7 @@
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
         if (entry.type === 'dir') { go(entry.path); return; }
-        if (entry.type === 'settings' || entry.type === 'ffmpeg') { location.href = '/settings'; return; }
+        if (entry.type === 'ffmpeg') { location.href = '/tv/settings#converting'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'photosearch') { openSearch('photos'); return; }
@@ -983,7 +996,7 @@
     // cannot be told from a short one: the menu is on the right arrow, which
     // pairs with the left arrow going up.
 
-    /** The menu where a row has one; the Settings row just opens. */
+    /** The menu where a row has one; a row without one just opens. */
     function menuOrOpen() {
         var entry = state.folder && state.folder.entries[state.focus];
         if (hasMenu(entry)) { openMenu(); } else { activate(); }
@@ -1896,6 +1909,7 @@
                 }
                 var audio = pageAudio();
                 viewing.music = { audio: audio, tracks: tracks, index: -1, failures: 0, mood: list.mood };
+                photoKeys(viewing);
                 audio.addEventListener('ended', function () {
                     tvLog('slideshow track ended');
                     var music = viewing.music;
@@ -1935,6 +1949,7 @@
         var timing = { mix: list.mix, parts: list.parts, complete: true, elapsed: 0, since: null, reported: false, done: false };
         viewing.music = { audio: audio, tracks: list.parts.map(function (part) { return part.track; }), index: -1,
             failures: 0, mood: list.mood, timing: timing, mix: list.mix };
+        photoKeys(viewing);
         var music = viewing.music;
         audio.addEventListener('ended', function () {
             if (viewing.music !== music) { return; }
@@ -2058,6 +2073,7 @@
         if (!viewing.music) { return; }
         viewing.musicHeld = !viewing.musicHeld;
         musicFollows(viewing);
+        photoKeys(viewing);
         caption(viewing.musicHeld ? '♪  Music paused · Down to play it again'
             : viewing.playing ? '♪  Music playing' : '♪  The music plays when the slideshow does', false);
     }
@@ -2102,6 +2118,7 @@
         el.photos.hidden = false;
         openLayer();
         keepAwake(playing);
+        photoKeys(state.viewing);
         if (photos.length) { showPhoto(); } else { caption('Gathering the photographs…', true); }
     }
 
@@ -2115,7 +2132,7 @@
         keepAwake(false);
         state.viewing = null;
         el.photos.hidden = true;
-        el.photos.classList.remove('ending');
+        el.photos.classList.remove('ending', 'paused');
         ['photo-a', 'photo-b'].forEach(function (id) {
             el[id].onload = el[id].onerror = null;
             el[id].classList.remove('shown');
@@ -2285,7 +2302,7 @@
             awakeVideo.loop = true;
             awakeVideo.setAttribute('playsinline', '');
             awakeVideo.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;opacity:0.01;pointer-events:none;z-index:-1';
-            awakeVideo.src = '/keepawake.mp4';
+            awakeVideo.src = '/tv/keepawake.mp4';
             document.body.appendChild(awakeVideo);
         }
         if (playing) {
@@ -2355,6 +2372,7 @@
         clearTimeout(viewing.timer);
         clearTimeout(viewing.captionTimer);
         el.photos.classList.add('ending');
+        photoKeys(viewing);
         ['photo-a', 'photo-b'].forEach(function (id) { el[id].classList.remove('shown'); });
         el['photo-caption'].classList.remove('visible');
         el['photo-about'].classList.remove('visible');
@@ -2376,12 +2394,35 @@
         }
     }
 
+    /** Paused, the keys in a thin line along the bottom; moving on by itself, nothing in the way. */
+    function photoKeys(viewing) {
+        var paused = !!viewing && !viewing.playing && !viewing.ending;
+        el.photos.classList.toggle('paused', paused);
+        if (!paused) { return; }
+        var keys = [['OK', 'Play'], ['◀ ▶', 'Previous / next']];
+        if (viewing.music) {
+            keys.push(['▼', viewing.musicHeld ? 'Music on' : 'Music off']);
+            keys.push(['CH ▲▼', 'Track']);
+        }
+        keys.push(['Back', 'Close']);
+        var line = el['photo-keys'];
+        line.textContent = '';
+        keys.forEach(function (key) {
+            var span = document.createElement('span');
+            var name = document.createElement('b');
+            name.textContent = key[0];
+            span.appendChild(name);
+            span.appendChild(document.createTextNode(key[1]));
+            line.appendChild(span);
+        });
+    }
+
     /** The arrows' names, for the television's report of what was pressed. */
     var ARROWS = { 37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down' };
 
     /**
-     * The photographs' keys: Left and Right step through them, Up pauses and plays
-     * the slideshow, Down the music alone.
+     * The photographs' keys: Left and Right step through them, OK pauses and plays
+     * the slideshow, Down the music alone, the channel keys skip a track.
      * @param repeated a key held down, sent again: the pauses are not toggled back by it
      */
     function photoKey(code, repeated) {
@@ -2394,13 +2435,13 @@
             if (code === KEY.STOP || isBack(code)) { closePhotos(); }
             return;
         }
-        var toggles = code === KEY.ENTER || code === KEY.SPACE || code === KEY.UP || code === KEY.DOWN
+        var toggles = code === KEY.ENTER || code === KEY.SPACE || code === KEY.DOWN
             || code === KEY.PLAY_PAUSE;
         if (repeated && toggles) { return; }
         switch (code) {
             case KEY.RIGHT: case KEY.FAST_FORWARD: case KEY.PAGE_DOWN: stepPhoto(1); break;
             case KEY.LEFT: case KEY.REWIND: case KEY.PAGE_UP: stepPhoto(-1); break;
-            case KEY.ENTER: case KEY.SPACE: case KEY.UP: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
+            case KEY.ENTER: case KEY.SPACE: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
                 viewing.playing = code === KEY.PLAY ? true : code === KEY.PAUSE ? false : !viewing.playing;
                 // Paused, it says what is being looked at, and what is playing.
                 caption(viewing.playing ? 'Slideshow, every ' + viewing.seconds + ' s'
@@ -2409,6 +2450,7 @@
                             ? '   ♪  ' + trackName(viewing.music.tracks[viewing.music.index]) : ''), false);
                 schedule(viewing);
                 musicFollows(viewing);
+                photoKeys(viewing);
                 break;
             case KEY.DOWN:
                 if (viewing.music) { holdMusic(viewing); break; }
@@ -2916,11 +2958,34 @@
         return code === KEY.TIZEN_BACK || code === KEY.BACKSPACE || code === KEY.ESCAPE;
     }
 
+    // -- the way to the settings, above the list ------------------------------------------
+
+    /** Puts the focus on the settings button above the list, or back on the list. */
+    function onGear(on) {
+        state.onGear = on;
+        el.gear.classList.toggle('focused', on);
+        var row = el.list.children[state.focus];
+        if (row) { row.classList.toggle('focused', !on); }
+        hints(on ? 'gear' : 'list');
+        if (!on) { focus(state.focus, true); }
+    }
+
+    function gearKey(code) {
+        if (code === KEY.ENTER) { location.href = '/tv/settings'; return; }
+        if (code === KEY.DOWN || isBack(code)) { onGear(false); }
+    }
+
+    el.gear.addEventListener('click', function () { location.href = '/tv/settings'; });
+
     function listKey(code) {
+        if (state.onGear) { gearKey(code); return; }
+        // Up from the first line, or from an empty folder, reaches the settings above the list.
+        if (code === KEY.UP && !state.readingDetails && (state.focus <= 0 || !el.list.children.length)) {
+            onGear(true);
+            return;
+        }
         if (musicKey(code, state.folder && state.folder.entries[state.focus])) { return; }
         if (state.readingDetails) { detailsKey(code); return; }
-        var focused = state.folder && state.folder.entries[state.focus];
-        if (code === KEY.RIGHT && detailsOf(focused)) { readingDetails(true); return; }
         var page = Math.max(1, Math.floor(el.list.clientHeight / (el.list.firstChild ? el.list.firstChild.offsetHeight : 1)) - 1);
         switch (code) {
             case KEY.UP: focus(state.focus - 1, false); break;
@@ -2930,6 +2995,8 @@
             case KEY.ENTER: case KEY.PLAY: case KEY.PLAY_PAUSE: activate(); break;
             case KEY.RIGHT: menuOrOpen(); break;
             case KEY.LEFT: up(); break;
+            case KEY.CHANNEL_UP: scrollDetails(-1); break;
+            case KEY.CHANNEL_DOWN: scrollDetails(1); break;
             default: if (isBack(code)) { back(); }
         }
     }

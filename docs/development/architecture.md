@@ -78,15 +78,27 @@ state folder and can be closed.
 | `GET /api/photos`, `/api/photo-search`, `/api/soundtrack` | Slideshows and their music |
 | `GET /api/playlist`, `/api/mix`, `/mix/` | Playlists and mixes |
 | `GET/POST /api/settings`, `/api/browse` | The settings page and its folder picker |
+| `GET /api/status`, `GET/POST /api/usage` | The settings page's Status tab: background jobs, conversions, model use |
 | `POST /api/tv-log` | Lines the television's page logs into the server's log |
 
-### The page
+### The pages
 
-`server/src/main/resources/mediacenter/server/web/`: `index.html`,
-`style.css`, `app.js` for the library, slideshows and player, and
-`settings.html`/`settings.js` for the settings page. There is no build step:
-the files are served as they are, from the installed server. `app.js` keeps to
-`var` and plain functions for the television's browser.
+There are two, both under `server/src/main/resources/mediacenter/server/web/`,
+both served as they are from the installed server with no build step, and
+both using the same endpoints. `Pages` says which address is which file.
+
+- **The television's**, in `tv/`, at `/tv/`: `index.html`, `style.css`,
+  `app.js` for the library, slideshows and player, and
+  `settings.html`/`settings.js` for its settings page (`/tv/settings`).
+  `app.js` keeps to `var` and plain functions for the television's browser.
+  A television asking for `/` is redirected to `/tv/`, which keeps the
+  installed Samsung app working; its old addresses (`/settings`, `/app.js`)
+  still answer.
+- **The web app**, in `app/`, at `/`: for tablets, phones and computers.
+  `app.js` (library, video page, player, photograph viewer, music bar) and
+  `settings.js` (every setting, and the status) are ES modules; hash routes
+  (`#/browse/…`, `#/video/…`, `#/settings/…`, `#/status`) keep it one page.
+  Its plan is [web-app-plan.md](web-app-plan.md).
 
 The remote's keys arrive as key codes (Back is 10009 on Tizen). The television
 reports OK only when it is let go, so nothing depends on holding it. Rows with

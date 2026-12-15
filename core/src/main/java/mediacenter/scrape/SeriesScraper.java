@@ -200,6 +200,7 @@ public final class SeriesScraper {
             text.append(" Some of the files: ").append(String.join("; ", evidence.sampleEpisodeNames())).append('.');
         }
         guess.ifPresent(titleGuess -> text.append(" Read as the title \"").append(titleGuess.title()).append("\"."));
+        text.append(' ').append(NamingConventions.SERIES_BRIEFLY);
         return text.toString();
     }
 }

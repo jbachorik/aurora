@@ -181,9 +181,9 @@ class SettingsPageTest {
     @Test
     @DisplayName("the settings page itself is served")
     void servesThePage() throws Exception {
-        assertEquals(200, get("/settings").statusCode());
-        assertTrue(get("/settings").body().contains("settings.js"));
-        assertEquals(200, get("/settings.js").statusCode());
+        assertEquals(200, get("/tv/settings").statusCode());
+        assertTrue(get("/tv/settings").body().contains("settings.js"));
+        assertEquals(200, get("/tv/settings.js").statusCode());
     }
 
     private HttpResponse<String> get(String path) throws Exception {

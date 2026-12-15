@@ -845,12 +845,24 @@ folders are on disk and lets a television's browser play the files directly.
 Released versions come ready to install, for Windows, Linux, macOS and Docker;
 see *Installing it* below.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
-plays, Back goes up.
+plays, Back goes up. The television's page lives at `/tv/`; a television asking
+for `/` is sent there, so the address stays the same on it.
+
+The same address on a tablet, a phone or a computer opens the **web app**,
+made for touch and a mouse: the library as posters or a list, a video's page
+with Resume, Play and Mark as watched, playing in the browser with the next
+episode offered at the end, photographs with swiping, music that keeps
+playing while you browse, **every** setting, and the status. Watched marks
+and resume points are the server's, so a film stopped on the television goes
+on from there on the tablet. A file the television cannot play is tried in
+the browser, which may play it; where it cannot, converting is offered as on
+the television. The plan for the web app is
+[docs/development/web-app-plan.md](docs/development/web-app-plan.md).
 
 Each film and folder row has a menu: open it with its "⋯" button, the right
 arrow or a right click, and close it with the left arrow or Back. Where the row
-has details beside the list (photographs and music), the right arrow first
-moves into them and once more opens the menu.
+has details beside the list (photographs and music), the channel keys (CH ▲▼)
+scroll them while the focus stays on the row.
 
 A folder's menu plays everything in it and in its folders, in order, from the
 start or from the first video not yet watched. Videos are in the order they
@@ -895,7 +907,7 @@ folder, under `scraped/`, one small folder per title (a `subject.txt` in each
 says which). The media is only ever read, and no file is moved.
 
 The keys live in the `scraper` section of `tv.json`, or on the settings page's
-Scraping tab. A TMDB or TheTVDB key is the one that is needed; keys a file
+Titles and keys tab. A TMDB or TheTVDB key is the one that is needed; keys a file
 still keeps under `ingest`, where they used to be, are read from there and
 move on the next save.
 
@@ -941,12 +953,12 @@ and where there are not, the Ollama model is asked to pair them by their
 titles. It is asked only where TMDB names the episodes, and again only when
 the files or TMDB's list change.
 
-The settings page's Scraping tab counts what the language models were asked:
+The settings page's Status tab counts what the language models were asked:
 requests and tokens per service and model, kept in `model-usage.json` in the
 state folder, with a button to start counting afresh. Ollama reports its
 tokens; for Jev they are guessed from the length of the text, about four
 characters to a token, unless it reports them. The cost is the tokens at the
-prices set beside the keys (`ollamaPricePerMillionTokens`, 0 for a
+prices set in `tv.json` beside the keys (`ollamaPricePerMillionTokens`, 0 for a
 subscription; `jevPricePerMillionTokens`, DefAPI's 0.084 dollars). With
 `ollamaPriceOnDefapiPerMillionTokens` set, the table also says what Ollama's
 work would have cost on DefAPI.
@@ -976,6 +988,7 @@ a page.
 | `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 | `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
+| `GET /api/status` | what runs in the background: labelling, the music's passes, conversions, ffmpeg |
 
 Folders whose names start with `_`, and the names under `hiddenFolderNames`,
 are not listed. Watched marks live in the same `watched.json` the JavaFX
@@ -989,7 +1002,8 @@ A root of the kind `photos` shows its folders' photographs (JPEG, PNG, GIF,
 BMP, and through ffmpeg HEIC, HEIF, WebP, AVIF and TIFF) after their folders.
 OK on one shows it full screen, Left and Right step through the folder's,
 stopping at the first and the last, and OK, Play or Pause starts and stops
-them moving on by themselves. Every folder
+them moving on by themselves. Stopped, a thin line along the bottom names the
+keys. Every folder
 starts with a "Slideshow" row, also in a folder's menu, that shows every
 photograph in it and in its folders in the order they were taken: the date
 taken in a JPEG's EXIF header, else the file's time. The slideshow starts once
@@ -1001,9 +1015,9 @@ Beside the list, a photograph's pane shows it small and, below, all that is
 known about it: what the vision model saw (its line, tags and how many people),
 where and when it was taken, the labels given it by hand, what its camera wrote
 (camera and lens, exposure, focal length, size, position and altitude) and the
-file. Right moves into those details, where Up and Down scroll them, Page Up and
-Down a page at a time, Right again opens the photograph's menu, and Left or Back
-goes back to the list; with a pointer, the wheel scrolls them. Nothing is asked
+file. The channel keys scroll those details from the list, and Right opens the
+photograph's menu as on any row. With a pointer, the wheel scrolls them, and a
+click holds them for Up and Down to scroll until Left or Back. Nothing is asked
 of the model for them (`/api/photo-details`).
 
 Music has the same pane (`/api/music-details`). Beside an album's folder: its
@@ -1044,8 +1058,8 @@ A slideshow can have music: `photos.soundtrack` names a folder whose tracks
 (MP3, AAC, FLAC, Ogg, Opus, WAV), and those of its folders, play shuffled
 while it runs, fading in and out, pausing with it. Down pauses the music
 alone, to talk over the photographs, and plays it again; Channel Up and
-Down skip a track forward and back. Up, like OK, pauses the slideshow and
-plays it on, saying, paused, which photograph and track it is at. Only that folder's files are served.
+Down skip a track forward and back. OK pauses the slideshow and plays it on,
+saying, paused, which photograph and track it is at. Only that folder's files are served.
 
 With Ollama set up, the music is chosen to suit the photographs
 (`music.smartSoundtrack`, on by default). Ollama's text model labels each
@@ -1151,10 +1165,33 @@ off.
 
 #### Settings page
 
-Every setting in `tv.json` can also be changed at
-`http://<this machine>:8642/settings`, or from the Settings row at the end of
-the library's top level. It works with the television's remote as well as
-with a phone or a computer:
+The settings worth changing from the sofa can be changed at
+`http://<this machine>:8642/tv/settings`, or with **⚙ Settings** at the top
+right of the library: **Up** from a folder's first line reaches it, and **OK**
+opens it. The page has these tabs:
+
+- **Library**: the media roots and the hidden folders.
+- **Photographs**: the slideshow's pace and music, describing, labelling,
+  turning and placing photographs.
+- **Music**: covers, lyrics, artists, and choosing music to suit a slideshow.
+- **Converting**: converting on or off, and which folders are only streamed
+  or never converted.
+- **Titles and keys**: finding titles and posters, and the API keys.
+- **Status**: what the server is doing in the background, refreshed every
+  few seconds: how many photographs are labelled and of about how many, the
+  music's tempo and labelling passes, each conversion asked for since the
+  server started, whether ffmpeg is there, and what the language models were
+  asked. A job that is off says what turns it on.
+
+Every other setting (the server's address and port, the state folder, the
+models, services and prices, caches, timeouts, ffmpeg's paths, the ingest
+tool) is set in the web app's settings (`http://<this machine>:8642/#/settings`
+on a tablet or computer), or in `tv.json` itself, as text, read when the
+server starts; the television's page keeps whatever it does not show as it
+is.
+
+The page works with the television's remote as well as with a phone or a
+computer:
 
 - **Up and down** move between fields; **left and right** move along a line.
 - **OK** opens a field for typing, ticks a box or presses a button. OK again,
@@ -1179,9 +1216,8 @@ Saving does the following:
 API keys are shown only as `********`. Leave the mask to keep a key, type a
 new one to replace it, or empty the field to remove it.
 
-Anyone on the network can change settings. Changing the ffmpeg path or
-download address decides what the server runs, and the conversion settings
-decide which originals get replaced, so keep it to a network you trust. A
+Anyone on the network can change settings. The conversion settings decide
+which originals get replaced, so keep it to a network you trust. A
 page from another website cannot change settings behind your back: a save has
 to come from the server's own page.
 

@@ -120,23 +120,13 @@ public final class TvServer implements AutoCloseable {
     /** How long the folder picker waits for a folder to be listed. */
     private static final int BROWSE_TIMEOUT_SECONDS = 15;
 
-    private static final String WEB_RESOURCES = "/mediacenter/server/web/";
-
-    private static final Map<String, String> PAGE_FILES = Map.of(
-            "/", "index.html",
-            "/index.html", "index.html",
-            "/app.js", "app.js",
-            "/style.css", "style.css",
-            "/settings", "settings.html",
-            "/settings.js", "settings.js",
-            "/keepawake.mp4", "keepawake.mp4");
-
     private static final byte[] NOT_FOUND_PAGE = ("<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
             + "<title>Aurora</title><style>body{background:#111;color:#eee;font:2vw sans-serif;padding:4vw}"
             + "a{display:inline-block;margin:1vw 2vw 0 0;padding:1vw 2vw;border:0.2vw solid #f5b041;"
             + "border-radius:0.6vw;color:#eee;text-decoration:none}a:focus,a:hover{background:#f5b041;color:#111}"
             + "</style></head><body><p>There is no page at this address.</p>"
-            + "<a href=\"/\">Library</a><a href=\"/settings\">Settings</a></body></html>")
+            + "<a href=\"/\">Library</a><a href=\"/settings\">Settings</a>"
+            + "<a href=\"/tv/\">Television</a></body></html>")
             .getBytes(StandardCharsets.UTF_8);
 
     private static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
@@ -290,6 +280,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/settings", guarded(this::handleSettings));
         server.createContext("/api/browse", guarded(this::handleBrowse));
         server.createContext("/api/usage", guarded(this::handleUsage));
+        server.createContext("/api/status", guarded(this::handleStatus));
         server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
         server.createContext("/api/track-length", guarded(this::handleTrackLength));
         server.createContext("/music-video", guarded(this::handleMusicVideo));
@@ -1298,16 +1289,8 @@ public final class TvServer implements AutoCloseable {
 
     private void handlePage(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().getPath();
-        String file = PAGE_FILES.get(path);
-        if (file == null) {
-            // Addresses are typed with a remote: a near miss of the settings
-            // page leads there, and anything else offers the way back.
-            String typed = path.toLowerCase(Locale.ROOT).replaceAll("/+$", "");
-            if (isRead(exchange) && (typed.equals("/settings") || typed.equals("/setting"))) {
-                exchange.getResponseHeaders().set("Location", "/settings");
-                respond(exchange, 302, "text/plain; charset=utf-8", new byte[0]);
-                return;
-            }
+        Pages.Answer answer = Pages.of(path, exchange.getRequestHeaders().getFirst("User-Agent"));
+        if (answer instanceof Pages.Missing) {
             respond(exchange, 404, "text/html; charset=utf-8", NOT_FOUND_PAGE);
             return;
         }
@@ -1315,7 +1298,16 @@ public final class TvServer implements AutoCloseable {
             respondText(exchange, 405, "Method not allowed");
             return;
         }
-        try (InputStream stream = TvServer.class.getResourceAsStream(WEB_RESOURCES + file)) {
+        // Which page answers depends on the browser: not to be kept by one for another.
+        exchange.getResponseHeaders().set("Vary", "User-Agent");
+        if (answer instanceof Pages.Redirect(String location)) {
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            exchange.getResponseHeaders().set("Location", location);
+            respond(exchange, 302, "text/plain; charset=utf-8", new byte[0]);
+            return;
+        }
+        String file = ((Pages.File) answer).resource();
+        try (InputStream stream = TvServer.class.getResourceAsStream(Pages.RESOURCES + file)) {
             if (stream == null) {
                 respondText(exchange, 404, "Not found");
                 return;
@@ -2031,6 +2023,39 @@ public final class TvServer implements AutoCloseable {
             LOG.info(() -> "Television: " + line);
         }
         respondJson(exchange, 200, new JsonObject(Map.of()));
+    }
+
+    /** What the server is doing in the background, for the settings page's status tab. */
+    private void handleStatus(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        respondJson(exchange, 200, StatusReport.of(statusJobs(), conversions.all(),
+                withoutFfmpeg("Some of the server's work cannot be done")));
+    }
+
+    /** The background jobs, each with why it is off where it is. */
+    private List<StatusReport.Job> statusJobs() {
+        String noModel = "It needs the Ollama key, on the Titles and keys tab";
+        String noMusic = "No slideshow music folder is set, on the Photographs tab";
+        String noChoosing = "Turn on \u201cChoose slideshow music to suit the photographs\u201d, on the Music tab";
+        String labelling = !settings.photos().labelAll()
+                ? "Turn on \u201cLabel every photograph\u201d, on the Photographs tab"
+                : !settings.photos().describe()
+                ? "It also needs \u201cDescribe each photograph\u201d, on the Photographs tab"
+                : noModel;
+        String music = settings.photos().soundtrackFolder().isEmpty() ? noMusic
+                : !settings.music().smartSoundtrack() ? noChoosing : noModel;
+        return List.of(
+                new StatusReport.Job("photos", "Labelling photographs", labeller.map(PhotoLabeller::activity),
+                        labelling),
+                new StatusReport.Job("tempo", "Measuring the music's tempo",
+                        soundtrack.configured() ? Optional.of(tempoPass.activity()) : Optional.empty(), noMusic),
+                new StatusReport.Job("albums", "Labelling the music's albums",
+                        smartSoundtrack.map(SmartSoundtrack::activity), music),
+                new StatusReport.Job("tracks", "Labelling the music's tracks", trackMoods.map(TrackMoods::activity),
+                        music));
     }
 
     /**

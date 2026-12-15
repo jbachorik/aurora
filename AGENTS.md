@@ -10,7 +10,7 @@ guides it links are about building, testing, running and changing them.
 | --- | --- |
 | `core` | Everything the heads share, with no UI: media model and scanning (`mediacenter.media`), watched and resume state (`history`), settings (`config`), the JSON library (`json`), titles and metadata (`scrape`), ffmpeg conversion (`convert`), logging. |
 | `app` | The JavaFX 10-foot media center that hands files to VLC. Its behaviour does not change because of the other heads. |
-| `server` | The television server: an HTTP server and the page a Samsung (Tizen) television's browser uses, for videos, photographs and music. |
+| `server` | The television server: an HTTP server, the page a Samsung (Tizen) television's browser uses (`/tv/`), and a web app for tablets, phones and computers (`/`), for videos, photographs and music. |
 | `ingest` | Files new downloads into the library, converting them; dry-run unless told otherwise. |
 | `packaging/tv-app` | The Tizen app that opens the server's page full screen. |
 | `packaging/windows` | Running the server with Windows: the installer (`installer/`, WiX), the WinSW service definition for doing it by hand, and the older scheduled-task script. |
@@ -38,7 +38,8 @@ Details, and how to count what the tests did: [building and testing](docs/develo
   rotating every key. Read the one non-secret field you need, in code, and
   print only it, or only whether it is set.
 - **Nothing hardcoded.** Paths, addresses, ports and services come from the
-  settings, with defaults in `TvSettings` and a field on the settings page.
+  settings, with defaults in `TvSettings`; the ones worth changing from the
+  sofa also get a field on the settings page.
   Tests never depend on real paths or the network.
 - **No frameworks.** `com.sun.net.httpserver`, virtual threads, the project's
   own JSON library; no third-party runtime dependencies. This also keeps the
