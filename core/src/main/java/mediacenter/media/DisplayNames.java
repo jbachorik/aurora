@@ -76,11 +76,11 @@ public final class DisplayNames {
 
     /**
      * A "-S01E01" style episode tag stuck straight onto the end of a name by a
-     * hyphen — the shape a viewer's own rename leaves behind: "bad parents-S07E03".
+     * hyphen — the shape a viewer's own rename leaves behind: "some show-S07E03".
      * The nickname is what such a file is called; the tag only repeats what the
      * grid position already shows.
      *
-     * <p>Only that shape. A tag after a dot or a space — "The.Simpsons.S01E01" —
+     * <p>Only that shape. A tag after a dot or a space — "The.Lamplighters.S01E01" —
      * is a release name's, and there the tag is the one thing telling episodes
      * of the same series apart: what was recently played, and what the server
      * reads as "Episode 1" when it knows nothing better. A tag in the middle of

@@ -36,12 +36,12 @@ class ScrapedMetadataStoreTest {
     void showsTheOriginalTitleFirst(@TempDir Path folder) {
         ScrapedMetadata english = new ScrapedMetadata("TMDB", 155, "3rd Rock from the Sun", Optional.of(1996),
                 Optional.empty(), Optional.empty(), "3rd Rock", Instant.parse("2026-12-13T10:00:00Z"));
-        ScrapedMetadata russian = new ScrapedMetadata("TMDB", 1, "Faster Than Rabbits", Optional.of(2014),
+        ScrapedMetadata russian = new ScrapedMetadata("TMDB", 1, "The Old Fortress", Optional.of(2014),
                 Optional.empty(), Optional.empty(), "Bistree.chem.kroliki", Instant.parse("2026-12-13T10:00:00Z"))
-                .withOriginalTitle(Optional.of("Быстрее, чем кролики"));
+                .withOriginalTitle(Optional.of("Старая крепость"));
 
         assertEquals("3rd Rock from the Sun", english.displayTitle());
-        assertEquals("Быстрее, чем кролики (Faster Than Rabbits)", russian.displayTitle());
+        assertEquals("Старая крепость (The Old Fortress)", russian.displayTitle());
         assertEquals("Hercules", english.withOriginalTitle(Optional.of("Hercules")).originalTitle()
                 .orElse("Hercules"));
         assertTrue(english.withOriginalTitle(Optional.of("3rd Rock from the Sun")).originalTitle().isEmpty());

@@ -136,7 +136,7 @@ final class EpisodeGuide {
     }
 
     /**
-     * The episode a number counting from the series' first names, as "Interny
+     * The episode a number counting from the series' first names, as "Ordinatory
      * 121" does: its season worked out from how many episodes each has. Only
      * a number past the first season counts so: a smaller one is as likely
      * an episode of a season of its own.

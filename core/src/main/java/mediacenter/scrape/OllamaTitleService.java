@@ -116,17 +116,20 @@ public final class OllamaTitleService {
     /** The reply's body, counted, or empty with the reason logged. */
     private Optional<String> send(String prompt, String subject, Duration timeout, String otherwise) {
         try {
-            HttpRequest.Builder request = HttpRequest.newBuilder()
-                    .uri(URI.create(endpoint + "/api/chat"))
-                    .timeout(timeout)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            Json.write(requestBody(prompt)), StandardCharsets.UTF_8));
-            apiKey.ifPresent(key -> request.header("Authorization", "Bearer " + key));
-
-            HttpResponse<String> response = client.send(
-                    request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            int status = response.statusCode();
+            HttpResponse<String> response;
+            do {
+                HttpRequest.Builder request = HttpRequest.newBuilder()
+                        .uri(URI.create(endpoint + "/api/chat"))
+                        .timeout(timeout)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                Json.write(requestBody(prompt)), StandardCharsets.UTF_8));
+                apiKey.ifPresent(key -> request.header("Authorization", "Bearer " + key));
+                response = client.send(
+                        request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            } while (Reasoning.refused(model, response.statusCode(), response.body()));
+            HttpResponse<String> answered = response;
+            int status = answered.statusCode();
             if (status == 401 || status == 403) {
                 // Worth a warning and the server's own words: the hosted
                 // service turns away anything but an API key made on its
@@ -134,16 +137,16 @@ public final class OllamaTitleService {
                 LOG.log(Level.WARNING, () -> "Ollama refused the credential (HTTP " + status
                         + ") — check the Ollama API key in Settings; the hosted service needs "
                         + "an API key from ollama.com/settings/keys. Server said: "
-                        + briefBody(response.body()));
+                        + briefBody(answered.body()));
                 return Optional.empty();
             }
             if (status != 200) {
                 LOG.log(Level.INFO, () -> "Ollama answered HTTP " + status
-                        + " for \"" + subject + "\": " + briefBody(response.body()));
+                        + " for \"" + subject + "\": " + briefBody(answered.body()));
                 return Optional.empty();
             }
-            count(usage, model, response.body());
-            return Optional.of(response.body());
+            count(usage, model, answered.body());
+            return Optional.of(answered.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Optional.empty();
@@ -166,6 +169,7 @@ public final class OllamaTitleService {
         body.put("model", new JsonString(model));
         body.put("messages", new JsonArray(List.of(new JsonObject(message))));
         body.put("stream", new JsonBoolean(false));
+        Reasoning.limit(body, model);
         // Constrains the reply to be JSON at all; the prompt says which JSON.
         body.put("format", new JsonString("json"));
         body.put("options", new JsonObject(Map.of("temperature", new JsonNumber(0))));
