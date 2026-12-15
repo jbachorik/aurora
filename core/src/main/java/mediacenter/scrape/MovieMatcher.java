@@ -36,6 +36,13 @@ public final class MovieMatcher {
     /** What agreeing — or disagreeing — on the year is worth. */
     static final double YEAR_WEIGHT = 0.15;
 
+    /**
+     * How far a candidate's year may be from the year the file's own name
+     * gives before it cannot be that film: a rip of a 1981 film is not a 2025
+     * film of the same name, however well the names agree.
+     */
+    static final int YEARS_APART_AT_MOST = 2;
+
     /** What the running time is worth: a witness, not the verdict. */
     static final double RUNTIME_WEIGHT = 0.1;
 
@@ -84,6 +91,9 @@ public final class MovieMatcher {
         if (title < MINIMUM_TITLE_SCORE) {
             return 0;
         }
+        if (!yearFits(evidence, candidate.movie())) {
+            return 0;
+        }
         double score = title;
         Optional<Integer> known = evidence.yearHint().or(() -> guess.flatMap(TitleGuess::year));
         if (known.isPresent() && candidate.movie().year().isPresent()) {
@@ -98,6 +108,13 @@ public final class MovieMatcher {
                     evidence.duration().get().toMinutes(), candidate.runtimeMinutes().get());
         }
         return score;
+    }
+
+    /** Whether the film could be the one the file's name dates, or the name gives no year to go by. */
+    static boolean yearFits(MovieEvidence evidence, TitleCandidate movie) {
+        Optional<Integer> named = evidence.yearHint();
+        return named.isEmpty() || movie.year().isEmpty()
+                || Math.abs(named.get() - movie.year().get()) <= YEARS_APART_AT_MOST;
     }
 
     /**

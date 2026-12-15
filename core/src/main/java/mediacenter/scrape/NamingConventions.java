@@ -29,7 +29,8 @@ public final class NamingConventions {
             - "Part 2" can also belong to a sequel's own title ("Harry Potter and the Deathly Hallows: Part 2").
             - A folder may gather an anthology of separate films, each file its own film with its own year.
             - Names may be transliterated Russian or Czech ("Charodei", "Mesto.vstrechi"): \
-            answer with the title the film is officially known by.
+            answer with the film's original title as released, in its own language and script \
+            ("Алиса в Стране чудес", not "Alisa v Strane Chudes"), which is how film databases list it.
             """;
 
     /** The series conventions in a sentence, for a short description of a folder. */
