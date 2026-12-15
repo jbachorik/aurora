@@ -343,7 +343,9 @@ Three steps, each falling back gracefully to the next:
    collection's old identification and poster are forgotten. On the
    server, a TV folder that holds films instead — one video, or videos that
    each carry a year, as in an anthology of films — has its films
-   identified as films. A
+   identified as films, and so does a folder of numbered shorts that each
+   carry their own year when no series fits them (old cartoon shorts that
+   the databases list as films, not as a series). A
    Movies folder must be the one-folder-per-film shape — exactly one video
    (a ripper's `sample.mkv` is ignored), no season folders, no episode tag —
    and yields the folder name, the file name, and the release year when

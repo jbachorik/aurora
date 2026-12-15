@@ -5,6 +5,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -388,19 +389,51 @@ public final class ScrapeService {
     }
 
     /**
-     * Whether a folder on a TV shelf holds films rather than a series: no
-     * series evidence, not one film already identified, and one video or
-     * videos that each carry a release year.
+     * Whether a folder on a TV shelf holds films rather than a series: not one
+     * film already identified, and either no series evidence and one video or
+     * videos that each carry a release year, or numbered videos that are
+     * shorts released one by one over the years, which the databases list as
+     * films, not as a series.
      */
     private boolean holdsFilms(Path folder) {
-        if (movieStore.exists(folder) || new SeriesEvidenceCollector().collect(folder).isPresent()) {
+        if (movieStore.exists(folder)) {
             return false;
         }
-        return holdsFilmNames(folder);
+        return new SeriesEvidenceCollector().collect(folder).isPresent()
+                ? holdsDatedShorts(folder)
+                : holdsFilmNames(folder);
     }
 
     /** The names alone: one video, or every video carrying a release year. */
     static boolean holdsFilmNames(Path folder) {
+        List<String> videos = videosIn(folder);
+        return videos.size() == 1 || (!videos.isEmpty()
+                && videos.stream().allMatch(name -> MovieEvidenceCollector.yearHintOf(name).isPresent()));
+    }
+
+    /**
+     * Numbered videos that each carry their own release year, and not all the
+     * same one: each a film of its own, though numbered like episodes. A
+     * series' episodes are dated, if at all, by the season, not one by one.
+     */
+    static boolean holdsDatedShorts(Path folder) {
+        List<String> videos = videosIn(folder);
+        if (videos.size() < 2) {
+            return false;
+        }
+        Set<Integer> years = new HashSet<>();
+        for (String name : videos) {
+            Optional<Integer> year = MovieEvidenceCollector.yearHintOf(name);
+            if (year.isEmpty()) {
+                return false;
+            }
+            years.add(year.get());
+        }
+        return years.size() > 1;
+    }
+
+    /** The folder's own videos, without samples and leftovers. */
+    private static List<String> videosIn(Path folder) {
         List<String> videos = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
             for (Path entry : stream) {
@@ -411,10 +444,9 @@ public final class ScrapeService {
                 }
             }
         } catch (IOException | RuntimeException e) {
-            return false;
+            return List.of();
         }
-        return videos.size() == 1 || (!videos.isEmpty()
-                && videos.stream().allMatch(name -> MovieEvidenceCollector.yearHintOf(name).isPresent()));
+        return videos;
     }
 
     /** One newly scraped subject — a folder, or one film's own video — paired with what was found. */
