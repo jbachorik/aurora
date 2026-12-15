@@ -14,9 +14,10 @@ import mediacenter.scrape.EpisodeTags;
  * The order videos are watched in.
  *
  * <p>A folder whose every video names its place, by a tag such as
- * {@code S01E02} or {@code 1x02}, a word such as "Episode 2", "díl 2" or
- * "1. díl", a leading "02 - ", or three digits such as "201" (season 2,
- * episode 1), is a run of episodes: it is ordered by season and episode,
+ * {@code S01E02} or {@code 1x02}, a word such as "Episode 2", "díl 2",
+ * "Tom 2" or "1. díl", a leading "02 - ", a "- 001 -" between dashes, three
+ * digits such as "201" (season 2, episode 1), or a bare "S07" with no
+ * episode after it, is a run of episodes: it is ordered by season and episode,
  * and one finished episode leads to the next. Anything else is ordered by
  * name, with the numbers in names compared as numbers, so that "Part 9" comes
  * before "Part 10" and "Season 2" before "Season 10".
@@ -37,13 +38,28 @@ public final class EpisodeOrder {
     private static final Pattern EPISODE_WORD = Pattern.compile(
             "(?iu)(?:(?<![\\p{L}\\p{N}])(?:season|series|serie|saison|staffel|řada|rada|sezóna|sezona|séria|seria)"
                     + "\\.?[\\s._-]*(\\d{1,2})[\\s._,-]*)?"
-                    + "(?<![\\p{L}\\p{N}])(?:episode|episoda|epizoda|epizóda|ep|díl|dil|folge)"
+                    + "(?<![\\p{L}\\p{N}])(?:episode|episoda|epizoda|epizóda|ep|díl|dil|folge|vypusk|выпуск|tom|том)"
                     + "\\.?[\\s._#-]*(\\d{1,3})(?!\\p{N})");
 
     /** The number before the word: "1. díl", "(01.serija)", "3. Folge". */
     private static final Pattern NUMBER_THEN_WORD = Pattern.compile(
             "(?iu)(?<![\\p{L}\\p{N}])(\\d{1,3})\\s*[._-]?\\s*(?:díl|dil|epizoda|epizóda|episoda"
                     + "|serija|seriya|серия|folge|episode)(?![\\p{L}])");
+
+    /**
+     * "Tom And Rex - 001 - First Chase": a number between dashes,
+     * read as an episode when it cannot be "season, episode" in three digits —
+     * two digits or fewer, or three with a leading zero.
+     */
+    private static final Pattern BETWEEN_DASHES = Pattern.compile(
+            "(?<=\\s-\\s)(\\d{1,2}|0\\d{2})(?=\\s-\\s)");
+
+    /**
+     * "Lesnye.druzya.S07.1969-1986": a bare S and a number, no episode after it,
+     * which a good many Russian rips use for the episode ("serija"). The
+     * loosest reading of all, so it counts only where every video has a place.
+     */
+    private static final Pattern BARE_S = Pattern.compile("(?i)(?<![\\p{L}\\p{N}])s(\\d{1,2})(?![\\p{L}\\p{N}])");
 
     /** "Show 201 Title": season 2, episode 1, in three digits standing alone. */
     private static final Pattern THREE_DIGITS = Pattern.compile("(?<![\\p{L}\\p{N}])([1-9])(\\d{2})(?![\\p{L}\\p{N}])");
@@ -75,10 +91,18 @@ public final class EpisodeOrder {
         if (prefix.isPresent()) {
             return Optional.of(new Position(1, prefix.get()));
         }
-        // Last, being the loosest: it counts only where every video has a place.
+        Matcher dashed = BETWEEN_DASHES.matcher(fileName);
+        if (dashed.find()) {
+            return Optional.of(new Position(1, Integer.parseInt(dashed.group(1))));
+        }
+        // The loosest last: they count only where every video has a place.
         Matcher digits = THREE_DIGITS.matcher(fileName);
         if (digits.find()) {
             return Optional.of(new Position(Integer.parseInt(digits.group(1)), Integer.parseInt(digits.group(2))));
+        }
+        Matcher bare = BARE_S.matcher(fileName);
+        if (bare.find()) {
+            return Optional.of(new Position(1, Integer.parseInt(bare.group(1))));
         }
         return Optional.empty();
     }

@@ -28,6 +28,22 @@ class EpisodeOrderTest {
         assertEquals(position(1, 2), EpisodeOrder.position("Ordinatory.(02.serija).2010.XviD.DVDRip.avi"));
         assertEquals(position(1, 3), EpisodeOrder.position("Krkonoše 3. díl.mp4"));
         assertEquals(position(2, 1), EpisodeOrder.position("Aardvark Lane 201 The Visitor (09-17-65).avi"));
+        assertEquals(position(1, 1), EpisodeOrder.position("Tom And Rex - 001 - First Chase (1940).avi"));
+        assertEquals(position(1, 45), EpisodeOrder.position("Tom And Rex - 045 - Rex_s Diary (1949).avi"));
+        assertEquals(position(1, 7), EpisodeOrder.position("Show - 07 - Title.mkv"));
+        // Three digits between dashes without a leading zero stay season and episode.
+        assertEquals(position(1, 2), EpisodeOrder.position("Orbit Street - 102 - Title.mkv"));
+        assertEquals(position(3, 12), EpisodeOrder.position("Orbit Street - 312 - Title.mkv"));
+        assertEquals(position(1, 3), EpisodeOrder.position(
+                "Volshebny.les.Tom.3.Kamen.(Rus).Group.avi"));
+        assertEquals(position(1, 7), EpisodeOrder.position("Lesnye.druzya.S07.1969-1986.RUS.BDRip.XviD.AC3.-GROUP.avi"));
+        assertEquals(position(1, 4), EpisodeOrder.position("Lesnye.druzya.vypusk.4.avi"));
+    }
+
+    @Test
+    @DisplayName("Tom of Tom and Rex is a name, not a volume")
+    void tomIsAName() {
+        assertEquals(Optional.empty(), EpisodeOrder.position("Tom And Rex - First Chase.avi"));
     }
 
     @Test

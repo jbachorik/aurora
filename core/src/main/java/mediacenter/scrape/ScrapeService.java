@@ -1,6 +1,10 @@
 package mediacenter.scrape;
 
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -15,6 +19,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import mediacenter.config.ScraperSettings;
+import mediacenter.media.VideoFiles;
 
 /**
  * Queues folder scrapes behind browsing, one at a time.
@@ -69,6 +74,9 @@ public final class ScrapeService {
 
     /** Identified series folders whose shape was looked at this run. */
     private final Set<Path> shapeChecked = ConcurrentHashMap.newKeySet();
+
+    /** Whether a folder on a TV shelf that holds films rather than a series has them identified as films. */
+    private volatile boolean filmsOnSeriesShelves;
 
     /** Shelves already tidied this run; a tidy that moved nothing needs no second look. */
     private final Set<Path> organized = ConcurrentHashMap.newKeySet();
@@ -181,6 +189,16 @@ public final class ScrapeService {
     /** Registers the one interested party, replacing the previous one. */
     public void setOnScraped(BiConsumer<Path, ScrapedMetadata> listener) {
         this.onScraped = listener == null ? (folder, metadata) -> { } : listener;
+    }
+
+    /**
+     * Has a folder on a TV shelf that is no series, but holds films — one
+     * video, or videos that each carry a release year — identified as films,
+     * kept in the movie store. Off unless asked for: the media center keeps
+     * what it learns beside the media and shows no films on a TV shelf.
+     */
+    public void identifyFilmsOnSeriesShelves() {
+        this.filmsOnSeriesShelves = true;
     }
 
     /** Registers who hears about a tidied shelf, replacing the previous one. */
@@ -313,7 +331,11 @@ public final class ScrapeService {
                 // own question, since it alone knows which of them are done.
                 return;
             }
-            for (Scraped one : scrape(folder, kind, current)) {
+            List<Scraped> found = scrape(folder, kind, current);
+            if (found.isEmpty() && kind == Kind.SERIES && filmsOnSeriesShelves && holdsFilms(folder)) {
+                found = scrape(folder, Kind.MOVIE, current);
+            }
+            for (Scraped one : found) {
                 BiConsumer<Path, ScrapedMetadata> listener = onScraped;
                 notificationExecutor.execute(() -> listener.accept(one.subject(), one.metadata()));
             }
@@ -363,6 +385,36 @@ public final class ScrapeService {
                 .filter(SeriesShape::inQuestion)
                 .map(evidence -> SeriesShape.isCollection(evidence, referee.get()))
                 .orElse(false);
+    }
+
+    /**
+     * Whether a folder on a TV shelf holds films rather than a series: no
+     * series evidence, not one film already identified, and one video or
+     * videos that each carry a release year.
+     */
+    private boolean holdsFilms(Path folder) {
+        if (movieStore.exists(folder) || new SeriesEvidenceCollector().collect(folder).isPresent()) {
+            return false;
+        }
+        return holdsFilmNames(folder);
+    }
+
+    /** The names alone: one video, or every video carrying a release year. */
+    static boolean holdsFilmNames(Path folder) {
+        List<String> videos = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
+            for (Path entry : stream) {
+                String name = entry.getFileName().toString();
+                if (VideoFiles.isVideoFileName(name) && !VideoFiles.isJunk(name)
+                        && !MovieEvidenceCollector.isSample(name) && Files.isRegularFile(entry)) {
+                    videos.add(name);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        return videos.size() == 1 || (!videos.isEmpty()
+                && videos.stream().allMatch(name -> MovieEvidenceCollector.yearHintOf(name).isPresent()));
     }
 
     /** One newly scraped subject — a folder, or one film's own video — paired with what was found. */
