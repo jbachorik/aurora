@@ -105,6 +105,11 @@ public final class SeriesScraper {
             return Optional.empty();
         }
         SeriesEvidence evidence = collected.get();
+        if (SeriesShape.isCollection(evidence, referee)) {
+            LOG.log(Level.INFO, () -> "\"" + evidence.folderName() + "\" groups other titles; it is not a series");
+            forgetUnlessCorrected(store, seriesFolder);
+            return Optional.empty();
+        }
 
         Optional<TitleGuess> guess = titleService.flatMap(service -> service.guessTitle(evidence));
         guess.ifPresent(titleGuess -> LOG.log(Level.FINE, () -> "Ollama reads \"" + evidence.folderName()
@@ -171,6 +176,19 @@ public final class SeriesScraper {
         LOG.log(Level.INFO, () -> "Identified \"" + evidence.folderName() + "\" as \""
                 + series.name() + "\" (" + provider.name() + " " + series.id() + ")");
         return Optional.of(metadata);
+    }
+
+    /**
+     * Drops what an earlier scrape recorded for a folder now known not to be
+     * a series, unless somebody corrected the record by hand since.
+     */
+    static void forgetUnlessCorrected(ScrapedMetadataStore store, Path folder) {
+        store.load(folder)
+                .filter(onRecord -> !store.handEditedSince(folder, onRecord))
+                .ifPresent(onRecord -> {
+                    store.forget(folder);
+                    LOG.log(Level.INFO, () -> "Forgot \"" + onRecord.title() + "\" for " + folder);
+                });
     }
 
     /** The first video in the folder or one of its season folders, for a look at it. */

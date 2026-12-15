@@ -88,7 +88,7 @@ final class Identifier {
         if (episode.isPresent()) {
             String title = spaced(FROM_EPISODE_TAG.matcher(base).replaceFirst(""));
             if (title.isBlank()) {
-                // "S01E02.mkv" inside "The.Simpsons.S01.720p": the folder names the series.
+                // "S01E02.mkv" inside "The.Lamplighters.S01.720p": the folder names the series.
                 title = folderName.map(Identifier::roughSeriesTitle).orElse("");
             }
             if (!title.isBlank()) {

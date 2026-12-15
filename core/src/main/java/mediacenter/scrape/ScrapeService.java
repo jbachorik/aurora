@@ -67,6 +67,9 @@ public final class ScrapeService {
 
     private final Set<Path> attempted = ConcurrentHashMap.newKeySet();
 
+    /** Identified series folders whose shape was looked at this run. */
+    private final Set<Path> shapeChecked = ConcurrentHashMap.newKeySet();
+
     /** Shelves already tidied this run; a tidy that moved nothing needs no second look. */
     private final Set<Path> organized = ConcurrentHashMap.newKeySet();
 
@@ -259,7 +262,7 @@ public final class ScrapeService {
         Path parent = folder.getParent();
         if (parent != null && SeriesEvidenceCollector.seasonWithin(folderName.toString()).isPresent()
                 && seriesStore.exists(parent)) {
-            // "01 Interny.(1.sezon)" inside the identified "Interny" is its season.
+            // "01 Ordinatory.(1.sezon)" inside the identified "Ordinatory" is its season.
             return;
         }
         if (!settings.get().readyToScrape()) {
@@ -297,6 +300,10 @@ public final class ScrapeService {
                 return;
             }
             if (kind == Kind.SERIES) {
+                if (seriesStore.exists(folder) && heldWronglyAsSeries(folder)) {
+                    SeriesScraper.forgetUnlessCorrected(seriesStore, folder);
+                    return;
+                }
                 if (seriesStore.exists(folder) && !seriesNeedsAnotherLook(folder)) {
                     return;
                 }
@@ -339,6 +346,22 @@ public final class ScrapeService {
         return new SeriesEvidenceCollector().collect(folder)
                 .map(SeriesEvidence::totalEpisodes)
                 .map(onDisk -> !onDisk.equals(onRecord.get().diskEpisodeCount().get()))
+                .orElse(false);
+    }
+
+    /**
+     * Whether a folder identified as a series is, looked at again, a
+     * collection of other titles; an identification made before collections
+     * were told apart may have named it after one of them. Asked once per
+     * folder and run.
+     */
+    private boolean heldWronglyAsSeries(Path folder) {
+        if (!shapeChecked.add(folder)) {
+            return false;
+        }
+        return new SeriesEvidenceCollector().collect(folder)
+                .filter(SeriesShape::inQuestion)
+                .map(evidence -> SeriesShape.isCollection(evidence, referee.get()))
                 .orElse(false);
     }
 

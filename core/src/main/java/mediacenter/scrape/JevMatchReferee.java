@@ -42,6 +42,9 @@ public final class JevMatchReferee implements MatchReferee {
     static final int MAX_CANDIDATES = 5;
 
     private static final String NONE = "none";
+    private static final String SHAPE = "shape";
+    private static final String ONE_SERIES = "series";
+    private static final String COLLECTION = "collection";
     private static final int OVERVIEW_CHARACTERS = 240;
     private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(30);
 
@@ -74,6 +77,17 @@ public final class JevMatchReferee implements MatchReferee {
         if (asked.isEmpty()) {
             return Optional.empty();
         }
+        return ask(requestBody(kind, evidence, asked)).flatMap(answer -> pick(answer, asked, threshold));
+    }
+
+    @Override
+    public Optional<Boolean> isOneSeries(String evidence) {
+        return ask(shapeRequestBody(evidence)).flatMap(answer -> shape(answer, threshold));
+    }
+
+    /** Sends one question, returning the answer's body when the service gave one. */
+    private Optional<String> ask(JsonObject body) {
+        String sent = Json.write(body);
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint + "/api/v1/decisions"))
@@ -81,10 +95,8 @@ public final class JevMatchReferee implements MatchReferee {
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            Json.write(requestBody(kind, evidence, asked)), StandardCharsets.UTF_8))
+                    .POST(HttpRequest.BodyPublishers.ofString(sent, StandardCharsets.UTF_8))
                     .build();
-            String sent = Json.write(requestBody(kind, evidence, asked));
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() != 200) {
                 LOG.log(response.statusCode() == 401 || response.statusCode() == 403 ? Level.WARNING : Level.INFO,
@@ -93,7 +105,7 @@ public final class JevMatchReferee implements MatchReferee {
                 return Optional.empty();
             }
             count(usage, model, sent, response.body());
-            return pick(response.body(), asked, threshold);
+            return Optional.of(response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Optional.empty();
@@ -141,6 +153,50 @@ public final class JevMatchReferee implements MatchReferee {
         return new JsonObject(body);
     }
 
+    /** The question whether a folder is one series or a collection of titles. */
+    JsonObject shapeRequestBody(String evidence) {
+        Map<String, JsonValue> criteria = new LinkedHashMap<>();
+        criteria.put(ONE_SERIES, new JsonString(
+                "One series: the folders inside are its seasons, parts, specials or extras"));
+        criteria.put(COLLECTION, new JsonString(
+                "A collection: the folders inside are different series or films, grouped together"));
+        Map<String, JsonValue> question = new LinkedHashMap<>();
+        question.put("type", new JsonString("choice"));
+        question.put("instructions", new JsonString("Is this folder one series, or a collection of different "
+                + "titles? A folder named after a genre, a studio, a person or a group of shows is a collection; "
+                + "a folder whose folders are all the same show's seasons is one series."));
+        question.put("criteria", new JsonObject(criteria));
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("model", new JsonString(model));
+        body.put("state", new JsonString(evidence));
+        body.put("questions", new JsonObject(Map.of(SHAPE, new JsonObject(question))));
+        return new JsonObject(body);
+    }
+
+    /** True for one series, false for a collection, when the answer is sure enough of either. */
+    static Optional<Boolean> shape(String responseBody, double threshold) {
+        try {
+            Optional<JsonObject> answer = object(Json.parseObject(responseBody), "answers")
+                    .flatMap(answers -> object(answers, SHAPE));
+            Optional<String> choice = answer.flatMap(found -> found.string("choice"))
+                    .filter(found -> found.equals(ONE_SERIES) || found.equals(COLLECTION));
+            if (choice.isEmpty() || probability(answer.get(), choice.get()) < threshold) {
+                return Optional.empty();
+            }
+            return Optional.of(choice.get().equals(ONE_SERIES));
+        } catch (JsonException e) {
+            LOG.log(Level.INFO, () -> "The decision model's answer could not be read: " + e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private static double probability(JsonObject answer, String choice) {
+        return object(answer, "probabilities")
+                .flatMap(probabilities -> probabilities.get(choice))
+                .map(value -> value instanceof JsonNumber(double number) ? number : 0.0)
+                .orElse(0.0);
+    }
+
     /** The candidate the answer gives at least the threshold of probability, if any. */
     static Optional<TitleCandidate> pick(String responseBody, List<TitleCandidate> candidates, double threshold) {
         try {
@@ -150,10 +206,7 @@ public final class JevMatchReferee implements MatchReferee {
             if (choice.isEmpty() || choice.get().equals(NONE)) {
                 return Optional.empty();
             }
-            double probability = answer.flatMap(found -> object(found, "probabilities"))
-                    .flatMap(probabilities -> probabilities.get(choice.get()))
-                    .map(value -> value instanceof JsonNumber(double number) ? number : 0.0)
-                    .orElse(0.0);
+            double probability = probability(answer.get(), choice.get());
             if (probability < threshold) {
                 LOG.log(Level.FINE, () -> "The decision model leaned to " + choice.get()
                         + " at only " + probability);

@@ -25,9 +25,9 @@ class EpisodeOrderTest {
         assertEquals(position(3, 1), EpisodeOrder.position("Řada 3 díl 1.mkv"));
         assertEquals(position(1, 12), EpisodeOrder.position("Folge 12.mp4"));
         assertEquals(position(1, 5), EpisodeOrder.position("05 - The Hound.avi"));
-        assertEquals(position(1, 2), EpisodeOrder.position("Interny.(02.serija).2010.XviD.DVDRip.avi"));
+        assertEquals(position(1, 2), EpisodeOrder.position("Ordinatory.(02.serija).2010.XviD.DVDRip.avi"));
         assertEquals(position(1, 3), EpisodeOrder.position("Krkonoše 3. díl.mp4"));
-        assertEquals(position(2, 1), EpisodeOrder.position("Addams Family 201 My Fair Cousin Itt (09-17-65).avi"));
+        assertEquals(position(2, 1), EpisodeOrder.position("Aardvark Lane 201 The Visitor (09-17-65).avi"));
     }
 
     @Test
@@ -54,12 +54,12 @@ class EpisodeOrderTest {
     @DisplayName("half of a two-part episode keeps the episode's own number")
     void partIsNotAnEpisode() {
         List<String> names = sorted(List.of(
-                "Addams Family 203 Morticia's Romance (part 2)(10-01-65).avi",
-                "Addams Family 202 Morticia's Romance (part 1)(09-24-65).avi",
-                "Addams Family 201 My Fair Cousin Itt (09-17-65).avi"));
-        assertEquals(List.of("Addams Family 201 My Fair Cousin Itt (09-17-65).avi",
-                "Addams Family 202 Morticia's Romance (part 1)(09-24-65).avi",
-                "Addams Family 203 Morticia's Romance (part 2)(10-01-65).avi"), names);
+                "Aardvark Lane 203 The Storm (part 2)(10-01-65).avi",
+                "Aardvark Lane 202 The Storm (part 1)(09-24-65).avi",
+                "Aardvark Lane 201 The Visitor (09-17-65).avi"));
+        assertEquals(List.of("Aardvark Lane 201 The Visitor (09-17-65).avi",
+                "Aardvark Lane 202 The Storm (part 1)(09-24-65).avi",
+                "Aardvark Lane 203 The Storm (part 2)(10-01-65).avi"), names);
         assertTrue(EpisodeOrder.isRun(names));
     }
 

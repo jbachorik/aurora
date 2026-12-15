@@ -71,7 +71,7 @@ class IngestorTest {
 
     @Test
     void aDryRunPrintsThePlanAndTouchesNothing() throws IOException {
-        Path episode = IngestFixture.touch(fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi"));
+        Path episode = IngestFixture.touch(fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi"));
         Path film = IngestFixture.touch(fixture.downloads.resolve("Ace.Ventura.1994/Ace.Ventura.1994.mkv"));
         IngestFixture.touch(fixture.downloads.resolve("Ace.Ventura.1994/Ace.Ventura.1994.srt"));
         List<String> before = everything();
@@ -91,18 +91,18 @@ class IngestorTest {
                 "  subtitles:   Ace.Ventura.1994.srt -> Ace.Ventura.1994.vtt",
                 "  original:    -> " + fixture.downloads.resolve("_ingested/Ace.Ventura.1994/Ace.Ventura.1994.mkv"),
                 episode.toString(),
-                "  identified:  series \"The Simpsons\" S01E04  [file name, not confirmed]",
+                "  identified:  series \"The Lamplighters\" S01E04  [file name, not confirmed]",
                 "  destination: "
-                        + library.resolve("Series/Animakoseries/The Simpsons/Season 01/The.Simpsons.S01E04.DVDRip.mp4")
-                        + "  (existing series folder \"The Simpsons\")",
+                        + library.resolve("Series/Animation/The Lamplighters/Season 01/The.Lamplighters.S01E04.DVDRip.mp4")
+                        + "  (existing series folder \"The Lamplighters\")",
                 "  conversion:  transcode: video mpeg4 -> h264 (QuickSync), audio mp3 -> aac, 0:20:00",
-                "  original:    -> " + fixture.downloads.resolve("_ingested/The.Simpsons.S01E04.DVDRip.avi"),
+                "  original:    -> " + fixture.downloads.resolve("_ingested/The.Lamplighters.S01E04.DVDRip.avi"),
                 ""), output());
     }
 
     @Test
     void aRunFilesTheConvertedFileAndPutsTheOriginalAside() throws IOException {
-        IngestFixture.touch(fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi"));
+        IngestFixture.touch(fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi"));
         IngestFixture.touch(fixture.downloads.resolve("Ace.Ventura.1994/Ace.Ventura.1994.mkv"));
         IngestFixture.touch(fixture.downloads.resolve("Ace.Ventura.1994/Ace.Ventura.1994.en.srt"));
         IngestFixture.touch(fixture.downloads.resolve("Unclear.Thing.mkv"));
@@ -113,13 +113,13 @@ class IngestorTest {
         assertEquals(List.of(
                 "downloads/_ingested/Ace.Ventura.1994/Ace.Ventura.1994.en.srt",
                 "downloads/_ingested/Ace.Ventura.1994/Ace.Ventura.1994.mkv",
-                "downloads/_ingested/The.Simpsons.S01E04.DVDRip.avi",
+                "downloads/_ingested/The.Lamplighters.S01E04.DVDRip.avi",
                 "downloads/_ingested/Unclear.Thing.mkv",
                 "state/ledger.json",
                 "video/Movies/Comedy/Ace.Ventura.1994.en.vtt",
                 "video/Movies/Comedy/Ace.Ventura.1994.mp4",
-                "video/Series/Addams Family 2/Addams Family 201.avi",
-                "video/Series/Animakoseries/The Simpsons/Season 01/The.Simpsons.S01E04.DVDRip.mp4",
+                "video/Series/Aardvark Lane 2/Aardvark Lane 201.avi",
+                "video/Series/Animation/The Lamplighters/Season 01/The.Lamplighters.S01E04.DVDRip.mp4",
                 "video/_inbox/Unclear.Thing.mp4"), everything());
         assertEquals("converted", Files.readString(fixture.library.resolve("Movies/Comedy/Ace.Ventura.1994.mp4")));
         assertEquals("original Ace.Ventura.1994.mkv", Files.readString(
@@ -131,14 +131,14 @@ class IngestorTest {
 
     @Test
     void nothingIsIngestedTwice() throws IOException {
-        IngestFixture.touch(fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi"));
+        IngestFixture.touch(fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi"));
         ingestor(false).ingestWatchedFolders();
         List<String> after = everything();
         int commands = tools.commands.size();
 
         // The same download turns up again under its old name: the ledger knows it.
-        Files.move(fixture.downloads.resolve("_ingested/The.Simpsons.S01E04.DVDRip.avi"),
-                fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi"));
+        Files.move(fixture.downloads.resolve("_ingested/The.Lamplighters.S01E04.DVDRip.avi"),
+                fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi"));
         Summary again = ingestor(false).ingestWatchedFolders();
 
         assertEquals(new Summary(0, 0, 0, 1, 0), again);
@@ -149,15 +149,15 @@ class IngestorTest {
 
     @Test
     void theLedgerSurvivesBeingWrittenAndRead() throws IOException {
-        IngestFixture.touch(fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi"));
+        IngestFixture.touch(fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi"));
         ingestor(false).ingestWatchedFolders();
 
         Ledger.Entry entry = Ledger.open(fixture.ledgerFile()).entries().getFirst();
 
-        assertEquals(fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi"), entry.source());
+        assertEquals(fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi"), entry.source());
         assertEquals(Ledger.Status.DONE, entry.status());
         assertEquals(Optional.of(fixture.library.resolve(
-                "Series/Animakoseries/The Simpsons/Season 01/The.Simpsons.S01E04.DVDRip.mp4")), entry.destination());
+                "Series/Animation/The Lamplighters/Season 01/The.Lamplighters.S01E04.DVDRip.mp4")), entry.destination());
         assertFalse(entry.originalPending());
         assertEquals(IngestFixture.NOW, entry.at());
     }
@@ -197,42 +197,42 @@ class IngestorTest {
 
     @Test
     void anOriginalThatCannotBeMovedIsOwedAndMovedLater() throws IOException {
-        IngestFixture.touch(fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi"));
+        IngestFixture.touch(fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi"));
         // Something is in the way of the move, as a lock would be.
-        Path blocker = IngestFixture.touch(fixture.downloads.resolve("_ingested/The.Simpsons.S01E04.DVDRip.avi"));
+        Path blocker = IngestFixture.touch(fixture.downloads.resolve("_ingested/The.Lamplighters.S01E04.DVDRip.avi"));
 
         ingestor(false).ingestWatchedFolders();
 
         Ledger.Entry owed = Ledger.open(fixture.ledgerFile()).entries().getFirst();
         assertTrue(owed.originalPending());
-        assertTrue(Files.exists(fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi")));
-        assertEquals("original The.Simpsons.S01E04.DVDRip.avi", Files.readString(blocker), "nothing is overwritten");
+        assertTrue(Files.exists(fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi")));
+        assertEquals("original The.Lamplighters.S01E04.DVDRip.avi", Files.readString(blocker), "nothing is overwritten");
 
         Files.move(blocker, temp.resolve("out-of-the-way.avi"));
         ingestor(false).ingestWatchedFolders();
 
         assertFalse(Ledger.open(fixture.ledgerFile()).entries().getFirst().originalPending());
         assertTrue(Files.exists(blocker));
-        assertFalse(Files.exists(fixture.downloads.resolve("The.Simpsons.S01E04.DVDRip.avi")));
+        assertFalse(Files.exists(fixture.downloads.resolve("The.Lamplighters.S01E04.DVDRip.avi")));
         assertEquals(1, tools.commands.size(), "the film is not converted again for it");
     }
 
     @Test
     void anExistingDestinationIsLeftAlone() throws IOException {
-        IngestFixture.touch(fixture.downloads.resolve("The.Simpsons.S01E04.avi"));
+        IngestFixture.touch(fixture.downloads.resolve("The.Lamplighters.S01E04.avi"));
         Path existing = IngestFixture.touch(
-                fixture.library.resolve("Series/Animakoseries/The Simpsons/Season 01/The.Simpsons.S01E04.mp4"));
+                fixture.library.resolve("Series/Animation/The Lamplighters/Season 01/The.Lamplighters.S01E04.mp4"));
 
         Summary summary = ingestor(false).ingestWatchedFolders();
 
         assertEquals(new Summary(0, 0, 0, 1, 0), summary);
-        assertEquals("original The.Simpsons.S01E04.mp4", Files.readString(existing));
-        assertTrue(Files.exists(fixture.downloads.resolve("The.Simpsons.S01E04.avi")));
+        assertEquals("original The.Lamplighters.S01E04.mp4", Files.readString(existing));
+        assertTrue(Files.exists(fixture.downloads.resolve("The.Lamplighters.S01E04.avi")));
     }
 
     @Test
     void aDamagedSourceIsFiledAndMarkedPartial() throws IOException {
-        IngestFixture.touch(fixture.downloads.resolve("The.Simpsons.S01E04.avi"));
+        IngestFixture.touch(fixture.downloads.resolve("The.Lamplighters.S01E04.avi"));
         tools.firstExit = 1;
         tools.tolerantDuration = tools.sourceDuration.multipliedBy(9).dividedBy(10);
 
@@ -244,7 +244,7 @@ class IngestorTest {
 
     @Test
     void aSourceThatWillNotConvertStaysWhereItIsAndIsTriedOnlySoOften() throws IOException {
-        Path source = IngestFixture.touch(fixture.downloads.resolve("The.Simpsons.S01E04.avi"));
+        Path source = IngestFixture.touch(fixture.downloads.resolve("The.Lamplighters.S01E04.avi"));
         tools.firstExit = 1;
         tools.tolerantDuration = tools.sourceDuration.dividedBy(2);
 
@@ -254,8 +254,8 @@ class IngestorTest {
 
         assertTrue(Files.exists(source));
         assertEquals(Ledger.MAX_ATTEMPTS * 2, tools.commands.size());
-        assertEquals(List.of("downloads/The.Simpsons.S01E04.avi", "state/ledger.json",
-                "video/Series/Addams Family 2/Addams Family 201.avi"), everything(), "no work files are left behind");
+        assertEquals(List.of("downloads/The.Lamplighters.S01E04.avi", "state/ledger.json",
+                "video/Series/Aardvark Lane 2/Aardvark Lane 201.avi"), everything(), "no work files are left behind");
     }
 
     @Test
@@ -278,7 +278,7 @@ class IngestorTest {
                 "video/Movies/Comedy/BlowDry.mp4",
                 "video/Movies/Comedy/BlowDry.srt",
                 "video/Movies/Comedy/BlowDry.vtt",
-                "video/Series/Addams Family 2/Addams Family 201.avi",
+                "video/Series/Aardvark Lane 2/Aardvark Lane 201.avi",
                 "video/_originals/Movies/Comedy/BlowDry.avi"), everything());
         assertEquals("original BlowDry.avi",
                 Files.readString(fixture.library.resolve("_originals/Movies/Comedy/BlowDry.avi")));

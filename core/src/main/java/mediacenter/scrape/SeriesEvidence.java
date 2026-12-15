@@ -13,11 +13,23 @@ import java.util.TreeMap;
  * verbatim. The name seeds the title guess; the counts and samples are the
  * cross-check — a candidate series whose seasons cannot contain what is on
  * disk is not this series, however similar its title reads.
+ *
+ * <p>The folders inside are kept by name too: those read as seasons, and the
+ * others. A folder whose folders are mostly other titles is a shelf that
+ * groups series, not a series, whatever one of them happens to be called.
  */
 public record SeriesEvidence(
         String folderName,
         SortedMap<Integer, Integer> episodesPerSeason,
-        List<String> sampleEpisodeNames) {
+        List<String> sampleEpisodeNames,
+        List<String> seasonFolders,
+        List<String> otherFolders) {
+
+    /** Evidence with no folders inside: a flat folder of episodes. */
+    public SeriesEvidence(String folderName, SortedMap<Integer, Integer> episodesPerSeason,
+            List<String> sampleEpisodeNames) {
+        this(folderName, episodesPerSeason, sampleEpisodeNames, List.of(), List.of());
+    }
 
     public SeriesEvidence {
         if (folderName == null || folderName.isBlank()) {
@@ -26,6 +38,8 @@ public record SeriesEvidence(
         episodesPerSeason = Collections.unmodifiableSortedMap(
                 new TreeMap<>(episodesPerSeason == null ? new TreeMap<>() : episodesPerSeason));
         sampleEpisodeNames = sampleEpisodeNames == null ? List.of() : List.copyOf(sampleEpisodeNames);
+        seasonFolders = seasonFolders == null ? List.of() : List.copyOf(seasonFolders);
+        otherFolders = otherFolders == null ? List.of() : List.copyOf(otherFolders);
     }
 
     /** How many episodes the folder holds across all its seasons. */

@@ -18,9 +18,9 @@ import mediacenter.scrape.EpisodeTags;
  *
  * <p>Beyond the tags everyone reads ({@code S01E02}, {@code 1x02}, "Episode
  * 2"), a file in a season folder is read against that season's number:
- * "simpsons.1413" in "Season 14" is its 13th episode, as are "the.simpsons.14
+ * "lamplighters.1413" in "Season 14" is its 13th episode, as are "the.lamplighters.14
  * 13" and "S14 13". And a number that is no episode of its season may count
- * from the first episode of the series: "Interny.121" is the 121st.
+ * from the first episode of the series: "Ordinatory.121" is the 121st.
  */
 final class EpisodeReading {
 

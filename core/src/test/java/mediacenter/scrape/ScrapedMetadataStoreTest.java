@@ -36,12 +36,12 @@ class ScrapedMetadataStoreTest {
     void showsTheOriginalTitleFirst(@TempDir Path folder) {
         ScrapedMetadata english = new ScrapedMetadata("TMDB", 155, "3rd Rock from the Sun", Optional.of(1996),
                 Optional.empty(), Optional.empty(), "3rd Rock", Instant.parse("2026-12-13T10:00:00Z"));
-        ScrapedMetadata russian = new ScrapedMetadata("TMDB", 1, "Faster Than Rabbits", Optional.of(2014),
+        ScrapedMetadata russian = new ScrapedMetadata("TMDB", 1, "The Old Fortress", Optional.of(2014),
                 Optional.empty(), Optional.empty(), "Bistree.chem.kroliki", Instant.parse("2026-12-13T10:00:00Z"))
-                .withOriginalTitle(Optional.of("Быстрее, чем кролики"));
+                .withOriginalTitle(Optional.of("Старая крепость"));
 
         assertEquals("3rd Rock from the Sun", english.displayTitle());
-        assertEquals("Быстрее, чем кролики (Faster Than Rabbits)", russian.displayTitle());
+        assertEquals("Старая крепость (The Old Fortress)", russian.displayTitle());
         assertEquals("Hercules", english.withOriginalTitle(Optional.of("Hercules")).originalTitle()
                 .orElse("Hercules"));
         assertTrue(english.withOriginalTitle(Optional.of("3rd Rock from the Sun")).originalTitle().isEmpty());
@@ -49,6 +49,28 @@ class ScrapedMetadataStoreTest {
         ScrapedMetadataStore store = ScrapedMetadataStore.movies(ScrapeLocations.inFolder(folder.resolve("s")));
         assertTrue(store.save(folder, russian));
         assertEquals(Optional.of(russian), store.load(folder));
+    }
+
+    @Test
+    @DisplayName("a wrong identification is forgotten with its poster, unless it was corrected by hand")
+    void forgetsAWrongIdentification(@TempDir Path temp) throws IOException {
+        ScrapeLocations.InFolder locations = ScrapeLocations.inFolder(temp.resolve("state"));
+        ScrapedMetadataStore kept = ScrapedMetadataStore.series(locations);
+        Path shelf = Files.createDirectory(temp.resolve("Animated"));
+        ScrapedMetadata wrong = new ScrapedMetadata("TMDB", 1, "Lesnye druzya!", Optional.of(1969), Optional.empty(),
+                Optional.empty(), "Animated", Instant.now());
+        assertTrue(kept.save(shelf, wrong));
+        Files.writeString(locations.posterTarget(shelf, "jpg").orElseThrow(), "poster");
+
+        SeriesScraper.forgetUnlessCorrected(kept, shelf);
+
+        assertFalse(kept.exists(shelf));
+        assertTrue(locations.poster(shelf).isEmpty());
+
+        Path corrected = Files.createDirectory(temp.resolve("Corrected"));
+        assertTrue(kept.save(corrected, metadata()));
+        SeriesScraper.forgetUnlessCorrected(kept, corrected);
+        assertTrue(kept.exists(corrected));
     }
 
     @Test

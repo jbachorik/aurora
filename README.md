@@ -331,7 +331,15 @@ Three steps, each falling back gracefully to the next:
 
 1. **What is on disk.** A TV folder is read into evidence: episodes per
    season (from `Season 1`-style folders or from `S01E01` tags) and a few
-   episode file names; a folder with no episode structure is not a series. A
+   episode file names; a folder with no episode structure is not a series.
+   Nor is a folder that groups other titles — "Animated" holding
+   "Orbit Street", "The Lamplighters" and a "Lesnye.druzya.S01-16" whose name reads like
+   a season: when a folder holds two or more folders and not all of them
+   are seasons, the decision model (below) is asked whether it is one series
+   or a collection, and without a sure answer the folders are counted —
+   more that are not seasons than seasons make a collection. A folder
+   identified before this was asked is looked at again once per run, and a
+   collection's old identification and poster are forgotten. A
    Movies folder must be the one-folder-per-film shape — exactly one video
    (a ripper's `sample.mkv` is ignored), no season folders, no episode tag —
    and yields the folder name, the file name, and the release year when
@@ -920,6 +928,8 @@ opinion: TypeSafe's Jev decision model, through DefAPI's
 these" as an answer, and a pick counts only at 80 % probability or more. It
 is asked only after the matcher declined, so it adds matches and never
 overturns one.
+The same model is asked whether a TV folder with folders inside is one
+series or a collection of several, and its answer counts at the same 80 %.
 
 A name can belong to a cartoon and a live-action film alike — Disney's
 *Hercules* and the one with Dwayne Johnson. When the candidates a name could
