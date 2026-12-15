@@ -43,6 +43,14 @@ public final class MovieMatcher {
      */
     static final int YEARS_APART_AT_MOST = 2;
 
+    /**
+     * What a title earns when our name is the whole start of it ("Место
+     * встречи" for "Место встречи изменить нельзя"): enough to be weighed,
+     * not enough to win alone. Only a running time that fits lifts it past
+     * {@link #MINIMUM_SCORE}.
+     */
+    static final double SHORTENED_TITLE_SCORE = 0.7;
+
     /** What the running time is worth: a witness, not the verdict. */
     static final double RUNTIME_WEIGHT = 0.1;
 
@@ -94,6 +102,11 @@ public final class MovieMatcher {
         if (!yearFits(evidence, candidate.movie())) {
             return 0;
         }
+        // Nor is a 93-minute film the six hours of a miniseries cut into parts.
+        if (evidence.duration().isPresent() && candidate.runtimeMinutes().isPresent()
+                && !runtimeFits(evidence.duration().get().toMinutes(), candidate.runtimeMinutes().get())) {
+            return 0;
+        }
         double score = title;
         Optional<Integer> known = evidence.yearHint().or(() -> guess.flatMap(TitleGuess::year));
         if (known.isPresent() && candidate.movie().year().isPresent()) {
@@ -108,6 +121,11 @@ public final class MovieMatcher {
                     evidence.duration().get().toMinutes(), candidate.runtimeMinutes().get());
         }
         return score;
+    }
+
+    /** Whether a file of this length could be a film of that runtime at all: within half to double. */
+    static boolean runtimeFits(long fileMinutes, int officialMinutes) {
+        return officialMinutes <= 0 || (fileMinutes * 2 >= officialMinutes && fileMinutes <= officialMinutes * 2L);
     }
 
     /** Whether the film could be the one the file's name dates, or the name gives no year to go by. */
@@ -145,11 +163,24 @@ public final class MovieMatcher {
         for (String candidateName : namesOf(candidate)) {
             best = Math.max(best, SeriesMatcher.similarity(candidateName, evidence.folderName()));
             best = Math.max(best, SeriesMatcher.similarity(candidateName, fileBaseName));
+            if (startsWithWhole(candidateName, evidence.folderName())) {
+                best = Math.max(best, SHORTENED_TITLE_SCORE);
+            }
             if (guess.isPresent()) {
                 best = Math.max(best, SeriesMatcher.similarity(candidateName, guess.get().title()));
+                if (startsWithWhole(candidateName, guess.get().title())) {
+                    best = Math.max(best, SHORTENED_TITLE_SCORE);
+                }
             }
         }
         return best;
+    }
+
+    /** Whether the title begins with every word of the short name, and the short name has two words or more. */
+    static boolean startsWithWhole(String title, String shortName) {
+        String full = SeriesMatcher.normalize(title);
+        String start = SeriesMatcher.normalize(shortName);
+        return start.indexOf(' ') > 0 && full.startsWith(start + " ");
     }
 
     private static List<String> namesOf(TitleCandidate candidate) {
