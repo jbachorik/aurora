@@ -56,17 +56,17 @@ class DestinationRouterTest {
         List<String> series = tree.seriesFolders().stream().map(LibraryTree.SeriesFolder::name).toList();
         List<String> categories = tree.categories().stream().map(Category::label).toList();
 
-        assertEquals(List.of("Addams Family 2", "Futurama", "The Simpsons", "Friends", "MASH 4077"), series);
-        assertEquals(List.of("Series", "Series/Animakoseries", "Movies", "Movies/Action", "Movies/Animaky",
+        assertEquals(List.of("Aardvark Lane 2", "Orbit Street", "The Lamplighters", "Flatmates", "Medics 4077"), series);
+        assertEquals(List.of("Series", "Series/Animation", "Movies", "Movies/Action", "Movies/Animated",
                 "Movies/Comedy"), categories);
     }
 
     @Test
     void anEpisodeOfAShelvedSeriesGoesToItsSeasonWithoutAskingAnyone() {
-        Destination destination = route(routerAdvising("Movies/Comedy", 1), "the.simpsons.s01e03.720p.x264.mkv");
+        Destination destination = route(routerAdvising("Movies/Comedy", 1), "the.lamplighters.s01e03.720p.x264.mkv");
 
-        assertEquals(fixture.library.resolve("Series/Animakoseries/The Simpsons/Season 01")
-                .resolve("the.simpsons.s01e03.720p.x264.mp4"), destination.file());
+        assertEquals(fixture.library.resolve("Series/Animation/The Lamplighters/Season 01")
+                .resolve("the.lamplighters.s01e03.720p.x264.mp4"), destination.file());
         assertFalse(destination.inbox());
         assertTrue(asked.isEmpty(), "an existing series folder needs no model");
     }
@@ -75,19 +75,19 @@ class DestinationRouterTest {
     void aNewSeasonIsNamedLikeItsSiblings() {
         DestinationRouter router = routerAdvising("unused", 0);
 
-        assertEquals(fixture.library.resolve("Series/Friends/Season 7/Friends.S07E01.mp4"),
-                route(router, "Friends.S07E01.avi").file());
-        assertEquals(fixture.library.resolve("Series/MASH 4077/05/MASH.4077.S05E02.mp4"),
-                route(router, "MASH.4077.S05E02.avi").file());
-        assertEquals(fixture.library.resolve("Series/Animakoseries/The Simpsons/Season 12/Simpsons 12x04.mp4"),
-                route(router, "Simpsons 12x04.avi").file());
+        assertEquals(fixture.library.resolve("Series/Flatmates/Season 7/Flatmates.S07E01.mp4"),
+                route(router, "Flatmates.S07E01.avi").file());
+        assertEquals(fixture.library.resolve("Series/Medics 4077/05/Medics.4077.S05E02.mp4"),
+                route(router, "Medics.4077.S05E02.avi").file());
+        assertEquals(fixture.library.resolve("Series/Animation/The Lamplighters/Season 12/Lamplighters 12x04.mp4"),
+                route(router, "Lamplighters 12x04.avi").file());
     }
 
     @Test
     void aSeriesKeptFlatStaysFlat() {
-        Destination destination = route(routerAdvising("unused", 0), "Addams.Family.2.S02E05.avi");
+        Destination destination = route(routerAdvising("unused", 0), "Aardvark.Lane.2.S02E05.avi");
 
-        assertEquals(fixture.library.resolve("Series/Addams Family 2/Addams.Family.2.S02E05.mp4"),
+        assertEquals(fixture.library.resolve("Series/Aardvark Lane 2/Aardvark.Lane.2.S02E05.mp4"),
                 destination.file());
     }
 
@@ -96,7 +96,7 @@ class DestinationRouterTest {
         Destination destination = route(routerAdvising("Movies/Comedy", 0.9), "Ace.Ventura.1994.1080p.BluRay.mkv");
 
         assertEquals(fixture.library.resolve("Movies/Comedy/Ace.Ventura.1994.1080p.BluRay.mp4"), destination.file());
-        assertEquals(List.of(List.of("Movies", "Movies/Action", "Movies/Animaky", "Movies/Comedy")), asked,
+        assertEquals(List.of(List.of("Movies", "Movies/Action", "Movies/Animated", "Movies/Comedy")), asked,
                 "a film is offered the film categories only");
     }
 
@@ -122,7 +122,7 @@ class DestinationRouterTest {
         assertTrue(route(routerAdvising("camera/2024", 1), "Holiday.2024.mkv").inbox());
         assertTrue(route(routerAdvising("Movies/../../elsewhere", 1), "Holiday.2024.mkv").inbox());
         assertTrue(route(routerAdvising("Movies/_originals", 1), "Holiday.2024.mkv").inbox());
-        assertTrue(route(routerAdvising("Series/Animakoseries", 1), "Holiday.2024.mkv").inbox(),
+        assertTrue(route(routerAdvising("Series/Animation", 1), "Holiday.2024.mkv").inbox(),
                 "a film is not filed among the series");
     }
 
@@ -135,17 +135,17 @@ class DestinationRouterTest {
 
     @Test
     void aSeriesNewToTheLibraryGetsItsOwnFolderInTheChosenCategory() {
-        Destination destination = route(routerAdvising("Series/Animakoseries", 0.85), "Rick.and.Morty.S03E02.mkv");
+        Destination destination = route(routerAdvising("Series/Animation", 0.85), "Gus.and.Pip.S03E02.mkv");
 
         assertEquals(fixture.library.resolve(
-                "Series/Animakoseries/Rick and Morty/Season 03/Rick.and.Morty.S03E02.mp4"), destination.file());
+                "Series/Animation/Gus and Pip/Season 03/Gus.and.Pip.S03E02.mp4"), destination.file());
     }
 
     @Test
     void namesAreReadIntoTitlesYearsAndEpisodes() {
-        Identification episode = Identifier.fromName("S02E05.mkv", Optional.of("The.Simpsons.S02.720p.WEB"));
+        Identification episode = Identifier.fromName("S02E05.mkv", Optional.of("The.Lamplighters.S02.720p.WEB"));
         assertEquals(Identification.Kind.SERIES, episode.kind());
-        assertEquals("The Simpsons", episode.title());
+        assertEquals("The Lamplighters", episode.title());
         assertEquals(5, episode.episode().orElseThrow().episode());
 
         Identification film = named("Lock,.Stock.and.Two.Smoking.Barrels.1998.1080p.BluRay.x264.YIFY.mp4");

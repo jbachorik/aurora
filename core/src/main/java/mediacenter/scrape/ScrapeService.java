@@ -259,7 +259,7 @@ public final class ScrapeService {
         Path parent = folder.getParent();
         if (parent != null && SeriesEvidenceCollector.seasonWithin(folderName.toString()).isPresent()
                 && seriesStore.exists(parent)) {
-            // "01 Interny.(1.sezon)" inside the identified "Interny" is its season.
+            // "01 Ordinatory.(1.sezon)" inside the identified "Ordinatory" is its season.
             return;
         }
         if (!settings.get().readyToScrape()) {

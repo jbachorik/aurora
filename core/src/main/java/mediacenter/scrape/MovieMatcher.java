@@ -44,8 +44,8 @@ public final class MovieMatcher {
     static final int YEARS_APART_AT_MOST = 2;
 
     /**
-     * What a title earns when our name is the whole start of it ("Место
-     * встречи" for "Место встречи изменить нельзя"): enough to be weighed,
+     * What a title earns when our name is the whole start of it ("Старая
+     * крепость" for "Старая крепость на реке"): enough to be weighed,
      * not enough to win alone. Only a running time that fits lifts it past
      * {@link #MINIMUM_SCORE}.
      */

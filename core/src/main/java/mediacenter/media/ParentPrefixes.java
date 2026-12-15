@@ -20,7 +20,7 @@ import java.util.Locale;
  * separators and bracketing differ, the words do not. Whole words only:
  * {@code The Matrix} never bites into {@code The Matrixx}. Whatever separators
  * the echo leaves behind at the front are trimmed with it. "And" is not a
- * word here, so that {@code Tom & Jerry} claims {@code Tom And Jerry - 001},
+ * word here, so that {@code Cat & Mouse} claims {@code Cat And Mouse - 001},
  * and an apostrophe holds a word together, so that {@code It's Always Sunny}
  * claims {@code Its Always Sunny}.
  *
