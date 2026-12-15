@@ -179,6 +179,23 @@ public final class MovieScraper {
         }
     }
 
+    /**
+     * The first of two titles a guess joins with a full stop ("Алиса в Стране
+     * чудес. Алиса в Зазеркалье"), with the guess's year; empty when the
+     * guess reads as one title. Each side must be a title of its own, so the
+     * stop in "Mr. Deeds" or "Dr. No" does not split it.
+     */
+    static Optional<TitleGuess> firstOfTwo(TitleGuess guess) {
+        int stop = guess.title().indexOf(". ");
+        if (stop < 0) {
+            return Optional.empty();
+        }
+        String first = guess.title().substring(0, stop).strip();
+        String second = guess.title().substring(stop + 2).strip();
+        boolean titles = first.split("\\s+").length >= 2 && second.split("\\s+").length >= 2;
+        return titles ? Optional.of(new TitleGuess(first, guess.year())) : Optional.empty();
+    }
+
     private Optional<Identified> identifyOne(
             MovieEvidence evidence, Path movieFolder, Path videoFile, boolean sharedFolder) {
         Optional<TitleGuess> guess = titleService.flatMap(service -> service.guessMovieTitle(evidence));
@@ -190,10 +207,16 @@ public final class MovieScraper {
         String fallbackQuery = sharedFolder
                 ? DisplayNames.forFileName(evidence.videoFileName())
                 : DisplayNames.forDirectory(movieFolder);
-        List<TitleCandidate> found = guess
-                .map(titleGuess -> provider.searchMovies(titleGuess.title()))
-                .filter(results -> !results.isEmpty())
-                .orElseGet(() -> provider.searchMovies(fallbackQuery));
+        // A file holding a film and its sequel is read by the models as both
+        // titles at once, which no database lists: the first film is looked
+        // for as well.
+        Optional<TitleGuess> firstFilm = guess.flatMap(MovieScraper::firstOfTwo);
+        List<TitleCandidate> searched = new ArrayList<>();
+        guess.ifPresent(titleGuess -> searched.addAll(provider.searchMovies(titleGuess.title())));
+        firstFilm.ifPresent(titleGuess -> provider.searchMovies(titleGuess.title()).stream()
+                .filter(candidate -> searched.stream().noneMatch(known -> known.id() == candidate.id()))
+                .forEach(searched::add));
+        List<TitleCandidate> found = searched.isEmpty() ? provider.searchMovies(fallbackQuery) : searched;
         if (found.isEmpty()) {
             LOG.log(Level.INFO, () -> provider.name() + " has nothing for \"" + evidence.videoFileName() + "\"");
             return Optional.empty();
@@ -209,7 +232,8 @@ public final class MovieScraper {
         // A cartoon and a live-action film of the same name: a look at the file
         // says which kind it is, and the other kind is out of the running.
         found = AnimationCheck.narrow(found,
-                candidate -> MovieMatcher.titleScore(judged, guess, candidate) >= MovieMatcher.MINIMUM_TITLE_SCORE,
+                candidate -> MovieMatcher.titleScore(judged, guess, candidate) >= MovieMatcher.MINIMUM_TITLE_SCORE
+                        || MovieMatcher.titleScore(judged, firstFilm, candidate) >= MovieMatcher.MINIMUM_TITLE_SCORE,
                 () -> animation.flatMap(check -> check.isAnimated(videoFile)));
 
         // The runtime cross-check, where there is a file duration to check it
@@ -226,8 +250,16 @@ public final class MovieScraper {
         }
 
         Optional<TitleCandidate> match = MovieMatcher.pick(judged, guess, candidates);
+        if (match.isEmpty() && firstFilm.isPresent()) {
+            match = MovieMatcher.pick(judged, firstFilm, candidates);
+        }
         if (match.isEmpty() && referee.isPresent()) {
-            match = referee.get().choose("film", describe(evidence, guess), found);
+            // Nor may the decision model pick a film the name's year rules out.
+            List<TitleCandidate> possible = found.stream()
+                    .filter(candidate -> MovieMatcher.yearFits(evidence, candidate))
+                    .toList();
+            match = possible.isEmpty() ? Optional.empty()
+                    : referee.get().choose("film", describe(evidence, guess), possible);
             match.ifPresent(chosen -> LOG.log(Level.INFO, () -> "The decision model settled \""
                     + evidence.videoFileName() + "\" as \"" + chosen.name() + "\""));
         }

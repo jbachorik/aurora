@@ -131,6 +131,33 @@ class MovieMatcherTest {
     }
 
     @Test
+    @DisplayName("a film years away from the year in the file's name is not that film, however alike the names")
+    void aDistantYearRulesACandidateOut() {
+        TitleCandidate newAlisa = candidate(1506724, "Alisa", 2025);
+        assertEquals(Optional.empty(), MovieMatcher.pick(
+                evidence("alisa", "Alisa.V.Strane.Chudes.Alisa.V.Zazerkalie.1981-1982.Xvid.DVDRip.avi", 1982),
+                Optional.empty(),
+                plain(newAlisa)));
+
+        // A year apart is still the same film: premiere and release straddle a new year.
+        TitleCandidate knightsMove = candidate(314946, "Tri bogatyrya: Khod konem", 2015);
+        assertEquals(Optional.of(knightsMove), MovieMatcher.pick(
+                evidence("Tri bogatyrya", "Tri.bogatyrya.Khod.konem.2014.mkv", 2014),
+                Optional.empty(),
+                plain(knightsMove)));
+    }
+
+    @Test
+    @DisplayName("a guess joining a film and its sequel is also read as the first film")
+    void twoTitlesInOneGuess() {
+        assertEquals(Optional.of(new TitleGuess("Alisa v Strane Chudes", Optional.of(1981))),
+                MovieScraper.firstOfTwo(new TitleGuess("Alisa v Strane Chudes. Alisa v Zazerkalie", Optional.of(1981))));
+        assertEquals(Optional.empty(), MovieScraper.firstOfTwo(new TitleGuess("Mr. Deeds", Optional.of(2002))));
+        assertEquals(Optional.empty(), MovieScraper.firstOfTwo(new TitleGuess("Dr. No", Optional.of(1962))));
+        assertEquals(Optional.empty(), MovieScraper.firstOfTwo(new TitleGuess("Inception", Optional.empty())));
+    }
+
+    @Test
     @DisplayName("a title that is itself a year still matches as a title")
     void aTitleThatIsAYearStillMatches() {
         // The film "2012" came out in 2009. Its folder name never reads as a
