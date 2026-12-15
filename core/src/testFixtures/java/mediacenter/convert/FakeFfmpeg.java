@@ -117,13 +117,15 @@ public final class FakeFfmpeg implements Converter.Tools {
         long halfway = sourceDuration.toMillis() * 500;
         Files.writeString(directory.resolve(ConversionPlan.LIVE_PROGRESS),
                 "out_time_us=" + halfway + "\nprogress=continue\n", StandardCharsets.UTF_8);
+        // Segments before the playlist that names them, as ffmpeg writes them:
+        // a reader that sees the playlist finds every segment it lists.
+        Files.writeString(directory.resolve("init.mp4"), "init", StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve("seg00000.m4s"), "segment", StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve("seg00001.m4s"), "segment", StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(ConversionPlan.LIVE_PLAYLIST),
                 "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6.0,\nseg00000.m4s\n"
                         + "#EXTINF:6.0,\nseg00001.m4s\n",
                 StandardCharsets.UTF_8);
-        Files.writeString(directory.resolve("init.mp4"), "init", StandardCharsets.UTF_8);
-        Files.writeString(directory.resolve("seg00000.m4s"), "segment", StandardCharsets.UTF_8);
-        Files.writeString(directory.resolve("seg00001.m4s"), "segment", StandardCharsets.UTF_8);
         for (int i = 0; i < command.size() - 1; i++) {
             if (command.get(i).equals("webvtt")) {
                 Files.writeString(directory.resolve(command.get(i + 1)), "WEBVTT\n\n", StandardCharsets.UTF_8);
