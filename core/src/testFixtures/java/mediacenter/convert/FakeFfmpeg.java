@@ -43,6 +43,9 @@ public final class FakeFfmpeg implements Converter.Tools {
     /** When set, a live run waits for it before finishing, so a test can look at it mid-way. */
     public CountDownLatch holdLive;
 
+    /** The longest a live conversion is held, whatever the conversion's timeout. */
+    private static final Duration HOLD_AT_MOST = Duration.ofSeconds(30);
+
     private boolean lastWasTolerant;
     private int lastSourceAudioTracks = 1;
 
@@ -117,13 +120,15 @@ public final class FakeFfmpeg implements Converter.Tools {
         long halfway = sourceDuration.toMillis() * 500;
         Files.writeString(directory.resolve(ConversionPlan.LIVE_PROGRESS),
                 "out_time_us=" + halfway + "\nprogress=continue\n", StandardCharsets.UTF_8);
+        // Segments before the playlist that names them, as ffmpeg writes them:
+        // a reader that sees the playlist finds every segment it lists.
+        Files.writeString(directory.resolve("init.mp4"), "init", StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve("seg00000.m4s"), "segment", StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve("seg00001.m4s"), "segment", StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(ConversionPlan.LIVE_PLAYLIST),
                 "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6.0,\nseg00000.m4s\n"
                         + "#EXTINF:6.0,\nseg00001.m4s\n",
                 StandardCharsets.UTF_8);
-        Files.writeString(directory.resolve("init.mp4"), "init", StandardCharsets.UTF_8);
-        Files.writeString(directory.resolve("seg00000.m4s"), "segment", StandardCharsets.UTF_8);
-        Files.writeString(directory.resolve("seg00001.m4s"), "segment", StandardCharsets.UTF_8);
         for (int i = 0; i < command.size() - 1; i++) {
             if (command.get(i).equals("webvtt")) {
                 Files.writeString(directory.resolve(command.get(i + 1)), "WEBVTT\n\n", StandardCharsets.UTF_8);
@@ -131,7 +136,9 @@ public final class FakeFfmpeg implements Converter.Tools {
         }
         if (holdLive != null) {
             try {
-                if (!holdLive.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                // Never the conversion's own hours: a test that fails before
+                // letting go would otherwise hang the build until CI gives up.
+                if (!holdLive.await(Math.min(timeout.toMillis(), HOLD_AT_MOST.toMillis()), TimeUnit.MILLISECONDS)) {
                     return Optional.empty();
                 }
             } catch (InterruptedException e) {

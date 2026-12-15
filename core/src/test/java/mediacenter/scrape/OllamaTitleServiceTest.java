@@ -32,6 +32,8 @@ class OllamaTitleServiceTest {
         assertTrue(prompt.contains("season 2: 13 episodes"));
         assertTrue(prompt.contains("Breaking.Bad.S01E01.Pilot.mkv"));
         assertTrue(prompt.contains("\"title\""));
+        // The readings the code makes of names, told to the model too.
+        assertTrue(prompt.contains(NamingConventions.SERIES));
     }
 
     @Test
@@ -45,6 +47,7 @@ class OllamaTitleServiceTest {
         assertTrue(prompt.contains("Blade Runner 2049 (2017)"));
         assertTrue(prompt.contains("Blade.Runner.2049.2017.mkv"));
         assertTrue(prompt.contains("\"title\""));
+        assertTrue(prompt.contains(NamingConventions.FILMS));
     }
 
     @Test

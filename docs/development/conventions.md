@@ -75,6 +75,14 @@ disagrees with the code is a bug.
 - A change to how copies are made bumps `Photos.COPIES_VERSION`, so the old
   copies are made again.
 
+**Names and the models**
+
+- How names number episodes and cut films is read in code (`EpisodeOrder`,
+  `SeriesEvidenceCollector`, `MovieEvidenceCollector`) and told to the models
+  in `NamingConventions`. A reading added to one belongs in the other: a model
+  that does not know a bare `S07` in a Russian rip is episode 7 reads it as
+  season 7, and contradicts the evidence it is checked against.
+
 **Vision models**
 
 - Asked how far a photograph is turned, the model answered "90" for nearly

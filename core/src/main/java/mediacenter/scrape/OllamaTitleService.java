@@ -181,6 +181,7 @@ public final class OllamaTitleService {
         prompt.append("A media library folder holds one television series. ")
                 .append("Infer the series' official title from the folder name and its contents.\n")
                 .append("Folder name: ").append(evidence.folderName()).append('\n');
+        prompt.append(NamingConventions.SERIES);
         prompt.append("Episodes on disk:");
         evidence.episodesPerSeason().forEach((season, count) ->
                 prompt.append(" season ").append(season).append(": ").append(count).append(" episodes;"));
@@ -206,7 +207,8 @@ public final class OllamaTitleService {
         prompt.append("A media library folder holds one film. ")
                 .append("Infer the film's official title from the names below.\n")
                 .append("Folder name: ").append(evidence.folderName()).append('\n')
-                .append("Video file name: ").append(evidence.videoFileName()).append('\n');
+                .append("Video file name: ").append(evidence.videoFileName()).append('\n')
+                .append(NamingConventions.FILMS);
         prompt.append("Answer with JSON only, exactly {\"title\": string, \"year\": number or null} — ")
                 .append("the title as officially released, without quality tags or release-group noise, ")
                 .append("and the year of release if you are confident, else null. ")
