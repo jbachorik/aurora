@@ -80,8 +80,8 @@ state folder and can be closed.
 | `GET /art`, `GET /photo` | Posters and covers; a photograph's copy for the screen |
 | `POST /api/progress`, `POST /api/watched` | Resume points and watched marks |
 | `GET /api/photo-details`, `GET /api/music-details` | The details pane beside the list |
-| `GET /api/photos`, `/api/photo-search`, `/api/soundtrack` | Slideshows and their music |
-| `GET /api/playlist`, `/api/mix`, `/mix/` | Playlists and mixes |
+| `GET /api/photos`, `/api/photo-search`, `/api/soundtrack` | Slideshows and their music; `photo-search?topic=` plays a ready-made one |
+| `GET /api/playlist`, `/api/mix`, `/mix/` | Playlists and mixes; `playlist?topic=` plays a ready-made one |
 | `GET/POST /api/settings`, `/api/browse` | The settings page and its folder picker |
 | `GET /api/status`, `GET/POST /api/usage` | The settings page's Status tab: background jobs, conversions, model use |
 | `POST /api/tv-log` | Lines the television's page logs into the server's log |
@@ -123,6 +123,7 @@ The settings' `stateDirectory`, by default `%APPDATA%\SimpleMediaCenter`
 | `photo-cache/` (or the configured folder) | small copies of photographs |
 | `dates.json`, `descriptions-2.json`, `photo-labels.json`, `turns.json` | `Photos` |
 | `manual-labels.json` | `ManualLabels` |
+| `mood-topics.json` | `MoodTopics`: the playlists and slideshows to pick by mood, and what was chosen for each |
 | `places/` | the GeoNames list |
 | `music-labels.json`, `music-track-labels.json`, `music-tempo.json`, `music-sound.json` | music labels and measurements |
 | `music-covers/`, `lyrics/`, `artists/`, `music-mix/`, `music-video/` | lookups and made media |

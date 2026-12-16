@@ -179,6 +179,7 @@ public final class TvServer implements AutoCloseable {
     private final Optional<PhotoLabeller> labeller;
     private final PhotoSearch photoSearch;
     private final MusicPlaylist playlists;
+    private final MoodTopics topics;
     private final ManualLabels manualLabels;
     private final MusicMix mixes;
     private final TrackTempo tempos;
@@ -255,6 +256,9 @@ public final class TvServer implements AutoCloseable {
                 () -> tools.flatMap(ConversionTools::ffmpeg), tempos, this::durationOf);
         this.tempoPass = new TempoPass(soundtrack::tracks, soundtrack::file, tempos, turns);
         this.trackMoods = trackMoods(settings);
+        this.topics = new MoodTopics(settings.stateDirectory(), textModel(settings).map(model -> (prompt, subject) ->
+                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), playlists, photoSearch, this::labelledMusic,
+                this::photoLabels, ZoneId.systemDefault(), Clock.systemUTC());
         this.covers = settings.music().coverArt()
                 ? Optional.of(MusicCovers.online(settings.stateDirectory().resolve(COVERS_FOLDER),
                         URI.create(settings.music().coverArtUrl()), Clock.systemUTC()))
@@ -576,13 +580,22 @@ public final class TvServer implements AutoCloseable {
         }
         Map<String, String> query = query(exchange);
         String words = query.getOrDefault("q", "").strip();
+        Optional<String> topicTitle = Optional.ofNullable(query.get("topic")).map(String::strip)
+                .filter(title -> !title.isEmpty());
         Optional<Location> root = library.resolve(query.getOrDefault("path", ""));
-        if (words.isEmpty() || root.isEmpty() || library.rootOf(root.get().relative()).map(MediaRoot::type)
+        if (words.isEmpty() && topicTitle.isEmpty() || root.isEmpty() || library.rootOf(root.get().relative()).map(MediaRoot::type)
                 .filter(MediaRootType.MUSIC::equals).isEmpty()) {
             respondJson(exchange, 400, error("Say what to play, from a music root"));
             return;
         }
         Path folder = root.get().path().toAbsolutePath().normalize();
+        Optional<MoodTopics.MusicTopic> topic = topicTitle.flatMap(topics::music)
+                .filter(found -> soundtrackFolder.filter(folder::equals).isPresent());
+        if (topicTitle.isPresent() && topic.isEmpty()) {
+            respondJson(exchange, 404, error("That playlist is no longer offered"));
+            return;
+        }
+        String asked = topic.map(MoodTopics.MusicTopic::title).orElse(words);
         String job = query.getOrDefault("job", "");
         long began = System.nanoTime();
         // The slideshows' music, where it is this root, is already looked through and labelled.
@@ -601,9 +614,13 @@ public final class TvServer implements AutoCloseable {
         progress.at(job, "choosing");
         String base = root.get().relative();
         Map<String, List<String>> given = givenToAlbums(base, tracks.tracks());
-        MusicPlaylist.Playlist playlist = playlists.make(words, tracks.tracks(),
-                album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)),
-                album -> given.getOrDefault(album, List.of()));
+        // A topic's albums were chosen ahead of time; only their tracks are shuffled.
+        MusicPlaylist.Playlist playlist = topic.isPresent()
+                ? playlists.play(new MusicPlaylist.Choice(topic.get().albums(), topic.get().title(), true),
+                        tracks.tracks())
+                : playlists.make(words, tracks.tracks(),
+                        album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)),
+                        album -> given.getOrDefault(album, List.of()));
         List<JsonValue> items = new ArrayList<>();
         for (String track : playlist.tracks()) {
             items.add(trackItem(base.isEmpty() ? track : base + "/" + track));
@@ -627,7 +644,7 @@ public final class TvServer implements AutoCloseable {
         mixed(body);
         progress.at(job, "done");
         long took = (System.nanoTime() - began) / 1_000_000;
-        LOG.info(() -> "Playlist for \"" + words + "\": " + playlist.tracks().size() + " tracks"
+        LOG.info(() -> "Playlist for \"" + asked + "\": " + playlist.tracks().size() + " tracks"
                 + (playlist.chosenByModel() ? "" : ", the model not answering")
                 + (body.containsKey("mix") ? ", mixed" : "") + ", in " + took + " ms");
         respondJson(exchange, 200, new JsonObject(body));
@@ -1202,11 +1219,19 @@ public final class TvServer implements AutoCloseable {
         }
         Map<String, String> query = query(exchange);
         String words = query.getOrDefault("q", "").strip();
-        if (words.isEmpty()) {
+        String topicTitle = query.getOrDefault("topic", "").strip();
+        if (words.isEmpty() && topicTitle.isEmpty()) {
             respondJson(exchange, 400, error("Say what to look for"));
             return;
         }
-        List<Path> found = photoSearch.find(words);
+        Optional<MoodTopics.PhotoTopic> topic = topicTitle.isEmpty() ? Optional.empty() : topics.photos(topicTitle);
+        if (!topicTitle.isEmpty() && topic.isEmpty()) {
+            respondJson(exchange, 404, error("That slideshow is no longer offered"));
+            return;
+        }
+        // A topic's filter was made ahead of time: no model to wait for.
+        List<Path> found = topic.map(chosen -> photoSearch.find("\u0000topic " + chosen.title() + " "
+                + chosen.filter().hashCode(), chosen.filter())).orElseGet(() -> photoSearch.find(words));
         int from = Math.clamp(number(query.get("from")).orElse(0), 0, found.size());
         int to = Math.min(found.size(), from + PHOTOS_AT_ONCE);
         List<JsonValue> items = new ArrayList<>();
@@ -1270,6 +1295,7 @@ public final class TvServer implements AutoCloseable {
             tempoPass.start();
         }
         trackMoods.ifPresent(TrackMoods::start);
+        topics.start();
         LOG.log(Level.INFO, () -> "Television server listening on " + server.getAddress());
     }
 
@@ -1284,6 +1310,7 @@ public final class TvServer implements AutoCloseable {
         labeller.ifPresent(PhotoLabeller::stop);
         tempoPass.stop();
         trackMoods.ifPresent(TrackMoods::stop);
+        topics.stop();
         Shutdown.now(executor);
         conversions.close();
         tools.ifPresent(ConversionTools::close);
@@ -1406,6 +1433,10 @@ public final class TvServer implements AutoCloseable {
             body.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
             body.put("soundtrack", new JsonBoolean(soundtrack.configured()));
             body.put("labelled", new JsonNumber(photos.labelledCount()));
+            if (location.relative().indexOf('/') < 0) {
+                body.put("topics", topicItems(topics.photos().stream()
+                        .map(topic -> Map.entry(topic.title(), topic.request())).toList()));
+            }
             withoutFfmpeg(PhotoResizer.NATIVE ? "Photographs cannot be shown" : "Some photographs (a telephone's HEIC) cannot be shown")
                     .ifPresent(text -> body.put("ffmpegMissing", new JsonString(text)));
             for (Entry photo : listing.get().photos()) {
@@ -1416,6 +1447,11 @@ public final class TvServer implements AutoCloseable {
         if (listing.isPresent() && library.rootOf(location.relative()).map(MediaRoot::type)
                 .filter(MediaRootType.MUSIC::equals).isPresent()) {
             withoutFfmpeg("Mixes cannot be made").ifPresent(text -> body.put("ffmpegMissing", new JsonString(text)));
+            // The topics are chosen from the slideshows' music, the music that is labelled.
+            if (soundtrackFolder.filter(location.path().toAbsolutePath().normalize()::equals).isPresent()) {
+                body.put("topics", topicItems(topics.music().stream()
+                        .map(topic -> Map.entry(topic.title(), topic.request())).toList()));
+            }
             for (Entry track : listing.get().tracks()) {
                 entries.add(trackEntry(track, Library.child(location.relative(), track.name()), location.relative()));
             }
@@ -1432,6 +1468,32 @@ public final class TvServer implements AutoCloseable {
                 .filter(entry -> !entry.directory()).map(Entry::name).toList())));
         body.put("entries", new JsonArray(entries));
         return new JsonObject(body);
+    }
+
+    /** The topics to pick by mood, by their titles and what they stand for. */
+    private static JsonArray topicItems(List<Map.Entry<String, String>> topics) {
+        return new JsonArray(topics.stream().<JsonValue>map(topic -> new JsonObject(Map.of(
+                "title", new JsonString(topic.getKey()), "request", new JsonString(topic.getValue())))).toList());
+    }
+
+    /**
+     * The slideshows' music, labelled, for the topics to be chosen from; empty
+     * while its tracks are still being found, or where it is not labelled.
+     */
+    private Optional<MoodTopics.Music> labelledMusic() {
+        if (smartSoundtrack.isEmpty() || soundtrackFolder.isEmpty()) {
+            return Optional.empty();
+        }
+        Soundtrack.Tracks tracks = soundtrack.tracks();
+        if (!tracks.complete()) {
+            return Optional.empty();
+        }
+        Path folder = soundtrackFolder.get();
+        Map<String, List<String>> given = clientPath(folder, MediaRootType.MUSIC)
+                .map(base -> givenToAlbums(base, tracks.tracks())).orElse(Map.of());
+        return Optional.of(new MoodTopics.Music(tracks.tracks(),
+                album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)),
+                album -> given.getOrDefault(album, List.of())));
     }
 
     /**
@@ -2115,7 +2177,9 @@ public final class TvServer implements AutoCloseable {
                 new StatusReport.Job("albums", "Labelling the music's albums",
                         smartSoundtrack.map(SmartSoundtrack::activity), music),
                 new StatusReport.Job("tracks", "Labelling the music's tracks", trackMoods.map(TrackMoods::activity),
-                        music));
+                        music),
+                new StatusReport.Job("topics", "Making playlists and slideshows to pick by mood",
+                        textModel(settings).map(model -> topics.activity()), noModel));
     }
 
     /**

@@ -316,13 +316,21 @@
             : state.remembered[folder.path];
         // The rows the page adds itself, put back afresh each time.
         folder.entries = folder.entries.filter(function (entry) {
-            return entry.type !== 'slideshow' && entry.type !== 'nowplaying' && entry.type !== 'ffmpeg';
+            return entry.type !== 'slideshow' && entry.type !== 'nowplaying' && entry.type !== 'ffmpeg'
+                && entry.type !== 'topic' && entry.type !== 'photosearch' && entry.type !== 'playlist';
         });
         // A folder of photographs, or of folders of them, starts with its slideshow.
         if (folder.rootType === 'photos' && folder.entries.some(function (entry) {
             return entry.type === 'photo' || entry.type === 'dir';
         })) {
             folder.entries = [{ type: 'slideshow', name: '\u0000slideshow', title: 'Slideshow' }].concat(folder.entries);
+        }
+        // Ready-made playlists and slideshows to pick by mood, at a root's top under the search.
+        if (folder.topics && folder.topics.length) {
+            folder.entries = folder.topics.map(function (topic, i) {
+                return { type: 'topic', name: '\u0000topic' + i, title: topic.title, request: topic.request,
+                    kind: folder.rootType };
+            }).concat(folder.entries);
         }
         // A photo root's top starts with finding photographs by what they show, once some are labelled.
         if (folder.rootType === 'photos' && folder.path.indexOf('/') < 0 && folder.labelled > 0
@@ -442,7 +450,7 @@
 
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
-        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙'
+        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -938,6 +946,9 @@
         }
         if (entry.type === 'slideshow') { return 'Every photograph here and in the folders inside, one after another'; }
         if (entry.type === 'playlist') { return 'Music chosen for what you ask, in any language: a mood, a time, artists alike'; }
+        if (entry.type === 'topic') {
+            return (entry.kind === 'music' ? 'A ready-made playlist' : 'A ready-made slideshow') + ' · ' + entry.request;
+        }
         if (entry.type === 'photosearch') {
             return 'A slideshow of what you ask for, in any language · ' + state.folder.labelled + ' photographs labelled so far';
         }
@@ -1037,6 +1048,10 @@
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'photosearch') { openSearch('photos'); return; }
         if (entry.type === 'playlist') { openSearch('music'); return; }
+        if (entry.type === 'topic') {
+            if (entry.kind === 'music') { playlist(entry.title, false, null, true); } else { topicSlideshow(entry.title); }
+            return;
+        }
         if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
         if (entry.type === 'nowplaying') { openMusicView(); return; }
         lineUp(state.focus);
@@ -1274,23 +1289,32 @@
     }
 
     /** Music chosen by the text model for what the words ask, shuffled. */
-    function playlist(words, again, job) {
+    function playlist(words, again, job, topic) {
         var root = state.folder.path;
-        if (!again) { job = working('Making a playlist: ' + words); }
+        if (!again) { job = working((topic ? 'Getting ready: ' : 'Making a playlist: ') + words); }
         if (!stillWorking(job)) { return; }
-        fetch('/api/playlist?q=' + encodeURIComponent(words) + '&path=' + encodeURIComponent(root)
-            + (mixesPlay() ? '&mix=1' : '') + '&job=' + job)
+        fetch('/api/playlist?' + (topic ? 'topic=' : 'q=') + encodeURIComponent(words)
+            + '&path=' + encodeURIComponent(root) + (mixesPlay() ? '&mix=1' : '') + '&job=' + job)
             .then(function (response) {
                 if (response.status === 503) {
                     // The music is still being looked through.
-                    setTimeout(function () { playlist(words, true, job); }, 3000);
+                    setTimeout(function () { playlist(words, true, job, topic); }, 3000);
                     return null;
+                }
+                if (response.status === 404 && topic) {
+                    // The topics were made again meanwhile: the folder is read afresh.
+                    return { tracks: [], gone: true };
                 }
                 return response.json();
             })
             .then(function (made) {
                 if (!made || !stillWorking(job)) { return; }
                 doneWorking();
+                if (made.gone) {
+                    toast('That playlist is no longer offered; the list has changed');
+                    load(state.folder.path, true);
+                    return;
+                }
                 if (!made.tracks || !made.tracks.length) {
                     toast(made.modelUnavailable
                         ? 'The model could not be asked, and no album is named "' + words + '": check the model in Settings'
@@ -1305,6 +1329,14 @@
                 doneWorking();
                 toast('The playlist could not be made');
             });
+    }
+
+    /** A slideshow of a ready-made topic's photographs. */
+    function topicSlideshow(title) {
+        openPhotos([], 0, true, { search: title, topic: true, next: 0, complete: false, fetching: false });
+        caption(title, true);
+        morePhotos();
+        if (state.folder && state.folder.soundtrack && !musicPlaying()) { startMusic(state.viewing); }
     }
 
     /** A slideshow of the photographs the words ask for. */
@@ -2221,12 +2253,21 @@
         var source = viewing && viewing.source;
         if (!source || source.complete || source.fetching) { return; }
         source.fetching = true;
-        fetch((source.search ? '/api/photo-search?q=' + encodeURIComponent(source.search)
+        fetch((source.search ? '/api/photo-search?' + (source.topic ? 'topic=' : 'q=') + encodeURIComponent(source.search)
             : '/api/photos?path=' + encodeURIComponent(source.path)) + '&from=' + source.next)
-            .then(function (response) { return response.json(); })
+            .then(function (response) {
+                // A topic made again meanwhile is no longer offered: nothing found, said so below.
+                return response.status === 404 ? { photos: [], next: 0, complete: true, gone: true } : response.json();
+            })
             .then(function (page) {
                 if (state.viewing !== viewing) { return; }
                 source.fetching = false;
+                if (page.gone) {
+                    closePhotos();
+                    toast('That slideshow is no longer offered; the list has changed');
+                    if (state.folder) { load(state.folder.path, true); }
+                    return;
+                }
                 var first = !viewing.photos.length;
                 viewing.photos = viewing.photos.concat(page.photos || []);
                 source.next = page.next;

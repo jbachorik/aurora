@@ -46,6 +46,13 @@ final class MusicPlaylist {
     record Playlist(List<String> tracks, String title, boolean chosenByModel) {
     }
 
+    /** The albums chosen, by their folders, the best first; the playlist's name; whether the model chose them. */
+    record Choice(List<String> albums, String title, boolean chosenByModel) {
+        Choice {
+            albums = List.copyOf(albums);
+        }
+    }
+
     private final Optional<Model> model;
     private final Random random;
 
@@ -69,9 +76,21 @@ final class MusicPlaylist {
      */
     Playlist make(String words, List<String> tracks, Function<String, Optional<SmartSoundtrack.Mood>> moods,
             Function<String, List<String>> given) {
-        Map<String, List<String>> albums = SmartSoundtrack.albums(tracks);
-        List<String> names = shown(new ArrayList<>(albums.keySet()));
-        List<String> chosen = new ArrayList<>();
+        return play(choose(words, tracks, moods, given), tracks);
+    }
+
+    /**
+     * The albums chosen for the words, the best first, by their folders: what
+     * a playlist plays, and what a ready-made topic keeps.
+     *
+     * @param tracks every track, relative to the music's folder
+     * @param moods  what an album, by its folder, was labelled with, if it was
+     * @param given  the labels given an album, its folders or its tracks by hand
+     */
+    Choice choose(String words, List<String> tracks, Function<String, Optional<SmartSoundtrack.Mood>> moods,
+            Function<String, List<String>> given) {
+        List<String> names = shown(new ArrayList<>(SmartSoundtrack.albums(tracks).keySet()));
+        Set<String> chosen = new LinkedHashSet<>();
         String title = words.strip();
         Optional<JsonObject> answer = model.flatMap(ask -> ask.answer(prompt(words, names, moods, given), words));
         if (answer.isPresent()) {
@@ -90,13 +109,19 @@ final class MusicPlaylist {
                 }
             }
         }
+        return new Choice(List.copyOf(chosen), title, answer.isPresent());
+    }
+
+    /** The chosen albums' tracks, shuffled together; albums no longer there are passed over. */
+    Playlist play(Choice choice, List<String> tracks) {
+        Map<String, List<String>> albums = SmartSoundtrack.albums(tracks);
         List<String> playlist = new ArrayList<>();
-        for (String album : new LinkedHashSet<>(chosen)) {
-            playlist.addAll(albums.get(album));
+        for (String album : choice.albums()) {
+            playlist.addAll(albums.getOrDefault(album, List.of()));
         }
         Collections.shuffle(playlist, random);
-        return new Playlist(List.copyOf(playlist.subList(0, Math.min(MOST_TRACKS, playlist.size()))), title,
-                answer.isPresent());
+        return new Playlist(List.copyOf(playlist.subList(0, Math.min(MOST_TRACKS, playlist.size()))),
+                choice.title(), choice.chosenByModel());
     }
 
     /** The albums shown to the model: all, or an even spread of them when there are too many. */
