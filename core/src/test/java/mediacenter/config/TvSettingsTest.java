@@ -37,6 +37,8 @@ class TvSettingsTest {
         assertEquals(STATE, settings.stateDirectory());
         assertEquals("0.0.0.0", settings.server().bindAddress());
         assertEquals(8642, settings.server().port());
+        assertEquals(Duration.ofSeconds(60), settings.server().backgroundQuiet());
+        assertEquals(25, settings.server().backgroundPercent());
         assertEquals(Path.of("library"), settings.ingest().libraryRoot());
         assertEquals(STATE.resolve("ingest-ledger.json"), settings.ingest().ledgerFile());
         assertEquals("_inbox", settings.ingest().inboxFolder());
@@ -139,7 +141,8 @@ class TvSettingsTest {
                   "mediaRoots": [{"name": "Films", "path": "a"}, {"name": "Shows", "path": "b", "type": "tv"}],
                   "hiddenFolderNames": ["@eaDir", "#recycle"],
                   "stateDirectory": "elsewhere",
-                  "server": {"bindAddress": "127.0.0.1", "port": 9000, "listingTimeoutSeconds": 1.5},
+                  "server": {"bindAddress": "127.0.0.1", "port": 9000, "listingTimeoutSeconds": 1.5,
+                             "backgroundQuietSeconds": 120, "backgroundPercent": 10},
                   "ingest": {
                     "watchedFolders": ["downloads", "more"],
                     "libraryRoot": "b",
@@ -159,6 +162,8 @@ class TvSettingsTest {
         assertEquals("127.0.0.1", settings.server().bindAddress());
         assertEquals(9000, settings.server().port());
         assertEquals(Duration.ofMillis(1500), settings.server().listingTimeout());
+        assertEquals(Duration.ofSeconds(120), settings.server().backgroundQuiet());
+        assertEquals(10, settings.server().backgroundPercent());
         assertEquals(List.of(Path.of("downloads"), Path.of("more")), settings.ingest().watchedFolders());
         assertEquals(Path.of("b"), settings.ingest().libraryRoot());
         assertEquals(List.of("camera"), settings.ingest().excludedFolders());

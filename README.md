@@ -1118,7 +1118,17 @@ about it, up to a dozen English tags, and how many people are in it, kept in
 `photo-labels.json` beside the small copies, with where and when it was
 taken. Reading the photographs from their share is held to
 `photos.labellingMegabits` (20 by default), so the rest of the network stays
-usable; the roots are gone through again every six hours for new ones. Once
+usable; the roots are gone through again every six hours for new ones.
+
+The background work that reads the shares (labelling photographs, measuring
+the music's tempo, and the frames and running times that identify films)
+gives way to whoever is using the server. It waits until nobody has asked
+the server for anything for `server.backgroundQuietSeconds` (60 by default),
+reads one file at a time, and rests after each long enough to keep to
+`server.backgroundPercent` of the time (25 by default). A NAS read by a dozen
+things at once can slow to a crawl for all of them, the television included.
+It is why a restart, which starts these passes over, no longer makes the
+television wait. Once
 some are labelled, a photo root's top starts with "Find photographs…": what is
 typed there, or dictated with the television keyboard's microphone, in any
 language ("more, Dominikána, bez ľudí"), is turned by the text model into
