@@ -63,6 +63,9 @@ port 8642:
 - Its state folder is the default `%APPDATA%\SimpleMediaCenter`; its own log is
   `logs\tv-server.log` there, and warnings, starts and stops also go to the
   Application event log.
+- Both logs are UTF-8. Windows PowerShell 5.1 reads a file without a byte
+  order mark in the old code page, which garbles Cyrillic and other names:
+  read them with `Get-Content -Encoding UTF8`.
 
 Deploying a new build is the owner's to do, in an elevated PowerShell, after a
 native build:
