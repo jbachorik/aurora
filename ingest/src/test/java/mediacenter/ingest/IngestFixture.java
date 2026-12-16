@@ -42,22 +42,22 @@ final class IngestFixture {
         this.work = root.resolve("work");
         this.state = root.resolve("state");
         for (String folder : List.of(
-                "Series/Animakoseries/The Simpsons/Season 01",
-                "Series/Animakoseries/Futurama",
-                "Series/Friends/Season 1",
-                "Series/Friends/Season 2",
-                "Series/MASH 4077/01",
-                "Series/Addams Family 2",
+                "Series/Animation/The Lamplighters/Season 01",
+                "Series/Animation/Orbit Street",
+                "Series/Flatmates/Season 1",
+                "Series/Flatmates/Season 2",
+                "Series/Medics 4077/01",
+                "Series/Aardvark Lane 2",
                 "Movies/Comedy",
-                "Movies/Action/Jackie Chan",
-                "Movies/Animaky",
+                "Movies/Action/Stunt Films",
+                "Movies/Animated",
                 "camera/2024",
                 "_originals",
                 "_inbox")) {
             Files.createDirectories(library.resolve(folder));
         }
         // A flat series: its episodes lie directly in its folder.
-        touch(library.resolve("Series/Addams Family 2/Addams Family 201.avi"));
+        touch(library.resolve("Series/Aardvark Lane 2/Aardvark Lane 201.avi"));
         this.settings = settingsFrom("""
                 {
                   "mediaRoots": [{"name": "Video", "path": "%s"}],

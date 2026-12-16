@@ -61,7 +61,7 @@ class TvServerTest {
     void start() throws IOException, JsonException {
         library = temp.resolve("library");
         state = temp.resolve("state");
-        Path season = library.resolve("Series").resolve("The Simpsons").resolve("Season 01");
+        Path season = library.resolve("Series").resolve("The Lamplighters").resolve("Season 01");
         Files.createDirectories(season);
         Files.createDirectories(library.resolve("Movies"));
         Files.createDirectories(library.resolve("_originals"));
@@ -71,10 +71,10 @@ class TvServerTest {
         Files.write(library.resolve("_originals").resolve("secret.mp4"), new byte[8]);
 
         episode = Mp4Samples.movie("avc1", "mp4a", 1320, true);
-        Files.write(season.resolve("The.Simpsons.S01E01.mp4"), episode);
-        Files.write(season.resolve("The.Simpsons.S01E01.vtt"), "WEBVTT\n".getBytes(StandardCharsets.UTF_8));
-        Files.write(season.resolve("The.Simpsons.S01E02.mkv"), new byte[64]);
-        Files.write(season.resolve("The.Simpsons.S01E03.mp4"), Mp4Samples.movie("avc1", "mp4a", 1300, false));
+        Files.write(season.resolve("The.Lamplighters.S01E01.mp4"), episode);
+        Files.write(season.resolve("The.Lamplighters.S01E01.vtt"), "WEBVTT\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(season.resolve("The.Lamplighters.S01E02.mkv"), new byte[64]);
+        Files.write(season.resolve("The.Lamplighters.S01E03.mp4"), Mp4Samples.movie("avc1", "mp4a", 1300, false));
         Files.write(season.resolve("poster.jpg"), new byte[] {1, 2, 3, 4});
 
         String config = """
@@ -101,10 +101,10 @@ class TvServerTest {
     @DisplayName("converting is refused while it is switched off")
     void convertingIsOffUnlessSwitchedOn() throws Exception {
         HttpResponse<byte[]> response = post("/api/convert",
-                "{\"path\":\"Video/Series/The Simpsons/Season 01/The.Simpsons.S01E02.mkv\"}");
+                "{\"path\":\"Video/Series/The Lamplighters/Season 01/The.Lamplighters.S01E02.mkv\"}");
 
         assertEquals(403, response.statusCode());
-        JsonObject entry = listWhenChecked("Video/Series/The Simpsons/Season 01").objectArray("entries").get(1);
+        JsonObject entry = listWhenChecked("Video/Series/The Lamplighters/Season 01").objectArray("entries").get(1);
         assertFalse(entry.booleanValue("convertible", true));
     }
 
@@ -131,8 +131,8 @@ class TvServerTest {
                 replaced -> new Conversions(settings.conversion(), state.resolve(TvServer.CONVERSION_JOURNAL),
                         ffmpeg, replaced));
         server.start();
-        String folder = "Video/Series/The Simpsons/Season 01";
-        String mkv = folder + "/The.Simpsons.S01E02.mkv";
+        String folder = "Video/Series/The Lamplighters/Season 01";
+        String mkv = folder + "/The.Lamplighters.S01E02.mkv";
 
         JsonObject unready = listWhenChecked(folder).objectArray("entries").get(1);
         assertTrue(unready.booleanValue("convertible", false));
@@ -154,17 +154,17 @@ class TvServerTest {
         ffmpeg.holdLive.countDown();
         JsonObject done = conversion(mkv, status -> status.string("state").orElseThrow().equals("done"));
 
-        String mp4 = folder + "/The.Simpsons.S01E02.mp4";
+        String mp4 = folder + "/The.Lamplighters.S01E02.mp4";
         assertEquals(mp4, done.string("result").orElseThrow());
         assertEquals("/media?path=" + encode(mp4), done.string("media").orElseThrow());
         assertEquals(200, get(done.string("media").orElseThrow()).statusCode());
         List<String> names = names(listWhenChecked(folder));
-        assertTrue(names.contains("The.Simpsons.S01E02.mp4"), names.toString());
-        assertFalse(names.contains("The.Simpsons.S01E02.mkv"), names.toString());
+        assertTrue(names.contains("The.Lamplighters.S01E02.mp4"), names.toString());
+        assertFalse(names.contains("The.Lamplighters.S01E02.mkv"), names.toString());
         // A report that still names the old file lands on the new one.
         progress(mkv, 400, 1320);
         JsonObject converted = listWhenChecked(folder).objectArray("entries").stream()
-                .filter(entry -> entry.string("name").orElseThrow().equals("The.Simpsons.S01E02.mp4"))
+                .filter(entry -> entry.string("name").orElseThrow().equals("The.Lamplighters.S01E02.mp4"))
                 .findFirst().orElseThrow();
         assertEquals(Optional.of(true), converted.get("tvReady").map(value -> ((JsonBoolean) value).value()));
         assertEquals(400.0, resumeOf(converted).get("position").map(value -> ((JsonNumber) value).value())
@@ -335,17 +335,17 @@ class TvServerTest {
     @Test
     @DisplayName("a folder lists its videos with size, readiness, duration and subtitles")
     void listsAFolderOfEpisodes() throws Exception {
-        JsonObject folder = listWhenChecked("Video/Series/The Simpsons/Season 01");
+        JsonObject folder = listWhenChecked("Video/Series/The Lamplighters/Season 01");
 
         assertEquals("Season 01", folder.string("name").orElseThrow());
-        assertEquals("Video/Series/The Simpsons", folder.string("parent").orElseThrow());
+        assertEquals("Video/Series/The Lamplighters", folder.string("parent").orElseThrow());
         List<JsonObject> entries = folder.objectArray("entries");
         assertEquals(3, entries.size());
 
         JsonObject ready = entries.get(0);
         assertEquals("video", ready.string("type").orElseThrow());
-        assertEquals("The.Simpsons.S01E01.mp4", ready.string("name").orElseThrow());
-        assertEquals("Video/Series/The Simpsons/Season 01/The.Simpsons.S01E01.mp4", ready.string("path").orElseThrow());
+        assertEquals("The.Lamplighters.S01E01.mp4", ready.string("name").orElseThrow());
+        assertEquals("Video/Series/The Lamplighters/Season 01/The.Lamplighters.S01E01.mp4", ready.string("path").orElseThrow());
         assertEquals(episode.length, ready.longValue("size").orElseThrow());
         assertTrue(ready.booleanValue("tvReady", false));
         assertEquals(new JsonNumber(1320), ready.get("duration").orElseThrow());
@@ -373,7 +373,7 @@ class TvServerTest {
         assertEquals(404, get("/media?path=" + encode("_originals/secret.mp4")).statusCode());
         assertEquals(404, get("/media?path=" + encode("../state/watched.json")).statusCode());
         // Inside the library, but not a video: the server is not a file server.
-        assertEquals(404, get("/media?path=" + encode("Video/Series/The Simpsons/Season 01/poster.jpg")).statusCode());
+        assertEquals(404, get("/media?path=" + encode("Video/Series/The Lamplighters/Season 01/poster.jpg")).statusCode());
 
         JsonObject missing = list("Video/Series/Nothing Here");
         assertTrue(missing.string("error").isPresent());
@@ -382,7 +382,7 @@ class TvServerTest {
 
     // -- media -----------------------------------------------------------------------
 
-    private static final String EPISODE = "/media?path=Video/Series/The+Simpsons/Season+01/The.Simpsons.S01E01.mp4";
+    private static final String EPISODE = "/media?path=Video/Series/The+Lamplighters/Season+01/The.Lamplighters.S01E01.mp4";
 
     @Test
     void theWholeFileIsServedAndAdvertisesRanges() throws Exception {
@@ -438,7 +438,7 @@ class TvServerTest {
     @Test
     void subtitlesAreServedAsWebVtt() throws Exception {
         HttpResponse<byte[]> response =
-                get("/media?path=" + encode("Video/Series/The Simpsons/Season 01/The.Simpsons.S01E01.vtt"));
+                get("/media?path=" + encode("Video/Series/The Lamplighters/Season 01/The.Lamplighters.S01E01.vtt"));
 
         assertEquals(200, response.statusCode());
         assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith("text/vtt"));
@@ -449,13 +449,13 @@ class TvServerTest {
     @Test
     @DisplayName("a folder's poster is its artwork, and its videos borrow it")
     void artworkComesFromTheFolder() throws Exception {
-        HttpResponse<byte[]> folder = get("/art?path=" + encode("Video/Series/The Simpsons/Season 01"));
+        HttpResponse<byte[]> folder = get("/art?path=" + encode("Video/Series/The Lamplighters/Season 01"));
         assertEquals(200, folder.statusCode());
         assertEquals("image/jpeg", folder.headers().firstValue("Content-Type").orElseThrow());
         assertArrayEquals(new byte[] {1, 2, 3, 4}, folder.body());
 
         HttpResponse<byte[]> video =
-                get("/art?path=" + encode("Video/Series/The Simpsons/Season 01/The.Simpsons.S01E01.mp4"));
+                get("/art?path=" + encode("Video/Series/The Lamplighters/Season 01/The.Lamplighters.S01E01.mp4"));
         assertEquals(200, video.statusCode());
         assertArrayEquals(new byte[] {1, 2, 3, 4}, video.body());
 
@@ -465,7 +465,7 @@ class TvServerTest {
 
     // -- progress --------------------------------------------------------------------
 
-    private static final String EPISODE_PATH = "Video/Series/The Simpsons/Season 01/The.Simpsons.S01E01.mp4";
+    private static final String EPISODE_PATH = "Video/Series/The Lamplighters/Season 01/The.Lamplighters.S01E01.mp4";
 
     @Test
     @DisplayName("a reported position comes back as the resume point, and survives a restart")
@@ -480,11 +480,11 @@ class TvServerTest {
         assertFalse(firstEntry().booleanValue("watched", true));
 
         // What the JavaFX application would read from the same directory.
-        Path file = library.resolve("Series").resolve("The Simpsons").resolve("Season 01")
-                .resolve("The.Simpsons.S01E01.mp4");
+        Path file = library.resolve("Series").resolve("The Lamplighters").resolve("Season 01")
+                .resolve("The.Lamplighters.S01E01.mp4");
         PlaybackHistory history = new HistoryStore(state).load();
         assertEquals(Optional.of(ResumePoint.ofSeconds(600.5, 1320)), history.resume(file));
-        assertEquals("The Simpsons S01E01", history.entries().getFirst().displayTitle());
+        assertEquals("The Lamplighters S01E01", history.entries().getFirst().displayTitle());
     }
 
     @Test
@@ -498,8 +498,8 @@ class TvServerTest {
         assertTrue(entry.booleanValue("watched", false));
         assertEquals(JsonNull.INSTANCE, entry.get("resume").orElseThrow());
 
-        Path file = library.resolve("Series").resolve("The Simpsons").resolve("Season 01")
-                .resolve("The.Simpsons.S01E01.mp4");
+        Path file = library.resolve("Series").resolve("The Lamplighters").resolve("Season 01")
+                .resolve("The.Lamplighters.S01E01.mp4");
         WatchedVideos watched = new WatchedStore(state).load();
         assertTrue(watched.isWatched(file));
         assertEquals(List.of(file), watched.paths());
@@ -508,20 +508,20 @@ class TvServerTest {
     @Test
     @DisplayName("a mark the application made while the server was running is seen, and kept")
     void marksMadeByTheApplicationAreKept() throws Exception {
-        Path season = library.resolve("Series").resolve("The Simpsons").resolve("Season 01");
+        Path season = library.resolve("Series").resolve("The Lamplighters").resolve("Season 01");
         // The application marks another episode watched behind the server's back.
         WatchedStore store = new WatchedStore(state);
         WatchedVideos byTheApplication = store.load();
-        byTheApplication.mark(season.resolve("The.Simpsons.S01E02.mkv"));
+        byTheApplication.mark(season.resolve("The.Lamplighters.S01E02.mkv"));
         assertTrue(store.save(byTheApplication));
 
-        assertTrue(listWhenChecked("Video/Series/The Simpsons/Season 01").objectArray("entries").get(1)
+        assertTrue(listWhenChecked("Video/Series/The Lamplighters/Season 01").objectArray("entries").get(1)
                 .booleanValue("watched", false));
 
         progress(EPISODE_PATH, 1300, 1320);
         WatchedVideos after = store.load();
-        assertTrue(after.isWatched(season.resolve("The.Simpsons.S01E01.mp4")));
-        assertTrue(after.isWatched(season.resolve("The.Simpsons.S01E02.mkv")));
+        assertTrue(after.isWatched(season.resolve("The.Lamplighters.S01E01.mp4")));
+        assertTrue(after.isWatched(season.resolve("The.Lamplighters.S01E02.mkv")));
     }
 
     @Test
@@ -550,7 +550,7 @@ class TvServerTest {
     // -- helpers ---------------------------------------------------------------------
 
     private JsonObject firstEntry() throws Exception {
-        return listWhenChecked("Video/Series/The Simpsons/Season 01").objectArray("entries").getFirst();
+        return listWhenChecked("Video/Series/The Lamplighters/Season 01").objectArray("entries").getFirst();
     }
 
     private static JsonObject resumeOf(JsonObject entry) {
@@ -562,43 +562,43 @@ class TvServerTest {
     @Test
     @DisplayName("a video is marked watched and not watched, and where it stopped can be forgotten")
     void marksAVideo() throws Exception {
-        String season = "Video/Series/The Simpsons/Season 01";
+        String season = "Video/Series/The Lamplighters/Season 01";
         progress(EPISODE_PATH, 600, 1320);
 
         assertEquals(200, mark("{\"path\": \"" + EPISODE_PATH + "\", \"forgetResume\": true}").statusCode());
-        assertEquals(JsonNull.INSTANCE, entry(list(season), "The.Simpsons.S01E01.mp4").get("resume").orElseThrow());
+        assertEquals(JsonNull.INSTANCE, entry(list(season), "The.Lamplighters.S01E01.mp4").get("resume").orElseThrow());
 
         progress(EPISODE_PATH, 600, 1320);
         assertEquals(200, mark("{\"path\": \"" + EPISODE_PATH + "\", \"watched\": true}").statusCode());
-        JsonObject watched = entry(list(season), "The.Simpsons.S01E01.mp4");
+        JsonObject watched = entry(list(season), "The.Lamplighters.S01E01.mp4");
         assertEquals(new JsonBoolean(true), watched.get("watched").orElseThrow());
         // Marked watched as finishing it would: the next viewing starts over.
         assertEquals(JsonNull.INSTANCE, watched.get("resume").orElseThrow());
 
         assertEquals(200, mark("{\"path\": \"" + EPISODE_PATH + "\", \"watched\": false}").statusCode());
         assertEquals(new JsonBoolean(false),
-                entry(list(season), "The.Simpsons.S01E01.mp4").get("watched").orElseThrow());
+                entry(list(season), "The.Lamplighters.S01E01.mp4").get("watched").orElseThrow());
     }
 
     @Test
     @DisplayName("everything inside a folder is marked at once, hidden folders left alone")
     void marksAFolder() throws Exception {
-        Path season = library.resolve("Series").resolve("The Simpsons").resolve("Season 01");
+        Path season = library.resolve("Series").resolve("The Lamplighters").resolve("Season 01");
         Files.createDirectories(season.resolve("_extras"));
         Files.write(season.resolve("_extras").resolve("blooper.mp4"), new byte[8]);
 
-        HttpResponse<byte[]> answer = mark("{\"path\": \"Video/Series/The Simpsons\", \"watched\": true}");
+        HttpResponse<byte[]> answer = mark("{\"path\": \"Video/Series/The Lamplighters\", \"watched\": true}");
 
         assertEquals(200, answer.statusCode());
         assertEquals(new JsonNumber(3), Json.parseObject(new String(answer.body(), StandardCharsets.UTF_8))
                 .get("changed").orElseThrow());
-        JsonObject folder = list("Video/Series/The Simpsons/Season 01");
-        for (String name : List.of("The.Simpsons.S01E01.mp4", "The.Simpsons.S01E02.mkv", "The.Simpsons.S01E03.mp4")) {
+        JsonObject folder = list("Video/Series/The Lamplighters/Season 01");
+        for (String name : List.of("The.Lamplighters.S01E01.mp4", "The.Lamplighters.S01E02.mkv", "The.Lamplighters.S01E03.mp4")) {
             assertEquals(new JsonBoolean(true), entry(folder, name).get("watched").orElseThrow(), name);
         }
 
         assertEquals(200, mark("{\"path\": \"Video/Series\", \"watched\": false}").statusCode());
-        assertEquals(new JsonBoolean(false), entry(list("Video/Series/The Simpsons/Season 01"), "The.Simpsons.S01E03.mp4")
+        assertEquals(new JsonBoolean(false), entry(list("Video/Series/The Lamplighters/Season 01"), "The.Lamplighters.S01E03.mp4")
                 .get("watched").orElseThrow());
     }
 
@@ -608,7 +608,7 @@ class TvServerTest {
         assertEquals(404, mark("{\"path\": \"\", \"watched\": true}").statusCode());
         assertEquals(404, mark("{\"path\": \"_originals\", \"watched\": true}").statusCode());
         assertEquals(404, mark("{\"path\": \"../outside\", \"watched\": true}").statusCode());
-        assertEquals(404, mark("{\"path\": \"Video/Series/The Simpsons/Season 01/poster.jpg\", \"watched\": true}")
+        assertEquals(404, mark("{\"path\": \"Video/Series/The Lamplighters/Season 01/poster.jpg\", \"watched\": true}")
                 .statusCode());
         assertEquals(400, mark("{\"path\": \"" + EPISODE_PATH + "\"}").statusCode());
         assertEquals(405, get("/api/watched").statusCode());

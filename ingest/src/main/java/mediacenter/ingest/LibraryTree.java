@@ -27,7 +27,7 @@ import mediacenter.scrape.SeriesMatcher;
  * <ul>
  *   <li><b>series folders</b> — every folder directly under the series folder,
  *       and, where such a folder is a shelf of series rather than a series
- *       ({@code Series\Animakoseries\The Simpsons}), the folders one level
+ *       ({@code Series\Animation\The Lamplighters}), the folders one level
  *       further down;</li>
  *   <li><b>categories</b> — the places a title with no folder yet could go:
  *       the genre folders under the films folder, the series folder itself and

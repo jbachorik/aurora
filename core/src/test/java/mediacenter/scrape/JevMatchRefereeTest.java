@@ -15,7 +15,7 @@ import mediacenter.json.JsonValue.JsonObject;
 class JevMatchRefereeTest {
 
     private static final List<TitleCandidate> CANDIDATES = List.of(
-            candidate(1, "Interny", 2010),
+            candidate(1, "Ordinatory", 2010),
             candidate(2, "The Interns", 2014));
 
     private static TitleCandidate candidate(long id, String name, int year) {
@@ -28,15 +28,15 @@ class JevMatchRefereeTest {
     void asksASingleChoice() {
         JevMatchReferee referee = new JevMatchReferee("https://example.test/", "key", "typesafe/jev-1.14.0", 0.8);
 
-        JsonObject body = referee.requestBody("series", "A folder named \"Interny\".", CANDIDATES);
+        JsonObject body = referee.requestBody("series", "A folder named \"Ordinatory\".", CANDIDATES);
 
         assertEquals("typesafe/jev-1.14.0", body.string("model").orElseThrow());
-        assertEquals("A folder named \"Interny\".", body.string("state").orElseThrow());
+        assertEquals("A folder named \"Ordinatory\".", body.string("state").orElseThrow());
         JsonObject question = (JsonObject) ((JsonObject) body.get("questions").orElseThrow()).get("match").orElseThrow();
         assertEquals("choice", question.string("type").orElseThrow());
         JsonObject criteria = (JsonObject) question.get("criteria").orElseThrow();
         assertEquals(List.of("candidate1", "candidate2", "none"), List.copyOf(criteria.members().keySet()));
-        assertTrue(criteria.string("candidate1").orElseThrow().startsWith("Interny (2010)"));
+        assertTrue(criteria.string("candidate1").orElseThrow().startsWith("Ordinatory (2010)"));
     }
 
     @Test

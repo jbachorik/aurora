@@ -89,8 +89,8 @@ class ParentPrefixesTest {
     @Test
     @DisplayName("\"and\" is not a word and an apostrophe holds one together")
     void andAndApostrophes() {
-        assertEquals("001 - Puss Gets The Boot (1940).avi",
-                stripped("Tom And Jerry - 001 - Puss Gets The Boot (1940).avi", "Tom & Jerry"));
+        assertEquals("001 - First Chase (1940).avi",
+                stripped("Cat And Mouse - 001 - First Chase (1940).avi", "Cat & Mouse"));
         assertEquals("Season 05 Episode 13.avi",
                 stripped("Its Always Sunny in Philadelphia Season 05 Episode 13.avi", "It's Always Sunny in Philadelphia"));
     }
