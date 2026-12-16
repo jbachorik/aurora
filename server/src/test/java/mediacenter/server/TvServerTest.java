@@ -244,7 +244,7 @@ class TvServerTest {
         JsonObject status = status();
 
         List<JsonObject> jobs = status.objectArray("jobs");
-        assertEquals(List.of("photos", "tempo", "albums", "tracks"),
+        assertEquals(List.of("photos", "tempo", "albums", "tracks", "topics"),
                 jobs.stream().map(job -> job.string("id").orElseThrow()).toList());
         for (JsonObject job : jobs) {
             assertEquals("off", job.string("state").orElseThrow());
