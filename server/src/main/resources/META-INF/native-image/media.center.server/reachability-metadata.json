@@ -1,5 +1,7 @@
 {
   "resources": [
-    { "glob": "mediacenter/server/web/*" }
+    { "glob": "mediacenter/server/web/*" },
+    { "glob": "mediacenter/server/web/app/*" },
+    { "glob": "mediacenter/server/web/tv/*" }
   ]
 }
