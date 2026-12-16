@@ -18,4 +18,16 @@ public interface MatchReferee {
      * @return the candidate the evidence describes, or empty when none clearly is
      */
     Optional<TitleCandidate> choose(String kind, String evidence, List<TitleCandidate> candidates);
+
+    /**
+     * Whether a folder on a shelf of series is one series — its seasons,
+     * parts and extras — or a collection grouping different titles.
+     *
+     * @param evidence the folder's name and what is inside it, as a person would describe it
+     * @return true for one series, false for a collection, empty when the
+     *         referee is not sure or cannot be asked
+     */
+    default Optional<Boolean> isOneSeries(String evidence) {
+        return Optional.empty();
+    }
 }

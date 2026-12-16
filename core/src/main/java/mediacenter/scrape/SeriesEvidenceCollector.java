@@ -74,6 +74,7 @@ public final class SeriesEvidenceCollector {
         }
 
         List<Path> seasonFolders = new ArrayList<>();
+        List<String> otherFolders = new ArrayList<>();
         List<String> looseVideoNames = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(seriesFolder)) {
             for (Path entry : stream) {
@@ -84,6 +85,8 @@ public final class SeriesEvidenceCollector {
                 if (Files.isDirectory(entry)) {
                     if (seasonWithin(entryName.toString()).isPresent()) {
                         seasonFolders.add(entry);
+                    } else if (!EXTRAS.matcher(entryName.toString()).find()) {
+                        otherFolders.add(entryName.toString());
                     }
                 } else if (VideoFiles.isVideoFileName(entryName.toString())) {
                     looseVideoNames.add(entryName.toString());
@@ -127,7 +130,9 @@ public final class SeriesEvidenceCollector {
         if (episodesPerSeason.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(new SeriesEvidence(folderName.toString(), episodesPerSeason, samples));
+        List<String> seasonNames = seasonFolders.stream().map(folder -> folder.getFileName().toString()).sorted().toList();
+        return Optional.of(new SeriesEvidence(folderName.toString(), episodesPerSeason, samples, seasonNames,
+                otherFolders.stream().sorted().toList()));
     }
 
     /** The number in a season folder's name, or empty when it is not one. */

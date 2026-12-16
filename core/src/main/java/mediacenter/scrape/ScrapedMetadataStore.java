@@ -91,6 +91,20 @@ public final class ScrapedMetadataStore {
     }
 
     /**
+     * Removes the folder's metadata, and the poster fetched with it where the
+     * locations keep posters apart from the media; a cover in the media
+     * itself is never touched.
+     */
+    public void forget(Path folder) {
+        try {
+            Files.deleteIfExists(metadataFile(folder));
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, e, () -> "Could not remove " + metadataFile(folder));
+        }
+        locations.forgetPoster(folder);
+    }
+
+    /**
      * Whether one film sharing its folder with others already carries its own
      * metadata. A folder holding a trilogy scrapes each video on its own, so
      * "already scraped" is a question about the video, never the folder.

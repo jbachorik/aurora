@@ -41,6 +41,14 @@ public sealed interface ScrapeLocations {
     default void prepare(Path subject) {
     }
 
+    /**
+     * Removes the poster fetched for a subject whose identification was
+     * wrong. Beside the media a poster cannot be told from the owner's own,
+     * so only posters kept apart are removed.
+     */
+    default void forgetPoster(Path subject) {
+    }
+
     /** Beside the media: {@code aurora-series.json} and {@code poster.jpg} in the title's folder. */
     static ScrapeLocations besideMedia() {
         return BesideMedia.INSTANCE;
@@ -138,6 +146,18 @@ public sealed interface ScrapeLocations {
                 return Optional.empty();
             }
             return Optional.of(folderFor(videoFile).resolve(POSTER + extension));
+        }
+
+        @Override
+        public void forgetPoster(Path subject) {
+            poster(subject).ifPresent(poster -> {
+                try {
+                    Files.deleteIfExists(poster);
+                } catch (IOException e) {
+                    // Left behind it shows a wrong picture, which the next
+                    // identification replaces; nothing worse.
+                }
+            });
         }
 
         /** The poster scraping fetched for a subject, if it fetched one. */

@@ -52,6 +52,28 @@ class ScrapedMetadataStoreTest {
     }
 
     @Test
+    @DisplayName("a wrong identification is forgotten with its poster, unless it was corrected by hand")
+    void forgetsAWrongIdentification(@TempDir Path temp) throws IOException {
+        ScrapeLocations.InFolder locations = ScrapeLocations.inFolder(temp.resolve("state"));
+        ScrapedMetadataStore kept = ScrapedMetadataStore.series(locations);
+        Path shelf = Files.createDirectory(temp.resolve("Animated"));
+        ScrapedMetadata wrong = new ScrapedMetadata("TMDB", 1, "Lesnye druzya!", Optional.of(1969), Optional.empty(),
+                Optional.empty(), "Animated", Instant.now());
+        assertTrue(kept.save(shelf, wrong));
+        Files.writeString(locations.posterTarget(shelf, "jpg").orElseThrow(), "poster");
+
+        SeriesScraper.forgetUnlessCorrected(kept, shelf);
+
+        assertFalse(kept.exists(shelf));
+        assertTrue(locations.poster(shelf).isEmpty());
+
+        Path corrected = Files.createDirectory(temp.resolve("Corrected"));
+        assertTrue(kept.save(corrected, metadata()));
+        SeriesScraper.forgetUnlessCorrected(kept, corrected);
+        assertTrue(kept.exists(corrected));
+    }
+
+    @Test
     @DisplayName("what the scraper learned survives in the series folder itself")
     void roundTripsThroughTheSeriesFolder(@TempDir Path temp) {
         assertFalse(store.exists(temp));

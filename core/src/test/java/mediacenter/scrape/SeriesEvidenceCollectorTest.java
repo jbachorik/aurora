@@ -38,6 +38,23 @@ class SeriesEvidenceCollectorTest {
     }
 
     @Test
+    @DisplayName("the folders inside are kept by name: seasons apart from the rest, extras left out")
+    void keepsTheFoldersInside(@TempDir Path temp) throws IOException {
+        Path shelf = Files.createDirectory(temp.resolve("Animated"));
+        Path druzya = Files.createDirectory(shelf.resolve("Lesnye.druzya.S01-16.1969-1986.RUS.BDRip"));
+        Files.createFile(druzya.resolve("Lesnye.druzya.S01.avi"));
+        Files.createFile(druzya.resolve("Lesnye.druzya.S02.avi"));
+        Files.createDirectories(shelf.resolve("Orbit Street").resolve("Season 1"));
+        Files.createDirectory(shelf.resolve("The Lamplighters"));
+        Files.createDirectory(shelf.resolve("Extras"));
+
+        SeriesEvidence evidence = collector.collect(shelf).orElseThrow();
+
+        assertEquals(java.util.List.of("Lesnye.druzya.S01-16.1969-1986.RUS.BDRip"), evidence.seasonFolders());
+        assertEquals(java.util.List.of("Orbit Street", "The Lamplighters"), evidence.otherFolders());
+    }
+
+    @Test
     @DisplayName("a flat folder's seasons come from the episode tags themselves")
     void readsFlatTaggedEpisodes(@TempDir Path temp) throws IOException {
         Path series = Files.createDirectory(temp.resolve("Chernobyl.2019.1080p"));
