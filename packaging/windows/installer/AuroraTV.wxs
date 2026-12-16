@@ -1,0 +1,126 @@
+<!--
+  The Aurora television server's Windows installer, built with WiX 5 by
+  build.ps1. It puts the native server and WinSW into Program Files, makes
+  them the service AuroraTV, started with Windows and again when it stops,
+  lets the server through the firewall from the local network, and starts it.
+
+  The service runs as the account asked for, so it reads the library with that
+  account's rights and keeps its settings in that account's profile. Windows
+  needs the account's password to start it; without one it runs as the local
+  service account instead, which cannot open network shares. The password is
+  not kept: every new version asks for it again, and an installation with no
+  one to ask (/quiet, /passive) is refused rather than quietly moved to the
+  local service account. See docs/development/running-and-deploying.md.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+  <Package Name="Aurora TV server"
+           Manufacturer="Aurora"
+           Version="$(Version)"
+           UpgradeCode="E5DA1AE9-121C-4A79-B18D-04299ED6A7A5"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer Aurora TV server is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/jbachorik/aurora" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- The account the service runs as; asked for on AccountDlg, or given on the command line. -->
+    <Property Id="SERVICEUSER" Secure="yes" />
+    <Property Id="SERVICEDOMAIN" Secure="yes" />
+    <Property Id="SERVICEPASSWORD" Secure="yes" Hidden="yes" />
+    <!-- 1 runs it as the local service account even when a user is remembered. -->
+    <Property Id="USELOCALSERVICE" Secure="yes" />
+    <Property Id="REMEMBEREDUSER" Secure="yes">
+      <RegistrySearch Id="RememberedUser" Root="HKLM" Key="Software\Aurora\TV server" Name="ServiceUser" Type="raw" />
+    </Property>
+    <Property Id="REMEMBEREDDOMAIN" Secure="yes">
+      <RegistrySearch Id="RememberedDomain" Root="HKLM" Key="Software\Aurora\TV server" Name="ServiceDomain" Type="raw" />
+    </Property>
+
+    <!-- Offer the account used last time, or else whoever is installing. -->
+    <SetProperty Action="OfferRememberedUser" Id="SERVICEUSER" Value="[REMEMBEREDUSER]" After="AppSearch"
+                 Sequence="both" Condition="NOT SERVICEUSER AND REMEMBEREDUSER" />
+    <SetProperty Action="OfferRememberedDomain" Id="SERVICEDOMAIN" Value="[REMEMBEREDDOMAIN]" After="OfferRememberedUser"
+                 Sequence="both" Condition="NOT SERVICEDOMAIN AND REMEMBEREDDOMAIN" />
+    <SetProperty Action="OfferInstallingUser" Id="SERVICEUSER" Value="[LogonUser]" After="OfferRememberedDomain"
+                 Sequence="both" Condition="NOT SERVICEUSER" />
+    <SetProperty Action="OfferInstallingDomain" Id="SERVICEDOMAIN" Value="[%USERDOMAIN]" After="OfferInstallingUser"
+                 Sequence="both" Condition="NOT SERVICEDOMAIN" />
+
+    <!-- What the service is installed with: the user when there is a password, else the local service. -->
+    <SetProperty Action="LogOnAsUser" Id="SERVICEACCOUNT" Value="[SERVICEDOMAIN]\[SERVICEUSER]" Before="InstallInitialize"
+                 Sequence="execute" Condition="SERVICEPASSWORD AND NOT USELOCALSERVICE" />
+    <SetProperty Action="LogOnPassword" Id="SERVICELOGONPASSWORD" Value="[SERVICEPASSWORD]" After="LogOnAsUser"
+                 Sequence="execute" Condition="SERVICEPASSWORD AND NOT USELOCALSERVICE" />
+    <SetProperty Action="LogOnAsLocalService" Id="SERVICEACCOUNT" Value="NT AUTHORITY\LocalService" After="LogOnPassword"
+                 Sequence="execute" Condition="NOT SERVICEPASSWORD OR USELOCALSERVICE" />
+    <Property Id="SERVICELOGONPASSWORD" Hidden="yes" />
+
+    <Launch Condition="Installed OR UILevel &gt;= 5 OR SERVICEPASSWORD OR USELOCALSERVICE OR NOT REMEMBEREDUSER"
+            Message="The Aurora TV server runs as [REMEMBEREDDOMAIN]\[REMEMBEREDUSER], and Windows needs that account's password again to keep it so. Install with SERVICEPASSWORD=..., or with USELOCALSERVICE=1 to run it as the local service account, or without /quiet or /passive to be asked." />
+
+    <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT" Sequence="ui" After="CostFinalize"
+                 Value="The server is running. On the television or any computer here, open http://[ComputerName]:8642/settings (or the port its settings name) and add the library's folders." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Aurora TV server" />
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <!-- What the server writes to its console, kept by WinSW; the service account must write here. -->
+      <Directory Id="DATAFOLDER" Name="Aurora TV server">
+        <Directory Id="LOGFOLDER" Name="logs" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Server" Title="Aurora TV server" AllowAbsent="no">
+      <Component Id="ServerExecutable" Directory="INSTALLFOLDER">
+        <File Id="ServerExe" Source="$(NativeDir)\aurora-tv-server.exe" KeyPath="yes">
+          <!-- The program, not a port: the port is a setting. The local network only. -->
+          <fw:FirewallException Id="ServerFirewall" Name="Aurora TV server" Scope="localSubnet" Profile="all"
+                                Description="Lets televisions on the local network reach the Aurora TV server." />
+        </File>
+      </Component>
+      <Files Directory="INSTALLFOLDER" Include="$(NativeDir)\**">
+        <Exclude Files="$(NativeDir)\aurora-tv-server.exe" />
+      </Files>
+
+      <Component Id="Service" Directory="INSTALLFOLDER">
+        <File Id="WinSWExe" Source="$(WinSW)" Name="aurora-tv-service.exe" KeyPath="yes" />
+        <File Id="WinSWConfig" Source="$(sys.SOURCEFILEDIR)aurora-tv-service.xml" Name="aurora-tv-service.xml" />
+        <File Id="WinSWLicense" Source="$(WinSWLicense)" Name="WinSW-LICENSE.txt" />
+        <File Id="AuroraLicense" Source="$(sys.SOURCEFILEDIR)..\..\..\LICENSE" Name="LICENSE.txt" />
+        <ServiceInstall Id="AuroraTV" Name="AuroraTV" DisplayName="Aurora TV server"
+                        Description="Serves the media library to the television."
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Vital="yes"
+                        Account="[SERVICEACCOUNT]" Password="[SERVICELOGONPASSWORD]">
+          <ServiceConfig DelayedAutoStart="yes" OnInstall="yes" OnReinstall="yes" />
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart" RestartServiceDelayInSeconds="30"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="AuroraTV" Name="AuroraTV" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+
+      <Component Id="Logs" Directory="LOGFOLDER" Guid="6F4E2A5C-1D7B-4C1E-9B8A-3C2D5E7F9A10">
+        <CreateFolder>
+          <!-- Administrators and the system in full; the service accounts may write. -->
+          <PermissionEx Sddl="D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;AU)(A;OICI;0x1301bf;;;LS)" />
+        </CreateFolder>
+      </Component>
+
+      <!-- Remembers the account for the next version, and lets it run services. -->
+      <Component Id="ServiceAccount" Directory="INSTALLFOLDER" Condition="SERVICEPASSWORD AND NOT USELOCALSERVICE">
+        <RegistryValue Root="HKLM" Key="Software\Aurora\TV server" Name="ServiceUser" Value="[SERVICEUSER]"
+                       Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Aurora\TV server" Name="ServiceDomain" Value="[SERVICEDOMAIN]"
+                       Type="string" />
+        <util:User Id="ServiceLogOn" Name="[SERVICEUSER]" Domain="[SERVICEDOMAIN]" CreateUser="no"
+                   LogonAsService="yes" RemoveOnUninstall="no" />
+      </Component>
+    </Feature>
+
+    <UIRef Id="AuroraUI" />
+  </Package>
+</Wix>

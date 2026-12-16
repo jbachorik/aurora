@@ -73,7 +73,9 @@ The server serves the pages from its build: after changing one, run
 Windows and Linux with Liberica 25 Full, and on macOS (arm64) too for `master`
 and for a run started by hand (Actions → CI → Run workflow, on the branch). A
 failing run uploads the test report. `release.yml` builds and publishes the
-app's images.
+app's images, then starts `server.yml`, which builds, tries and attaches the
+server's packages (see
+[running and deploying](running-and-deploying.md#packages-and-releases)).
 
 Pull requests leave macOS out because GitHub's macOS arm64 runners are often
 not to be had: a job that fails after 15 minutes with "The job was not acquired

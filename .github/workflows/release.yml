@@ -169,6 +169,8 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+      # To start server.yml, which attaches the TV server's packages.
+      actions: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -258,3 +260,17 @@ jobs:
               --verify-tag
             echo "Created the $release release."
           fi
+
+      # A release made with this workflow's token starts no other workflow by
+      # itself, so the TV server's packages are asked for here, built from the
+      # same commit and attached to the same release.
+      - name: Build and attach the TV server's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -e
+          release="${{ steps.tag.outputs.release }}"
+          gh workflow run server.yml --ref "$release" -f release="$release"
+          echo "Started server.yml for $release."

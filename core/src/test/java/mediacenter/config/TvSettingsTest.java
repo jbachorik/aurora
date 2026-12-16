@@ -2,6 +2,7 @@ package mediacenter.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -185,9 +186,30 @@ class TvSettingsTest {
     }
 
     @Test
-    void aFileWithoutAMediaRootIsRefused(@TempDir Path temp) throws IOException {
-        assertThrows(JsonException.class,
-                () -> TvSettings.fromJson(Json.parseObject("{\"mediaRoots\":[]}"), STATE));
+    void aMissingFileIsMadeAndAnExistingOneKept(@TempDir Path temp) throws IOException, JsonException {
+        Path file = temp.resolve("new").resolve("tv.json");
+        TvSettings.Created made = TvSettings.readOrCreate(file);
+        assertTrue(made.isNew());
+        assertTrue(made.settings().mediaRoots().isEmpty());
+        assertTrue(Files.isRegularFile(file));
+
+        TvSettings.Created again = TvSettings.readOrCreate(file);
+        assertFalse(again.isNew());
+        assertEquals(made.settings(), again.settings());
+
+        Path broken = temp.resolve("broken.json");
+        Files.writeString(broken, "{ not json");
+        assertThrows(JsonException.class, () -> TvSettings.readOrCreate(broken));
+        assertEquals("{ not json", Files.readString(broken));
+    }
+
+    @Test
+    void aFileWithoutAMediaRootIsReadAndABrokenOneRefused(@TempDir Path temp) throws IOException, JsonException {
+        // A server just installed has no roots yet; they are added on the settings page.
+        TvSettings empty = TvSettings.fromJson(Json.parseObject("{\"mediaRoots\":[]}"), STATE);
+        assertTrue(empty.mediaRoots().isEmpty());
+        assertNull(empty.ingest().libraryRoot());
+        assertEquals(empty, TvSettings.fromJson(empty.toJson(), STATE));
         assertThrows(IOException.class, () -> TvSettings.read(temp.resolve("missing.json")));
 
         Path broken = temp.resolve("tv.json");

@@ -51,11 +51,15 @@ public final class ServerMain {
         }
 
         TvSettings settings;
+        boolean madeNow;
         try {
-            settings = TvSettings.read(configFile);
+            // A server just installed makes its own file, and is set up on its settings page.
+            TvSettings.Created created = TvSettings.readOrCreate(configFile);
+            settings = created.settings();
+            madeNow = created.isNew();
         } catch (IOException | JsonException e) {
             System.err.println("Cannot use the configuration " + configFile + ": " + e.getMessage());
-            System.err.println("Copy config.example.json there and adjust it, or name a file with --config.");
+            System.err.println("Correct it, or move it aside for a new one to be made, or name another with --config.");
             System.exit(2);
             return;
         }
@@ -65,6 +69,10 @@ public final class ServerMain {
         Logger log = Logger.getLogger(ServerMain.class.getName());
         Path usedConfig = configFile;
         log.log(Level.INFO, () -> "Configuration: " + usedConfig.toAbsolutePath());
+        if (madeNow) {
+            log.log(Level.INFO, () -> "There were no settings, so new ones were made; add the library's folders"
+                    + " on the settings page, http://<this machine>:" + settings.server().port() + "/settings");
+        }
         log.log(Level.INFO, () -> "State directory: " + settings.stateDirectory().toAbsolutePath());
         for (MediaRoot root : settings.mediaRoots()) {
             log.log(Level.INFO, () -> "Media root \"" + root.displayName() + "\": " + root.path());

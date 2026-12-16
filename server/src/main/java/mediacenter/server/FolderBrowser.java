@@ -53,7 +53,9 @@ final class FolderBrowser {
         List<Path> named = new ArrayList<>();
         settings.mediaRoots().forEach(root -> named.add(root.path()));
         named.addAll(settings.ingest().watchedFolders());
-        named.add(settings.ingest().libraryRoot());
+        if (settings.ingest().libraryRoot() != null) {
+            named.add(settings.ingest().libraryRoot());
+        }
         named.add(settings.stateDirectory());
         return new FolderBrowser(drives, shares(named));
     }

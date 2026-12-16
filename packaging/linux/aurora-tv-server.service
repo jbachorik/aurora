@@ -1,0 +1,23 @@
+# The Aurora television server as a systemd service. install.sh puts it in
+# /etc/systemd/system with the server in /opt/aurora-tv-server, run as the
+# system user "aurora", whose settings are ~aurora/.config/SimpleMediaCenter.
+[Unit]
+Description=Aurora TV server
+Documentation=https://github.com/jbachorik/aurora
+# The library is often a network share: wait for the network and the mounts.
+Wants=network-online.target
+After=network-online.target remote-fs.target
+
+[Service]
+Type=simple
+User=aurora
+ExecStart=/opt/aurora-tv-server/aurora-tv-server
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
