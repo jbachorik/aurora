@@ -41,4 +41,19 @@ class FilmsOnSeriesShelfTest {
         assertFalse(ScrapeService.holdsFilmNames(folder(temp, "Empty", "poster.jpg")));
         assertFalse(ScrapeService.holdsFilmNames(temp.resolve("missing")));
     }
+
+    @Test
+    @DisplayName("numbered shorts that each carry their own year are films; a dated series is not")
+    void datedShorts(@TempDir Path temp) throws IOException {
+        assertTrue(ScrapeService.holdsDatedShorts(folder(temp, "Tom & Rex",
+                "Tom And Rex - 001 - First Chase (1940).avi",
+                "Tom And Rex - 002 - Second Chase (1941).avi",
+                "Tom And Rex - 045 - Rex_s Diary (1949).avi")));
+        assertFalse(ScrapeService.holdsDatedShorts(folder(temp, "One Season",
+                "Show.S01E01.2019.mkv", "Show.S01E02.2019.mkv")), "one year for all is a season");
+        assertFalse(ScrapeService.holdsDatedShorts(folder(temp, "Undated",
+                "Show - 001 - Pilot (1940).avi", "Show - 002 - Second.avi")), "every one must be dated");
+        assertFalse(ScrapeService.holdsDatedShorts(folder(temp, "Lone",
+                "Show - 001 - Pilot (1940).avi")));
+    }
 }
