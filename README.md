@@ -1162,7 +1162,10 @@ off.
 The settings worth changing from the sofa can be changed at
 `http://<this machine>:8642/tv/settings`, or with **⚙ Settings** at the top
 right of the library: **Up** from a folder's first line reaches it, and **OK**
-opens it. The page has these tabs:
+opens it. In the television app, the page goes back to the library when the
+app is sent to the background (another input, the Home screen, the
+television switched off), so the app never comes back on Settings; changes
+not yet saved are let go. The page has these tabs:
 
 - **Library**: the media roots and the hidden folders.
 - **Photographs**: the slideshow's pace and music, describing, labelling,
