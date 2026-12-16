@@ -164,16 +164,26 @@ public final class VisionPhotoDescriber {
         body.put("model", new JsonString(model));
         body.put("messages", new JsonArray(List.of(new JsonObject(message))));
         body.put("stream", new JsonBoolean(false));
+        Reasoning.limit(body, model);
         body.put("format", new JsonString("json"));
         body.put("options", new JsonObject(Map.of("temperature", new JsonNumber(0.2))));
         try {
-            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(endpoint + "/api/chat"))
-                    .timeout(RESPONSE_TIMEOUT)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(Json.write(new JsonObject(body)), StandardCharsets.UTF_8));
-            apiKey.ifPresent(key -> request.header("Authorization", "Bearer " + key));
-            HttpResponse<String> response = client.send(request.build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> sent;
+            do {
+                HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(endpoint + "/api/chat"))
+                        .timeout(RESPONSE_TIMEOUT)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(Json.write(new JsonObject(body)),
+                                StandardCharsets.UTF_8));
+                apiKey.ifPresent(key -> request.header("Authorization", "Bearer " + key));
+                sent = client.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (Reasoning.refused(model, sent.statusCode(), sent.body())) {
+                    body.remove("think");
+                    continue;
+                }
+                break;
+            } while (true);
+            HttpResponse<String> response = sent;
             if (response.statusCode() != 200) {
                 LOG.log(Level.INFO, () -> "The vision model answered HTTP " + response.statusCode());
                 return Optional.empty();
