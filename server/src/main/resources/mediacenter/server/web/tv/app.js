@@ -111,11 +111,61 @@
             tvLog('screen saver ' + (data.on ? 'on' : 'off') + ': ' + (data.ok ? 'done' : 'refused, ' + data.error));
         } else if (data.aurora === 'visibility') {
             tvLog('the app was ' + (data.hidden ? 'sent to the background' : 'brought back'));
+            if (!data.hidden) { checkVersion(true); }
         }
     });
     document.addEventListener('visibilitychange', function () {
         tvLog('the page is ' + (document.hidden ? 'hidden' : 'shown'));
+        if (!document.hidden) { checkVersion(true); }
     });
+
+    // -- a new version of the page -----------------------------------------------------
+    //
+    // A television keeps the app, and this page in it, from one evening to the
+    // next, so a deploy would never reach it. The server says which version
+    // of the pages it serves; when that changes, the page loads itself again
+    // at the first moment nobody would notice: never during a film, a
+    // slideshow or music, nor with a question open, and while someone is
+    // browsing only once the remote has rested a minute — or at once, when
+    // the app has just come back and nobody has pressed anything yet.
+
+    var VERSION_CHECK_MILLIS = 5 * 60 * 1000;
+    var RELOAD_TRY_MILLIS = 15 * 1000;
+    var KEYS_REST_MILLIS = 60 * 1000;
+    var pagesVersion = null;
+    var reloadPending = false;
+    var lastKeyAt = 0;
+
+    function checkVersion(justBack) {
+        fetch('/api/pages-version', { cache: 'no-store' })
+            .then(function (response) { return response.json(); })
+            .then(function (answer) {
+                if (!answer || !answer.version || answer.version === 'unknown') { return; }
+                if (pagesVersion === null) { pagesVersion = answer.version; return; }
+                if (answer.version !== pagesVersion) {
+                    reloadPending = true;
+                    reloadWhenUnnoticed(justBack);
+                }
+            })
+            .catch(function () { /* the server is away, perhaps being replaced: asked again later */ });
+    }
+
+    function busy() {
+        return !!(state.playing || state.dialog || state.viewing || state.musicView || state.searching
+            || state.waiting || musicPlaying());
+    }
+
+    function reloadWhenUnnoticed(justBack) {
+        if (!reloadPending || busy()) { return; }
+        if (!justBack && Date.now() - lastKeyAt < KEYS_REST_MILLIS) { return; }
+        tvLog('a new version of the page: loading it');
+        location.reload();
+    }
+
+    document.addEventListener('keydown', function () { lastKeyAt = Date.now(); }, true);
+    setInterval(function () { checkVersion(false); }, VERSION_CHECK_MILLIS);
+    setInterval(function () { reloadWhenUnnoticed(false); }, RELOAD_TRY_MILLIS);
+    checkVersion(false);
 
     function fullScreen() {
         if (!ON_TELEVISION || IN_APP || isFullScreen()) { return; }
