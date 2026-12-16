@@ -282,6 +282,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/usage", guarded(this::handleUsage));
         server.createContext("/api/status", guarded(this::handleStatus));
         server.createContext("/api/tv-log", guarded(this::handleTelevisionLog));
+        server.createContext("/api/pages-version", guarded(this::handlePagesVersion));
         server.createContext("/api/track-length", guarded(this::handleTrackLength));
         server.createContext("/music-video", guarded(this::handleMusicVideo));
         server.createContext("/api/photo-search", guarded(this::handlePhotoSearch));
@@ -1592,8 +1593,14 @@ public final class TvServer implements AutoCloseable {
         members.put("resume", viewing.resume(file).<JsonValue>map(TvServer::resumeJson).orElse(JsonNull.INSTANCE));
         members.put("art", new JsonString("/art?path=" + encode(childPath)));
         members.put("media", new JsonString("/media?path=" + encode(childPath)));
-        subtitles(entry.name(), listing.fileNames()).ifPresent(name -> members.put("subtitles",
-                new JsonString("/media?path=" + encode(Library.child(folder.relative(), name)))));
+        List<String> beside = allSubtitles(entry.name(), listing.fileNames());
+        List<String> sources = beside.stream()
+                .map(name -> "/media?path=" + encode(Library.child(folder.relative(), name))).toList();
+        if (!sources.isEmpty()) {
+            members.put("subtitles", new JsonString(sources.getFirst()));
+        }
+        members.put("subtitleTracks", subtitleTracks(sources,
+                beside.stream().map(name -> subtitleLabel(entry.name(), name)).toList()));
         return new JsonObject(members);
     }
 
@@ -1611,26 +1618,63 @@ public final class TvServer implements AutoCloseable {
      * arrived as {@code Film.en.srt}. Of several, the first by name.
      */
     static Optional<String> subtitles(String videoName, Set<String> fileNames) {
+        return allSubtitles(videoName, fileNames).stream().findFirst();
+    }
+
+    /**
+     * Every WebVTT file beside a video, in the order {@link #subtitles} takes
+     * the first of: {@code Film.vtt}, then those with a language, by name.
+     */
+    static List<String> allSubtitles(String videoName, Set<String> fileNames) {
         String base = VideoFiles.withoutExtension(videoName).toLowerCase(Locale.ROOT);
-        Optional<String> exact = fileNames.stream()
+        List<String> found = new ArrayList<>();
+        fileNames.stream()
                 .filter(name -> name.toLowerCase(Locale.ROOT).equals(base + ".vtt"))
-                .findFirst();
-        if (exact.isPresent()) {
-            return exact;
-        }
-        return fileNames.stream()
-                .filter(name -> {
-                    String lower = name.toLowerCase(Locale.ROOT);
-                    if (!lower.startsWith(base + ".") || !lower.endsWith(".vtt")) {
-                        return false;
-                    }
-                    String middle = lower.substring(base.length() + 1, lower.length() - ".vtt".length());
-                    // A language tag, not the name of another video that
-                    // merely starts the same ("Film.Part2.vtt" is not one).
-                    return middle.matches("[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?");
-                })
                 .sorted()
-                .findFirst();
+                .forEach(found::add);
+        fileNames.stream()
+                .filter(name -> languageOf(base, name).isPresent())
+                .sorted()
+                .forEach(found::add);
+        return found;
+    }
+
+    /** "English" for {@code Film.en.vtt}, "Subtitles" for {@code Film.vtt}. */
+    static String subtitleLabel(String videoName, String fileName) {
+        String base = VideoFiles.withoutExtension(videoName).toLowerCase(Locale.ROOT);
+        return languageOf(base, fileName).map(tag -> {
+            String language = tag.split("[-_]")[0];
+            String named = Locale.forLanguageTag(language).getDisplayLanguage(Locale.ENGLISH);
+            return named.isBlank() || named.equalsIgnoreCase(language) ? tag : named;
+        }).orElse("Subtitles");
+    }
+
+    /**
+     * The language between a video's name and {@code .vtt} — a language tag,
+     * not the name of another video that merely starts the same
+     * ("Film.Part2.vtt" is not one).
+     */
+    private static Optional<String> languageOf(String base, String fileName) {
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        // "Film.vtt" itself has nothing between the name and the extension.
+        if (!lower.startsWith(base + ".") || !lower.endsWith(".vtt")
+                || lower.length() <= base.length() + 1 + ".vtt".length()) {
+            return Optional.empty();
+        }
+        String middle = lower.substring(base.length() + 1, lower.length() - ".vtt".length());
+        return middle.matches("[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?") ? Optional.of(middle) : Optional.empty();
+    }
+
+    /** The subtitle tracks a page can offer: where each is, and what to call it. */
+    private static JsonArray subtitleTracks(List<String> sources, List<String> labels) {
+        List<JsonValue> tracks = new ArrayList<>();
+        for (int i = 0; i < sources.size(); i++) {
+            Map<String, JsonValue> track = new LinkedHashMap<>();
+            track.put("src", new JsonString(sources.get(i)));
+            track.put("label", new JsonString(labels.get(i)));
+            tracks.add(new JsonObject(track));
+        }
+        return new JsonArray(tracks);
     }
 
     // -- progress ------------------------------------------------------------------
@@ -2026,6 +2070,15 @@ public final class TvServer implements AutoCloseable {
     }
 
     /** What the server is doing in the background, for the settings page's status tab. */
+    /** {@code {"version": "…"}}: the pages' fingerprint, which a page left open compares with its own. */
+    private void handlePagesVersion(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        respondJson(exchange, 200, new JsonObject(Map.of("version", new JsonString(Pages.version()))));
+    }
+
     private void handleStatus(HttpExchange exchange) throws IOException {
         if (!isRead(exchange)) {
             respondJson(exchange, 405, error("Use GET"));
@@ -2190,6 +2243,14 @@ public final class TvServer implements AutoCloseable {
         members.put("subtitles", status.streaming() && !status.subtitles().isEmpty()
                 ? new JsonString(live + encode(status.subtitles().getFirst()))
                 : JsonNull.INSTANCE);
+        List<String> liveSources = status.streaming()
+                ? status.subtitles().stream().map(name -> live + encode(name)).toList()
+                : List.of();
+        List<String> liveLabels = new ArrayList<>();
+        for (int i = 0; i < liveSources.size(); i++) {
+            liveLabels.add(liveSources.size() == 1 ? "Subtitles" : "Subtitles " + (i + 1));
+        }
+        members.put("subtitleTracks", subtitleTracks(liveSources, liveLabels));
         // A stream-only conversion's finished file is played from where it was made.
         status.watchFile().ifPresent(name -> members.put("media", new JsonString(live + name)));
         status.resultName().ifPresent(name -> {

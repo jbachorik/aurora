@@ -25,7 +25,7 @@
     var el = {};
     ['title', 'crumbs', 'gear', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
         'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
-        'bar-fill', 'overlay-time', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
+        'bar-fill', 'overlay-time', 'controls', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
         'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
         'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics'].forEach(function (id) {
@@ -41,6 +41,11 @@
         retry: null,           // timer for a listing that is still loading
         playing: null,         // the entry in the player
         queue: [],             // what plays after it: the rest of a series' folder, or "Play all"
+        played: [],            // what played before it, for Previous: the earlier episodes, nearest last
+        lastEntry: null,       // the video the player last let go of, until the next one starts
+        controlFocus: 2,       // which of the paused player's controls has the focus
+        audioLanguage: null,   // the audio track chosen last, by language, for the episodes after
+        subtitleChoice: null,  // the subtitles chosen last, by name, or 'off'
         carryFrom: null,       // the season's folder whose next season follows once the queue is done
         lastReported: 0,
         dialog: null,          // { options: [...], focus: n }
@@ -111,11 +116,61 @@
             tvLog('screen saver ' + (data.on ? 'on' : 'off') + ': ' + (data.ok ? 'done' : 'refused, ' + data.error));
         } else if (data.aurora === 'visibility') {
             tvLog('the app was ' + (data.hidden ? 'sent to the background' : 'brought back'));
+            if (!data.hidden) { checkVersion(true); }
         }
     });
     document.addEventListener('visibilitychange', function () {
         tvLog('the page is ' + (document.hidden ? 'hidden' : 'shown'));
+        if (!document.hidden) { checkVersion(true); }
     });
+
+    // -- a new version of the page -----------------------------------------------------
+    //
+    // A television keeps the app, and this page in it, from one evening to the
+    // next, so a deploy would never reach it. The server says which version
+    // of the pages it serves; when that changes, the page loads itself again
+    // at the first moment nobody would notice: never during a film, a
+    // slideshow or music, nor with a question open, and while someone is
+    // browsing only once the remote has rested a minute — or at once, when
+    // the app has just come back and nobody has pressed anything yet.
+
+    var VERSION_CHECK_MILLIS = 5 * 60 * 1000;
+    var RELOAD_TRY_MILLIS = 15 * 1000;
+    var KEYS_REST_MILLIS = 60 * 1000;
+    var pagesVersion = null;
+    var reloadPending = false;
+    var lastKeyAt = 0;
+
+    function checkVersion(justBack) {
+        fetch('/api/pages-version', { cache: 'no-store' })
+            .then(function (response) { return response.json(); })
+            .then(function (answer) {
+                if (!answer || !answer.version || answer.version === 'unknown') { return; }
+                if (pagesVersion === null) { pagesVersion = answer.version; return; }
+                if (answer.version !== pagesVersion) {
+                    reloadPending = true;
+                    reloadWhenUnnoticed(justBack);
+                }
+            })
+            .catch(function () { /* the server is away, perhaps being replaced: asked again later */ });
+    }
+
+    function busy() {
+        return !!(state.playing || state.dialog || state.viewing || state.musicView || state.searching
+            || state.waiting || musicPlaying());
+    }
+
+    function reloadWhenUnnoticed(justBack) {
+        if (!reloadPending || busy()) { return; }
+        if (!justBack && Date.now() - lastKeyAt < KEYS_REST_MILLIS) { return; }
+        tvLog('a new version of the page: loading it');
+        location.reload();
+    }
+
+    document.addEventListener('keydown', function () { lastKeyAt = Date.now(); }, true);
+    setInterval(function () { checkVersion(false); }, VERSION_CHECK_MILLIS);
+    setInterval(function () { reloadWhenUnnoticed(false); }, RELOAD_TRY_MILLIS);
+    checkVersion(false);
 
     function fullScreen() {
         if (!ON_TELEVISION || IN_APP || isFullScreen()) { return; }
@@ -960,6 +1015,19 @@
 
     // -- acting on the focused line -------------------------------------------------
 
+    /**
+     * What plays after the video at this place in the folder, and before it:
+     * in a TV root, or a folder of episodes anywhere, the next one follows.
+     * Every way of starting a video from the list goes through here.
+     */
+    function lineUp(index) {
+        var series = state.folder.rootType === 'tv' || state.folder.episodes;
+        state.queue = series ? videosAfter(state.folder, index) : [];
+        state.played = series ? videosBefore(state.folder, index) : [];
+        state.lastEntry = null;
+        state.carryFrom = series && isSeason(state.folder.name) ? state.folder.path : null;
+    }
+
     function activate() {
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
@@ -971,10 +1039,7 @@
         if (entry.type === 'playlist') { openSearch('music'); return; }
         if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
         if (entry.type === 'nowplaying') { openMusicView(); return; }
-        // In a TV root, or a folder of episodes anywhere, the next one follows.
-        var series = state.folder.rootType === 'tv' || state.folder.episodes;
-        state.queue = series ? videosAfter(state.folder, state.focus) : [];
-        state.carryFrom = series && isSeason(state.folder.name) ? state.folder.path : null;
+        lineUp(state.focus);
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
             if (entry.convertible) { convert(entry); } else { toast('Not converted for the television (' + entry.reason + ')'); }
@@ -1096,7 +1161,10 @@
             }
             if (entry.resume && entry.resume.position >= RESUME_WORTH_ASKING_SECONDS) {
                 if (entry.tvReady) {
-                    options.push({ label: 'Play from the beginning', run: function () { play(entry, 0); } });
+                    options.push({ label: 'Play from the beginning', run: function () {
+                        lineUp(state.folder.entries.indexOf(entry));
+                        play(entry, 0);
+                    } });
                 }
                 options.push({ label: 'Forget where it stopped (' + clock(entry.resume.position) + ')', run: function () {
                     mark(entry, { forgetResume: true }, function () { return 'It will start from the beginning'; });
@@ -2482,6 +2550,10 @@
         return folder.entries.slice(index + 1).filter(function (entry) { return entry.type === 'video'; });
     }
 
+    function videosBefore(folder, index) {
+        return folder.entries.slice(0, index).filter(function (entry) { return entry.type === 'video'; });
+    }
+
     /**
      * Every video in a folder and the folders in it, in the order the library
      * shows them (a season's folder after the one before it), then plays them.
@@ -2498,6 +2570,8 @@
                 return;
             }
             state.queue = videos;
+            state.played = [];
+            state.lastEntry = null;
             state.carryFrom = null;   // all of it is in the queue already
             playNext();
         }).catch(function () { toast('The server is not answering'); });
@@ -2532,6 +2606,8 @@
 
     /** Starts the first video of the queue that the television can play, or convert. */
     function playNext() {
+        // The one that just let go is now the one before.
+        if (state.lastEntry) { state.played.push(state.lastEntry); state.lastEntry = null; }
         while (state.queue.length) {
             var entry = state.queue.shift();
             if (entry.tvReady === false && !entry.convertible) { continue; }
@@ -2663,7 +2739,8 @@
             stopWaiting();
             var live = {
                 type: 'video', title: entry.title, path: entry.path, media: status.stream,
-                duration: status.duration, subtitles: status.subtitles, live: true, source: entry
+                duration: status.duration, subtitles: status.subtitles, subtitleTracks: status.subtitleTracks,
+                live: true, source: entry
             };
             var encoded = (status.duration || 0) * status.progress;
             var from = entry.resume && entry.resume.position < encoded - 30 ? entry.resume.position : 0;
@@ -2764,18 +2841,27 @@
         el['overlay-title'].textContent = entry.title;
         el.player.hidden = false;
         el.player.classList.remove('pointing');
+        // Off before they go: a track removed while showing leaves its line on screen.
+        showSubtitles(-1);
         while (video.firstChild) { video.removeChild(video.firstChild); }
-        if (entry.subtitles) {
+        var subtitles = subtitleSources(entry);
+        var shown = subtitleToShow(subtitles);
+        subtitles.forEach(function (source, index) {
             var track = document.createElement('track');
             track.kind = 'subtitles';
-            track.src = entry.subtitles;
-            track.default = true;
+            track.src = source.src;
+            track.label = source.label;
+            if (index === shown) { track.default = true; }
             video.appendChild(track);
-        }
+        });
         video.src = entry.media;
         video.addEventListener('loadedmetadata', function seek() {
             video.removeEventListener('loadedmetadata', seek);
             if (from > 0) { video.currentTime = from; }
+            showSubtitles(shown);
+            chooseAudioLanguage();
+            var tracks = video.audioTracks;
+            tvLog(tracks ? 'audio tracks: ' + tracks.length : 'audio tracks: the television offers no choice');
         });
         var started = video.play();
         if (started && started.catch) { started.catch(function () { /* the error event reports it */ }); }
@@ -2801,11 +2887,14 @@
         }).catch(function () { /* the next report carries the position anyway */ });
     }
 
-    function stop(finished) {
+    /** Lets the video go: finished, stopped (the queue with it), or skipped (keepQueue). */
+    function stop(finished, keepQueue) {
         if (!state.playing) { return; }
-        if (!finished) { state.queue = []; state.carryFrom = null; }
+        if (!finished && !keepQueue) { state.queue = []; state.carryFrom = null; }
         report(finished ? lengthOf(state.playing) : video.currentTime);
+        state.lastEntry = state.playing;
         state.playing = null;
+        el.overlay.classList.remove('paused');
         video.pause();
         video.removeAttribute('src');
         video.load();
@@ -2916,7 +3005,14 @@
             report(video.currentTime);
         }
     });
-    video.addEventListener('pause', function () { if (state.playing) { report(video.currentTime); flash(); } });
+    video.addEventListener('pause', function () {
+        if (!state.playing) { return; }
+        report(video.currentTime);
+        state.controlFocus = CONTROL_RESUME;
+        showControls(true);
+        flash();
+    });
+    video.addEventListener('play', function () { showControls(false); });
     video.addEventListener('ended', function () {
         stop(true);
         offerNext();
@@ -2939,7 +3035,208 @@
         toast('The television could not play "' + title + '"');
     });
 
+    // -- the paused player's controls ------------------------------------------------
+
+    var CONTROL_RESUME = 2;
+    var RESTART_RATHER_THAN_PREVIOUS_SECONDS = 15;
+
+    /** What the row offers: the fixed six, then audio and subtitles where there is a choice. */
+    function currentControls() {
+        var controls = [
+            { label: '◀◀ Previous', run: previousVideo },
+            { label: '−' + SEEK_BACK_SECONDS + ' s', run: function () { seek(-SEEK_BACK_SECONDS); } },
+            { label: '▶ Resume', run: function () { video.play(); flash(); } },
+            { label: '+' + SEEK_FORWARD_SECONDS + ' s', run: function () { seek(SEEK_FORWARD_SECONDS); } },
+            { label: 'Next ▶▶', run: nextVideo, off: !state.queue.length && !state.carryFrom },
+            { label: '■ Stop', run: function () { stop(false); } }
+        ];
+        var audio = audioChoices();
+        if (audio) {
+            controls.push({ label: 'Audio: ' + audio.current, run: function () { askAudio(audio); } });
+        }
+        var subtitles = subtitleChoices();
+        if (subtitles.length) {
+            var current = subtitles.filter(function (choice) { return choice.showing; })[0];
+            controls.push({ label: 'Subtitles: ' + (current ? current.label : 'Off'), run: askSubtitles });
+        }
+        return controls;
+    }
+
+    function showControls(paused) {
+        el.overlay.classList.toggle('paused', paused);
+        if (paused) { renderControls(); }
+        liftSubtitles(paused);
+    }
+
+    /** Paused, the subtitles stand above the controls rather than under them. */
+    var LIFTED_SUBTITLE_LINE = -6;
+    function liftSubtitles(lifted) {
+        var tracks = video.textTracks;
+        for (var i = 0; tracks && i < tracks.length; i++) {
+            var cues = tracks[i].cues;
+            for (var j = 0; cues && j < cues.length; j++) {
+                cues[j].line = lifted ? LIFTED_SUBTITLE_LINE : 'auto';
+            }
+        }
+    }
+
+    function renderControls() {
+        var controls = currentControls();
+        state.controlFocus = Math.min(state.controlFocus, controls.length - 1);
+        el.controls.innerHTML = '';
+        controls.forEach(function (control, index) {
+            var node = document.createElement('div');
+            node.className = 'control' + (index === state.controlFocus ? ' focused' : '') + (control.off ? ' off' : '');
+            node.textContent = control.label;
+            node.addEventListener('click', function (event) {
+                event.stopPropagation();
+                state.controlFocus = index;
+                control.run();
+            });
+            el.controls.appendChild(node);
+        });
+    }
+
+    /** Back to the start of this video, or, near its start, the video before. */
+    function previousVideo() {
+        if (video.currentTime > RESTART_RATHER_THAN_PREVIOUS_SECONDS || !state.played.length) {
+            if (!state.played.length && video.currentTime <= RESTART_RATHER_THAN_PREVIOUS_SECONDS) {
+                toast('Nothing before this');
+            }
+            video.currentTime = 0;
+            video.play();
+            return;
+        }
+        var current = state.playing;
+        var before = state.played.pop();
+        stop(false, true);
+        state.lastEntry = null;
+        state.queue.unshift(current);
+        state.queue.unshift(before);
+        playNext();
+    }
+
+    /** On to the next video, this one keeping where it stopped. */
+    function nextVideo() {
+        if (!state.queue.length && !state.carryFrom) { toast('Nothing after this'); return; }
+        stop(false, true);
+        if (state.queue.length) { playNext(); } else { offerNext(); }
+    }
+
+    /** The video's audio tracks, where the television lets them be chosen and there are two or more. */
+    function audioChoices() {
+        var tracks = video.audioTracks;
+        if (!tracks || tracks.length < 2) { return null; }
+        var choices = [];
+        var current = '';
+        for (var i = 0; i < tracks.length; i++) {
+            var name = tracks[i].label || languageName(tracks[i].language) || 'Track ' + (i + 1);
+            choices.push({ label: name, index: i, language: tracks[i].language });
+            if (tracks[i].enabled) { current = name; }
+        }
+        return { choices: choices, current: current || choices[0].label };
+    }
+
+    function askAudio(audio) {
+        ask('Audio', audio.choices.map(function (choice) {
+            return { label: choice.label, run: function () {
+                enableAudio(choice.index);
+                state.audioLanguage = choice.language || null;
+                renderControls();
+            } };
+        }), renderControls);
+    }
+
+    function enableAudio(index) {
+        var tracks = video.audioTracks;
+        for (var i = 0; i < tracks.length; i++) { tracks[i].enabled = i === index; }
+    }
+
+    /** The language chosen for an earlier episode, kept for this one where it has it. */
+    function chooseAudioLanguage() {
+        var tracks = video.audioTracks;
+        if (!state.audioLanguage || !tracks || tracks.length < 2) { return; }
+        for (var i = 0; i < tracks.length; i++) {
+            if (tracks[i].language === state.audioLanguage) { enableAudio(i); return; }
+        }
+    }
+
+    function languageName(code) {
+        if (!code || code === 'und') { return ''; }
+        try {
+            if (window.Intl && Intl.DisplayNames) {
+                return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code;
+            }
+        } catch (ignored) { }
+        return code;
+    }
+
+    /** The subtitle files an entry has: all of them, or the one older servers name. */
+    function subtitleSources(entry) {
+        if (entry.subtitleTracks && entry.subtitleTracks.length) { return entry.subtitleTracks; }
+        return entry.subtitles ? [{ src: entry.subtitles, label: 'Subtitles' }] : [];
+    }
+
+    /** Which to show: the one chosen for an earlier video, by name, or else the first. */
+    function subtitleToShow(sources) {
+        if (state.subtitleChoice === 'off') { return -1; }
+        if (state.subtitleChoice) {
+            for (var i = 0; i < sources.length; i++) {
+                if (sources[i].label === state.subtitleChoice) { return i; }
+            }
+        }
+        return sources.length ? 0 : -1;
+    }
+
+    function showSubtitles(index) {
+        var tracks = video.textTracks;
+        for (var i = 0; i < tracks.length; i++) { tracks[i].mode = i === index ? 'showing' : 'disabled'; }
+    }
+
+    function subtitleChoices() {
+        var tracks = video.textTracks;
+        var choices = [];
+        for (var i = 0; tracks && i < tracks.length; i++) {
+            choices.push({ label: tracks[i].label || 'Subtitles ' + (i + 1), index: i, showing: tracks[i].mode === 'showing' });
+        }
+        return choices;
+    }
+
+    function askSubtitles() {
+        var options = [{ label: 'Off', run: function () {
+            showSubtitles(-1);
+            state.subtitleChoice = 'off';
+            renderControls();
+        } }];
+        subtitleChoices().forEach(function (choice) {
+            options.push({ label: choice.label, run: function () {
+                showSubtitles(choice.index);
+                state.subtitleChoice = choice.label;
+                renderControls();
+                // A track just switched on loads its cues a moment later.
+                setTimeout(function () { liftSubtitles(video.paused); }, 300);
+            } });
+        });
+        ask('Subtitles', options, renderControls);
+    }
+
     function playerKey(code) {
+        // Paused, the arrows walk the controls and OK uses the one in focus.
+        if (video.paused && el.overlay.classList.contains('paused')) {
+            var controls = currentControls();
+            if (code === KEY.LEFT || code === KEY.RIGHT) {
+                state.controlFocus = Math.max(0, Math.min(controls.length - 1,
+                    state.controlFocus + (code === KEY.RIGHT ? 1 : -1)));
+                renderControls();
+                return;
+            }
+            if (code === KEY.ENTER) {
+                var control = controls[Math.min(state.controlFocus, controls.length - 1)];
+                if (control) { control.run(); }
+                return;
+            }
+            if (code === KEY.UP || code === KEY.DOWN) { return; }
+        }
         switch (code) {
             case KEY.ENTER: case KEY.SPACE: case KEY.PLAY_PAUSE: togglePause(); break;
             case KEY.PLAY: video.play(); flash(); break;

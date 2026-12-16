@@ -1,6 +1,7 @@
 package mediacenter.scrape;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -36,6 +37,48 @@ class MovieEvidenceCollectorTest {
         assertEquals("Blade.Runner.2049.2017.mkv", evidence.videoFileName());
         assertEquals(Optional.of(2017), evidence.yearHint());
         assertEquals(Optional.empty(), evidence.duration());
+    }
+
+    @Test
+    @DisplayName("a title cut into numbered parts is one title, named by its folder, as long as its parts together")
+    void partsOfOneTitle(@TempDir Path temp) throws IOException {
+        Path series = Files.createDirectory(temp.resolve("Staraya.krepost"));
+        for (int part = 1; part <= 5; part++) {
+            Files.createFile(series.resolve("Part " + part + ".avi"));
+        }
+        MovieEvidenceCollector probing =
+                new MovieEvidenceCollector(video -> Optional.of(Duration.ofMinutes(70)));
+
+        List<MovieEvidence> found = probing.collect(series);
+
+        assertEquals(1, found.size());
+        assertEquals("Staraya.krepost", found.getFirst().folderName());
+        assertEquals("Part 1.avi", found.getFirst().videoFileName());
+        assertEquals(Optional.of(Duration.ofMinutes(350)), found.getFirst().duration());
+    }
+
+    @Test
+    @DisplayName("parts are told by a marker and by names alike but for their numbers")
+    void whatMakesParts() {
+        assertTrue(MovieEvidenceCollector.partsOfOne(List.of(
+                "Dalnyaya.doroga.1.of.2.(rus).BLF.Group.avi", "Dalnyaya.doroga.2.of.2.(rus).BLF.Group.avi")));
+        assertTrue(MovieEvidenceCollector.partsOfOne(List.of(
+                "Tuman(1-ja.serija.iz.4).2002.XviD.SATRip.group.avi",
+                "Tuman(2-ja.serija.iz.4).2002.XviD.SATRip.group.avi")));
+        assertTrue(MovieEvidenceCollector.partsOfOne(List.of("Heat CD1.avi", "Heat CD2.avi")));
+        assertTrue(MovieEvidenceCollector.partsOfOne(List.of("01.avi", "02.avi", "03.avi")));
+        assertTrue(MovieEvidenceCollector.partsOfOne(List.of("díl 1.avi", "díl 2.avi")));
+        // Sequels, a trilogy, a lone part: films of their own.
+        assertFalse(MovieEvidenceCollector.partsOfOne(List.of("Shrek.avi", "Shrek 2.avi")));
+        assertFalse(MovieEvidenceCollector.partsOfOne(List.of("Shrek 1.avi", "Shrek 2.avi")));
+        assertFalse(MovieEvidenceCollector.partsOfOne(List.of(
+                "01-Zelyonaya Lampa.avi", "02-Sinyaya Dver.avi")));
+        assertFalse(MovieEvidenceCollector.partsOfOne(List.of(
+                "Harry Potter and the Deathly Hallows Part 1.mkv", "Harry Potter and the Deathly Hallows Part 2.mkv")));
+        assertFalse(MovieEvidenceCollector.partsOfOne(List.of("Kill Bill Part 1.avi", "Kill Bill Vol 2.avi")));
+        assertFalse(MovieEvidenceCollector.partsOfOne(List.of("Part 1.avi")));
+        assertFalse(MovieEvidenceCollector.partsOfOne(List.of(
+                "Gogol.Na4alo.2017.BDRip.1.46Gb.Rus.MegaPeer.avi", "Gogol.Viy.2018.WEB-DLRip.1.46Gb.MegaPeer.avi")));
     }
 
     @Test

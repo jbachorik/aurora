@@ -63,6 +63,9 @@ port 8642:
 - Its state folder is the default `%APPDATA%\SimpleMediaCenter`; its own log is
   `logs\tv-server.log` there, and warnings, starts and stops also go to the
   Application event log.
+- Both logs are UTF-8. Windows PowerShell 5.1 reads a file without a byte
+  order mark in the old code page, which garbles Cyrillic and other names:
+  read them with `Get-Content -Encoding UTF8`.
 
 Deploying a new build is the owner's to do, in an elevated PowerShell, after a
 native build:
@@ -71,7 +74,11 @@ native build:
 Stop-Service AuroraTV; Copy-Item "<repo>\server\build\native\nativeCompile\*" "C:\Users\<user>\aurora-tv\native\" -Force; Start-Service AuroraTV
 ```
 
-The television's page must be opened again afterwards to load the new one.
+A page left open on the television loads the new one by itself: it asks
+`/api/pages-version` (a fingerprint of the page files) when the app comes back
+from the background and every five minutes, and reloads once nothing is
+playing, no dialog is open and the remote has rested a minute (at once when
+the app has just come back).
 
 Installing the service once (elevated): put WinSW 2.x beside the executable as
 `aurora-tv-service.exe` with the XML, run `aurora-tv-service.exe install`, and
@@ -84,6 +91,53 @@ New-NetFirewallRule -DisplayName "Aurora TV server" -Direction Inbound -Protocol
 
 `packaging/windows/install-service.ps1` is the older way, a scheduled task
 that starts the JVM build; it is kept for machines without a native build.
+
+## Packages and releases
+
+`.github/workflows/server.yml` makes the server ready to install, and tries
+each package before anything is published:
+
+- **Native servers** for `windows-x64`, `linux-x64`, `linux-arm64` and
+  `macos-arm64`, each started once with no settings to see that it answers,
+  then archived with its service files (`packaging/linux`, `packaging/macos`,
+  the WinSW template).
+- **The Windows installer** (`packaging/windows/installer`, WiX 5, with WinSW
+  2.15.0 checked against its SHA-256). `test-install.ps1` installs it on the
+  runner as a throwaway user and as the local service account, upgrades it,
+  checks that an unattended upgrade without the password is refused, and
+  removes it. Never run that script on a machine whose AuroraTV service
+  matters.
+- **The container image** (`packaging/docker`), for amd64 and arm64, made from
+  the Linux servers; the amd64 one is started and asked for the library.
+
+It runs on pull requests that touch packaging, and by hand (`gh workflow run
+server.yml --ref <branch>`), leaving everything as workflow artifacts. A pull
+request's run leaves `macos-arm64` out, because GitHub's macOS arm64 runners are
+often not to be had; run it by hand to try the macOS server. When a
+tag is released, `release.yml` starts it with `release=<tag>`: then it also
+attaches the archives, the `.msi`, the winget manifests and `SHA256SUMS` to
+that release, and pushes `ghcr.io/<owner>/aurora-tv-server:<version>` and
+`:latest`.
+
+The installer's design, and why: the service must run as an account that can
+open the network shares, so the installer asks for one and its password.
+Windows Installer cannot keep a password, and installing the service anew
+needs it, so every upgrade (and a repair) asks again; an unattended one
+without it is refused rather than quietly moved to the local service account,
+which cannot reach the shares. The firewall rule names the program, not the
+port, since the port is a setting. A machine that already runs the
+hand-made `AuroraTV` service must remove it first (`aurora-tv-service.exe
+uninstall`, elevated), or the installer cannot register its own.
+
+The owner's steps, once:
+
+- Make the `aurora-tv-server` package public in GitHub's package settings after
+  its first push; new container packages start private.
+- Submit the winget manifests from a release (in its
+  `…-winget-manifests.zip`) to
+  [winget-pkgs](https://github.com/microsoft/winget-pkgs), for example with
+  `wingetcreate submit <folder>`; later versions with `wingetcreate update
+  jbachorik.AuroraTVServer --version <v> --urls <msi url> --submit`.
 
 ## The television app
 

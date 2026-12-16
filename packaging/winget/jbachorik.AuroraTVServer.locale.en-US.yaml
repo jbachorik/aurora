@@ -1,0 +1,24 @@
+# What winget shows about the package.
+PackageIdentifier: jbachorik.AuroraTVServer
+PackageVersion: {VERSION}
+PackageLocale: en-US
+Publisher: Jaroslav Bachorik
+PublisherUrl: https://github.com/jbachorik
+PackageName: Aurora TV server
+PackageUrl: https://github.com/jbachorik/aurora
+License: MIT
+LicenseUrl: https://github.com/jbachorik/aurora/blob/master/LICENSE
+ShortDescription: Serves a home media library to a television's browser, as a Windows service.
+Description: >-
+  Serves videos, photographs and music from local folders and network shares to
+  a television's web browser, with titles, posters, slideshows and music mixes.
+  It runs as a Windows service; installed without a password it runs as the local
+  service account, which cannot open network shares, so install it with
+  --interactive to choose the account.
+Tags:
+  - media-server
+  - television
+  - tizen
+ReleaseNotesUrl: https://github.com/jbachorik/aurora/releases/tag/v{VERSION}
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

@@ -106,6 +106,20 @@
     // Shown inside the Aurora television app, which is full screen already.
     var IN_APP = window.parent !== window;
 
+    // Settings are a visit, not a place to come back to: once the app goes to
+    // the background (another input, the Home screen, the television asleep),
+    // the page turns back to the library, so that the app comes back there.
+    // What was not saved is let go, as Back twice would.
+    function backToTheLibrary() { location.replace('/tv/'); }
+    window.addEventListener('message', function (event) {
+        var data = event.data;
+        if (!IN_APP || event.source !== window.parent || !data) { return; }
+        if (data.aurora === 'visibility' && data.hidden) { backToTheLibrary(); }
+    });
+    document.addEventListener('visibilitychange', function () {
+        if (IN_APP && document.hidden) { backToTheLibrary(); }
+    });
+
 
     // A television's browser hands the remote's keys to the page only while
     // it is full screen, which a page may ask for only in answer to a key or

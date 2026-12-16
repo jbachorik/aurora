@@ -1,6 +1,9 @@
 package mediacenter.logging;
 
+import java.io.Console;
 import java.io.IOException;
+import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Date;
@@ -53,6 +56,12 @@ public final class Logging {
 
         ConsoleHandler console = new ConsoleHandler();
         console.setFormatter(formatter);
+        // Written to a file (a service's log): UTF-8, whatever the system's
+        // code page, so names in any script read back as they were. A person's
+        // terminal keeps its own encoding.
+        if (!toTerminal()) {
+            setUtf8(console);
+        }
         console.setLevel(Level.INFO);
         root.addHandler(console);
 
@@ -62,12 +71,26 @@ public final class Logging {
             FileHandler fileHandler = new FileHandler(
                     logFile.toString(), LOG_FILE_LIMIT_BYTES, LOG_FILE_COUNT, true);
             fileHandler.setFormatter(formatter);
+            setUtf8(fileHandler);
             fileHandler.setLevel(Level.INFO);
             root.addHandler(fileHandler);
             return logFile;
         } catch (IOException | SecurityException e) {
             root.log(Level.WARNING, "File logging is unavailable, logging to the console only", e);
             return null;
+        }
+    }
+
+    private static boolean toTerminal() {
+        Console terminal = System.console();
+        return terminal != null && terminal.isTerminal();
+    }
+
+    private static void setUtf8(Handler handler) {
+        try {
+            handler.setEncoding(StandardCharsets.UTF_8.name());
+        } catch (UnsupportedEncodingException | SecurityException e) {
+            // UTF-8 is always there; the default stays otherwise.
         }
     }
 

@@ -106,6 +106,10 @@ public final class IngestMain {
             return 2;
         }
         TvSettings.Ingest ingest = settings.ingest();
+        if (ingest.libraryRoot() == null) {
+            out.println("There is no library to file into; name a media root, or ingest.libraryRoot, in " + configFile);
+            return 2;
+        }
         if (ingest.ffprobe().isEmpty() || !Files.isRegularFile(ingest.ffprobe().get())) {
             out.println("ffprobe was not found; set ingest.ffmpegPath (and ingest.ffprobePath) in " + configFile);
             return 2;

@@ -1,7 +1,14 @@
 package mediacenter.server;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
@@ -62,6 +69,41 @@ final class Pages {
             Map.entry("/style.css", "tv/style.css"),
             Map.entry("/settings.js", "tv/settings.js"),
             Map.entry("/keepawake.mp4", "tv/keepawake.mp4"));
+
+    /** The pages' version, worked out once: it changes only with the server. */
+    private static volatile String version;
+
+    /**
+     * A fingerprint of every page file: the same as long as the pages are, and
+     * another the moment a deploy changes one of them, which is how a page
+     * left open on a television knows to load itself again.
+     */
+    static String version() {
+        String known = version;
+        if (known == null) {
+            known = fingerprint();
+            version = known;
+        }
+        return known;
+    }
+
+    private static String fingerprint() {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String file : new TreeSet<>(FILES.values())) {
+                digest.update(file.getBytes(StandardCharsets.UTF_8));
+                try (InputStream stream = Pages.class.getResourceAsStream(RESOURCES + file)) {
+                    if (stream != null) {
+                        digest.update(stream.readAllBytes());
+                    }
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest(), 0, 8);
+        } catch (IOException | NoSuchAlgorithmException e) {
+            // No fingerprint: the pages never reload themselves, as before.
+            return "unknown";
+        }
+    }
 
     static boolean television(String userAgent) {
         return userAgent != null && TELEVISION.matcher(userAgent).find();

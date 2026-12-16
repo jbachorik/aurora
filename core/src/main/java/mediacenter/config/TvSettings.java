@@ -1,6 +1,7 @@
 package mediacenter.config;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -222,7 +223,9 @@ public record TvSettings(
      * @param ingestedFolder       where a download's original is moved once it
      *                             has been filed — resolved against its watched
      *                             folder, so the move stays on one share
-     * @param libraryRoot          the library new files are filed into
+     * @param libraryRoot          the library new files are filed into; by
+     *                             default the first media root, and null
+     *                             when there is none yet
      * @param seriesFolder         the library folder that holds series
      * @param moviesFolder         the library folder that holds films
      * @param excludedFolders      library folders nothing is ever filed into
@@ -379,10 +382,34 @@ public record TvSettings(
     }
 
     /**
+     * Reads the file, or when there is none yet, writes a new one with no
+     * media roots and everything else at its default, for the settings page to
+     * fill in. A file that is there but cannot be read is never replaced.
+     *
+     * @return whether the file was made just now, and the settings
+     */
+    public static Created readOrCreate(Path file) throws IOException, JsonException {
+        if (!Files.exists(file)) {
+            JsonObject starter = new JsonObject(Map.of("mediaRoots", new JsonArray(List.of())));
+            Path folder = file.toAbsolutePath().getParent();
+            if (folder != null) {
+                Files.createDirectories(folder);
+            }
+            JsonFiles.write(file, starter);
+            return new Created(true, fromJson(starter, DataDirectories.defaultDirectory()));
+        }
+        return new Created(false, read(file));
+    }
+
+    /** What {@link #readOrCreate} found: settings, and whether their file is new. */
+    public record Created(boolean isNew, TvSettings settings) {
+    }
+
+    /**
      * Reads the file.
      *
      * @throws IOException   when it is missing or unreadable
-     * @throws JsonException when it is not valid JSON, or names no media root
+     * @throws JsonException when it is not valid JSON
      */
     public static TvSettings read(Path file) throws IOException, JsonException {
         JsonObject document = JsonFiles.readObject(file)
@@ -406,9 +433,7 @@ public record TvSettings(
             MediaRootType type = item.string("type").flatMap(MediaRootType::parse).orElse(MediaRootType.GENERAL);
             roots.add(new MediaRoot(name, name, location, type));
         }
-        if (roots.isEmpty()) {
-            throw new JsonException("The configuration names no media root (\"mediaRoots\")");
-        }
+        // None yet is allowed: a server just installed is given its roots on its settings page.
         Path stateDirectory = document.nonBlankString("stateDirectory")
                 .map(Path::of)
                 .orElse(defaultStateDirectory);
@@ -425,7 +450,8 @@ public record TvSettings(
                 scraperKey.apply("ollamaEndpoint").orElse(null),
                 scraperKey.apply("ollamaApiKey"),
                 scraperKey.apply("ollamaModel").orElse(null));
-        Ingest ingest = readIngest(ingestSection, services, roots.getFirst().path(), stateDirectory);
+        Ingest ingest = readIngest(ingestSection, services, roots.isEmpty() ? null : roots.getFirst().path(),
+                stateDirectory);
         Scraping scraping = new Scraping(
                 scraperSection.booleanValue("enabled", true),
                 services,
@@ -506,7 +532,9 @@ public record TvSettings(
         Map<String, JsonValue> ingestMembers = new LinkedHashMap<>();
         ingestMembers.put("watchedFolders", strings(ingest.watchedFolders().stream().map(Path::toString).toList()));
         ingestMembers.put("ingestedFolder", new JsonString(ingest.ingestedFolder()));
-        ingestMembers.put("libraryRoot", new JsonString(ingest.libraryRoot().toString()));
+        if (ingest.libraryRoot() != null) {
+            ingestMembers.put("libraryRoot", new JsonString(ingest.libraryRoot().toString()));
+        }
         ingestMembers.put("seriesFolder", new JsonString(ingest.seriesFolder()));
         ingestMembers.put("moviesFolder", new JsonString(ingest.moviesFolder()));
         ingestMembers.put("excludedFolders", strings(ingest.excludedFolders()));

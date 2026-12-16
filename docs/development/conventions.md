@@ -92,6 +92,10 @@ disagrees with the code is a bug.
   both answers agree.
 - Models wrap JSON in code fences; parse leniently
   (`OllamaTitleService.withoutCodeFence`).
+- A thinking model left to reason took longer than the 30 s allowed for a
+  title. Every Ollama request asks for the least reasoning (`Reasoning`):
+  `"think": false`, `"low"` for gpt-oss, which cannot stop, and no field at
+  all for a model that refuses it.
 
 **The television**
 
