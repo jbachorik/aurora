@@ -180,8 +180,8 @@ public final class MovieScraper {
     }
 
     /**
-     * The first of two titles a guess joins with a full stop ("Алиса в Стране
-     * чудес. Алиса в Зазеркалье"), with the guess's year; empty when the
+     * The first of two titles a guess joins with a full stop ("Зоя в городе.
+     * Зоя в лесу"), with the guess's year; empty when the
      * guess reads as one title. Each side must be a title of its own, so the
      * stop in "Mr. Deeds" or "Dr. No" does not split it.
      */

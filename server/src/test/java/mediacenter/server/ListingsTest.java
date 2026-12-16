@@ -40,7 +40,7 @@ class ListingsTest {
         try (Listings listings = new Listings(directory -> {
             reads.incrementAndGet();
             await(release);
-            return listingOf("The Simpsons");
+            return listingOf("The Lamplighters");
         }, Duration.ofMillis(50), Duration.ofMinutes(1), System::currentTimeMillis)) {
 
             assertTrue(listings.list(FOLDER).isEmpty());
@@ -50,7 +50,7 @@ class ListingsTest {
 
             release.countDown();
             Optional<Listing> listing = waitFor(listings);
-            assertEquals("The Simpsons", listing.orElseThrow().entries().getFirst().name());
+            assertEquals("The Lamplighters", listing.orElseThrow().entries().getFirst().name());
             assertEquals(1, reads.get());
         }
     }

@@ -43,13 +43,13 @@ class ScrapedTitlesTest {
     void start() throws Exception {
         Path library = temp.resolve("series");
         Path state = temp.resolve("state");
-        series = Files.createDirectories(library.resolve("interny.2010.dvdrip"));
-        Files.write(series.resolve("Interny.(01.serija).avi"), new byte[16]);
+        series = Files.createDirectories(library.resolve("ordinatory.2010.dvdrip"));
+        Files.write(series.resolve("Ordinatory.(01.serija).avi"), new byte[16]);
         Files.createDirectories(library.resolve("Unknown"));
-        Files.createDirectories(series.resolve("interny 2"));
+        Files.createDirectories(series.resolve("ordinatory 2"));
         Path secondSeason = Files.createDirectories(series.resolve("Sezon 2"));
-        Files.write(secondSeason.resolve("Interny.(01.serija).avi"), new byte[16]);
-        Files.write(series.resolve("Interny.s01e02.avi"), new byte[16]);
+        Files.write(secondSeason.resolve("Ordinatory.(01.serija).avi"), new byte[16]);
+        Files.write(series.resolve("Ordinatory.s01e02.avi"), new byte[16]);
         // Two seasons TMDB told an earlier run about, kept in the state folder.
         Path episodes = Files.createDirectories(state.resolve(TitleScraping.FOLDER_NAME)
                 .resolve(TitleScraping.EPISODES_FOLDER));
@@ -62,9 +62,9 @@ class ScrapedTitlesTest {
 
         // As the scraper leaves it: in the state folder, not beside the media.
         ScrapeLocations.InFolder locations = ScrapeLocations.inFolder(state.resolve(TitleScraping.FOLDER_NAME));
-        ScrapedMetadataStore.series(locations).save(series, new ScrapedMetadata("TMDB", 42, "Interny",
+        ScrapedMetadataStore.series(locations).save(series, new ScrapedMetadata("TMDB", 42, "Ordinatory",
                 Optional.of(2010), Optional.of("Young doctors and their mentor."), Optional.empty(),
-                "interny.2010.dvdrip", Instant.parse("2026-12-13T10:00:00Z"), Optional.of(1)));
+                "ordinatory.2010.dvdrip", Instant.parse("2026-12-13T10:00:00Z"), Optional.of(1)));
         Files.write(locations.posterTarget(series, "jpg").orElseThrow(), poster);
 
         String config = """
@@ -88,12 +88,12 @@ class ScrapedTitlesTest {
     void showsWhatWasLearned() throws Exception {
         JsonObject root = Json.parseObject(get("/api/ls?path=Series").body());
         List<JsonObject> rows = root.objectArray("entries");
-        JsonObject known = rows.stream().filter(row -> row.string("name").orElseThrow().equals("interny.2010.dvdrip"))
+        JsonObject known = rows.stream().filter(row -> row.string("name").orElseThrow().equals("ordinatory.2010.dvdrip"))
                 .findFirst().orElseThrow();
         JsonObject unknown = rows.stream().filter(row -> row.string("name").orElseThrow().equals("Unknown"))
                 .findFirst().orElseThrow();
 
-        assertEquals("Interny", known.string("title").orElseThrow());
+        assertEquals("Ordinatory", known.string("title").orElseThrow());
         assertEquals(Optional.of(2010L), known.longValue("year"));
         assertEquals("Young doctors and their mentor.", known.string("overview").orElseThrow());
         assertEquals("Unknown", unknown.string("title").orElseThrow());
@@ -104,16 +104,16 @@ class ScrapedTitlesTest {
         assertArrayEquals(poster, art.body());
 
         // An episode shows its tidied name; the name on disk stays alongside.
-        JsonObject folder = Json.parseObject(get("/api/ls?path=Series/interny.2010.dvdrip").body());
+        JsonObject folder = Json.parseObject(get("/api/ls?path=Series/ordinatory.2010.dvdrip").body());
         JsonObject episode = folder.objectArray("entries").stream()
                 .filter(row -> row.string("type").orElseThrow().equals("video")).findFirst().orElseThrow();
         JsonObject subfolder = folder.objectArray("entries").stream()
                 .filter(row -> row.string("type").orElseThrow().equals("dir")).findFirst().orElseThrow();
         // A folder inside keeps its whole name, the parent's echo and all.
-        assertEquals("interny 2", subfolder.string("title").orElseThrow());
+        assertEquals("ordinatory 2", subfolder.string("title").orElseThrow());
         // The series' story is the series' row's, not every episode's.
         assertTrue(folder.get("overview").isEmpty());
-        assertEquals("Interny.(01.serija).avi", episode.string("name").orElseThrow());
+        assertEquals("Ordinatory.(01.serija).avi", episode.string("name").orElseThrow());
         // An episode TMDB knows shows its name and its own story…
         assertEquals("First Day", episode.string("title").orElseThrow());
         assertEquals(Optional.of(1L), episode.longValue("season"));
@@ -121,18 +121,18 @@ class ScrapedTitlesTest {
         assertEquals("Bykov meets his interns.", episode.string("overview").orElseThrow());
         // …one it does not reads "Episode 2", with where it stands beside it, never a code…
         JsonObject unknownEpisode = folder.objectArray("entries").stream()
-                .filter(row -> row.string("name").orElseThrow().equals("Interny.s01e02.avi")).findFirst().orElseThrow();
+                .filter(row -> row.string("name").orElseThrow().equals("Ordinatory.s01e02.avi")).findFirst().orElseThrow();
         assertEquals("Episode 2", unknownEpisode.string("title").orElseThrow());
         assertEquals(Optional.of(2L), unknownEpisode.longValue("episode"));
         // …and in a season folder, an episode named by its number alone is in that season.
-        JsonObject inSeason = Json.parseObject(get("/api/ls?path=Series/interny.2010.dvdrip/Sezon%202").body())
+        JsonObject inSeason = Json.parseObject(get("/api/ls?path=Series/ordinatory.2010.dvdrip/Sezon%202").body())
                 .objectArray("entries").getFirst();
         assertEquals("Back Again", inSeason.string("title").orElseThrow());
         assertEquals(Optional.of(2L), inSeason.longValue("season"));
 
         // The media folder holds what it held: nothing was written there.
         try (Stream<Path> files = Files.list(series)) {
-            assertEquals(List.of("Interny.(01.serija).avi", "Interny.s01e02.avi", "Sezon 2", "interny 2"),
+            assertEquals(List.of("Ordinatory.(01.serija).avi", "Ordinatory.s01e02.avi", "Sezon 2", "ordinatory 2"),
                     files.map(path -> path.getFileName().toString()).sorted().toList());
         }
     }

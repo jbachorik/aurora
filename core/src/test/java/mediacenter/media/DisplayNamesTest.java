@@ -122,7 +122,7 @@ class DisplayNamesTest {
     void dropsATrailingEpisodeTag() {
         // A viewer's own rename of an episode file: the nickname is what matters,
         // the tag at the end just repeats what the grid position already shows.
-        assertEquals("bad parents", DisplayNames.forFileName("bad parents-S07E03.avi"));
+        assertEquals("some show", DisplayNames.forFileName("some show-S07E03.avi"));
         assertEquals("j springfield pirate",
                 DisplayNames.forFileName("j springfield pirate-S07E16.avi"));
     }
@@ -130,8 +130,8 @@ class DisplayNamesTest {
     @Test
     @DisplayName("a release name's trailing tag stays: it is what tells its episodes apart")
     void keepsAReleaseNamesTrailingTag() {
-        assertEquals("The Simpsons S01E01", DisplayNames.forFileName("The.Simpsons.S01E01.mp4"));
-        assertEquals("Interny s01e02", DisplayNames.forFileName("Interny.s01e02.avi"));
+        assertEquals("The Lamplighters S01E01", DisplayNames.forFileName("The.Lamplighters.S01E01.mp4"));
+        assertEquals("Ordinatory s01e02", DisplayNames.forFileName("Ordinatory.s01e02.avi"));
         assertEquals("Show S01E01", DisplayNames.forFileName("Show S01E01.avi"));
         assertEquals("Show - S01E01", DisplayNames.forFileName("Show - S01E01.avi"));
     }
