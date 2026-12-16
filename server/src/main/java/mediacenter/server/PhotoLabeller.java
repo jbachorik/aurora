@@ -53,6 +53,7 @@ final class PhotoLabeller {
     private final Supplier<List<Path>> roots;
     private final Predicate<String> hiddenFolder;
     private final long bytesPerSecond;
+    private final ShareTurns turns;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicInteger failures = new AtomicInteger();
     private final Activity activity = new Activity();
@@ -66,7 +67,7 @@ final class PhotoLabeller {
     /** @param megabits how much of the network reading photographs may take, in megabits a second */
     PhotoLabeller(Photos photos, Labeller labeller, Supplier<List<Path>> roots, Predicate<String> hiddenFolder,
             int megabits) {
-        this(photos, labeller, Optional.empty(), roots, hiddenFolder, megabits);
+        this(photos, labeller, Optional.empty(), roots, hiddenFolder, megabits, ShareTurns.none());
     }
 
     /**
@@ -75,6 +76,13 @@ final class PhotoLabeller {
      */
     PhotoLabeller(Photos photos, Labeller labeller, Optional<PhotoTurns.Turner> turner, Supplier<List<Path>> roots,
             Predicate<String> hiddenFolder, int megabits) {
+        this(photos, labeller, turner, roots, hiddenFolder, megabits, ShareTurns.none());
+    }
+
+    /** @param turns when the shares may be read: never while someone is using the server */
+    PhotoLabeller(Photos photos, Labeller labeller, Optional<PhotoTurns.Turner> turner, Supplier<List<Path>> roots,
+            Predicate<String> hiddenFolder, int megabits, ShareTurns turns) {
+        this.turns = turns;
         this.photos = photos;
         this.labeller = labeller;
         this.turner = turner;
@@ -134,7 +142,7 @@ final class PhotoLabeller {
         if (!running.get()) {
             throw new InterruptedException();
         }
-        Listing listing = Listings.read(folder, hiddenFolder);
+        Listing listing = turns.take(() -> Listings.read(folder, hiddenFolder));
         for (Entry photo : listing.photos()) {
             label(folder.resolve(photo.name()), photo.size());
         }
@@ -160,10 +168,13 @@ final class PhotoLabeller {
         }
         long started = System.nanoTime();
         // Which way up first, so that it is labelled standing upright.
-        boolean done = !turning || photos.findTurn(photo, turner.get());
-        if (labelling) {
-            done = photos.label(photo, labeller) && done;
-        }
+        boolean done = turns.take(() -> {
+            boolean well = !turning || photos.findTurn(photo, turner.get());
+            if (labelling) {
+                well = photos.label(photo, labeller) && well;
+            }
+            return well;
+        });
         if (done) {
             failures.set(0);
             if (labelling) {

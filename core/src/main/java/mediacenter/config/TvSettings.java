@@ -208,13 +208,21 @@ public record TvSettings(
      *                       answering "still loading"
      * @param listingMaxAge  how long a listing is served from memory before the
      *                       folder is read again behind it
+     * @param backgroundQuiet how long after the last request from a television
+     *                       or a browser the background work waits before it
+     *                       reads from the shares again
+     * @param backgroundPercent the most of the shares' time the background work
+     *                       takes while nobody is asking: after each piece it
+     *                       rests long enough to keep to this
      */
-    public record Server(String bindAddress, int port, Duration listingTimeout, Duration listingMaxAge) {
+    public record Server(String bindAddress, int port, Duration listingTimeout, Duration listingMaxAge,
+            Duration backgroundQuiet, int backgroundPercent) {
 
         public static final int DEFAULT_PORT = 8642;
 
         static Server defaults() {
-            return new Server("0.0.0.0", DEFAULT_PORT, Duration.ofSeconds(4), Duration.ofSeconds(60));
+            return new Server("0.0.0.0", DEFAULT_PORT, Duration.ofSeconds(4), Duration.ofSeconds(60),
+                    Duration.ofSeconds(60), 25);
         }
     }
 
@@ -527,6 +535,8 @@ public record TvSettings(
         serverMembers.put("port", new JsonNumber(server.port()));
         serverMembers.put("listingTimeoutSeconds", seconds(server.listingTimeout()));
         serverMembers.put("listingMaxAgeSeconds", seconds(server.listingMaxAge()));
+        serverMembers.put("backgroundQuietSeconds", seconds(server.backgroundQuiet()));
+        serverMembers.put("backgroundPercent", new JsonNumber(server.backgroundPercent()));
         document.put("server", new JsonObject(serverMembers));
 
         Map<String, JsonValue> ingestMembers = new LinkedHashMap<>();
@@ -660,7 +670,11 @@ public record TvSettings(
                 document.longValue("port").map(Long::intValue).filter(port -> port >= 0 && port <= 65535)
                         .orElse(defaults.port()),
                 seconds(document, "listingTimeoutSeconds", defaults.listingTimeout()),
-                seconds(document, "listingMaxAgeSeconds", defaults.listingMaxAge()));
+                seconds(document, "listingMaxAgeSeconds", defaults.listingMaxAge()),
+                seconds(document, "backgroundQuietSeconds", defaults.backgroundQuiet()),
+                document.longValue("backgroundPercent").map(Long::intValue)
+                        .filter(percent -> percent >= 1 && percent <= 100)
+                        .orElse(defaults.backgroundPercent()));
     }
 
     private static Ingest readIngest(JsonObject document, ScraperSettings scraper, Path firstRoot,
