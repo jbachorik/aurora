@@ -333,6 +333,18 @@ class TvServerTest {
     }
 
     @Test
+    @DisplayName("every subtitle beside a video is offered, the plain one first, each named by its language")
+    void offersEverySubtitle() {
+        assertEquals(List.of("Film.vtt", "Film.cs.vtt", "Film.en.vtt"), TvServer.allSubtitles("Film.mp4",
+                Set.of("Film.en.vtt", "Film.vtt", "Film.cs.vtt", "Film.Part2.vtt", "Film.mp4")));
+        assertEquals("Subtitles", TvServer.subtitleLabel("Film.mp4", "Film.vtt"));
+        assertEquals("English", TvServer.subtitleLabel("Film.mp4", "Film.en.vtt"));
+        assertEquals("Czech", TvServer.subtitleLabel("Film.mp4", "Film.cs.vtt"));
+        assertEquals("Portuguese", TvServer.subtitleLabel("Film.mp4", "film.pt-BR.vtt"));
+        assertEquals("xx", TvServer.subtitleLabel("Film.mp4", "Film.xx.vtt"));
+    }
+
+    @Test
     @DisplayName("a folder lists its videos with size, readiness, duration and subtitles")
     void listsAFolderOfEpisodes() throws Exception {
         JsonObject folder = listWhenChecked("Video/Series/The Lamplighters/Season 01");
