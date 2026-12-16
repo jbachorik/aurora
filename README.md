@@ -1476,6 +1476,12 @@ the television in developer mode:
 packaging\tv-app\build.ps1 -Server http://<this machine>:8642 -Television <the television's address> -Install
 ```
 
+If the server's computer gets a new address, the app finds it by itself:
+when neither the address it was built with nor the one it found last
+answers, it asks every address of the television's network on the same
+port, takes the one where Aurora answers, and remembers it. That takes up
+to half a minute, once.
+
 The app only opens the server's page, so a new server reaches the television
 without building the app again, and without opening the app again: the page
 notices that the server has new pages and loads them at the first moment

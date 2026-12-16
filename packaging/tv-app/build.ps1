@@ -10,7 +10,8 @@
 .NOTES
   Needs Tizen Studio with the TV extension and a Samsung certificate profile
   made in its Certificate Manager. The app opens the server's own page, so a
-  new server version reaches the television without building this again.
+  new server version reaches the television without building this again; if
+  the server's address changes, the app looks for it on the network.
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Server,
