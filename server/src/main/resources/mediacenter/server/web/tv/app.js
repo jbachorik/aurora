@@ -2854,6 +2854,7 @@
             if (index === shown) { track.default = true; }
             video.appendChild(track);
         });
+        freshRecovery(from);
         video.src = entry.media;
         video.addEventListener('loadedmetadata', function seek() {
             video.removeEventListener('loadedmetadata', seek);
@@ -2894,6 +2895,7 @@
         report(finished ? lengthOf(state.playing) : video.currentTime);
         state.lastEntry = state.playing;
         state.playing = null;
+        freshRecovery(0);
         el.overlay.classList.remove('paused');
         video.pause();
         video.removeAttribute('src');
@@ -2903,6 +2905,113 @@
         // The listing now has a new resume point or a watched mark to show.
         setTimeout(function () { load(state.path, true); }, 300);
     }
+
+    // -- picking up after a dropped connection ------------------------------------------
+    //
+    // A moment without the network (the server's Wi-Fi changing access point,
+    // the NAS away for a second) leaves the television's player stuck, or
+    // failed. The page notices and opens the video again where it had got to,
+    // a few times with growing pauses, before it gives up. A stream still
+    // converting is left out: it may wait for the next segment for a while.
+
+    var STALL_SECONDS = 12;
+    var REOPEN_DELAYS_SECONDS = [1, 3, 5, 10, 20, 30];
+    var STEADY_AGAIN_SECONDS = 30;
+    var recovery = freshRecoveryState(0);
+
+    function freshRecoveryState(from) {
+        return {
+            lastTime: from || 0,   // where the picture last was
+            lastMoved: Date.now(), // when it last moved on, or was paused
+            attempts: 0,           // reopenings since it last ran steadily
+            steadyFrom: -1,        // where the last reopening started
+            played: false,         // whether the video ran at all
+            waiting: false,        // a reopening is due
+            loading: false,        // reopened, not running yet: its time reads 0
+            timer: null
+        };
+    }
+
+    function freshRecovery(from) {
+        clearTimeout(recovery.timer);
+        recovery = freshRecoveryState(from);
+    }
+
+    function shownSubtitle() {
+        var tracks = video.textTracks;
+        for (var i = 0; tracks && i < tracks.length; i++) {
+            if (tracks[i].mode === 'showing') { return i; }
+        }
+        return -1;
+    }
+
+    /** Opens the playing video again where it had got to; false once the tries are used up. */
+    function reopenAfterDrop(why) {
+        var entry = state.playing;
+        if (!entry || recovery.waiting) { return true; }
+        if (recovery.attempts >= REOPEN_DELAYS_SECONDS.length) { return false; }
+        var position = recovery.loading ? recovery.lastTime : (video.currentTime > 0 ? video.currentTime : recovery.lastTime);
+        var delay = REOPEN_DELAYS_SECONDS[recovery.attempts++];
+        var subtitle = shownSubtitle();
+        recovery.waiting = true;
+        tvLog('playback ' + why + '; opening it again at ' + clock(position) + ' in ' + delay + ' s (try ' + recovery.attempts + ')');
+        if (recovery.attempts === 1) { toast('The connection dropped: picking up again…'); }
+        recovery.timer = setTimeout(function () {
+            recovery.waiting = false;
+            if (state.playing !== entry) { return; }
+            // It may have come back by itself meanwhile.
+            if (!recovery.loading && !video.paused && Math.abs(video.currentTime - position) > 0.5) {
+                tvLog('playback came back by itself at ' + clock(video.currentTime));
+                recovery.lastTime = video.currentTime;
+                recovery.lastMoved = Date.now();
+                return;
+            }
+            recovery.loading = true;
+            recovery.lastTime = position;
+            recovery.lastMoved = Date.now();
+            recovery.steadyFrom = position;
+            video.src = entry.media;
+            video.addEventListener('loadedmetadata', function back() {
+                video.removeEventListener('loadedmetadata', back);
+                if (state.playing !== entry) { return; }
+                if (position > 0) { video.currentTime = position; }
+                showSubtitles(subtitle);
+                chooseAudioLanguage();
+            });
+            var started = video.play();
+            if (started && started.catch) { started.catch(function () { /* the error event reports it */ }); }
+        }, delay * 1000);
+        return true;
+    }
+
+    // Playing, not paused, and the picture has not moved on for a while.
+    setInterval(function () {
+        var entry = state.playing;
+        if (!entry || entry.live || recovery.waiting) { return; }
+        var now = Date.now();
+        var length = lengthOf(entry);
+        var nearTheEnd = length > 0 && video.currentTime >= length - 2;
+        if (video.paused || video.ended || nearTheEnd || Math.abs(video.currentTime - recovery.lastTime) > 0.1) {
+            if (!recovery.loading) { recovery.lastTime = video.currentTime; }
+            recovery.lastMoved = now;
+            if (recovery.attempts > 0 && !video.paused && !recovery.loading
+                    && video.currentTime - recovery.steadyFrom >= STEADY_AGAIN_SECONDS) {
+                recovery.attempts = 0;
+            }
+            return;
+        }
+        if (now - recovery.lastMoved >= STALL_SECONDS * 1000) {
+            reopenAfterDrop('stuck at ' + clock(recovery.lastTime));
+        }
+    }, 2000);
+
+    video.addEventListener('playing', function () {
+        recovery.played = true;
+        if (recovery.loading) {
+            recovery.loading = false;
+            tvLog('playback picked up again at ' + clock(video.currentTime));
+        }
+    });
 
     // The pointer stays out of the picture: it shows while it moves, with
     // the title and the bar, and goes again once it has been still a while.
@@ -2993,7 +3102,7 @@
     }
 
     video.addEventListener('timeupdate', function () {
-        if (!state.playing) { return; }
+        if (!state.playing || recovery.loading || recovery.waiting) { return; }
         var length = lengthOf(state.playing);
         if (length > 0) {
             el['bar-fill'].style.width = (100 * video.currentTime / length) + '%';
@@ -3006,7 +3115,7 @@
         }
     });
     video.addEventListener('pause', function () {
-        if (!state.playing) { return; }
+        if (!state.playing || recovery.loading || recovery.waiting) { return; }
         report(video.currentTime);
         state.controlFocus = CONTROL_RESUME;
         showControls(true);
@@ -3019,6 +3128,14 @@
     });
     video.addEventListener('error', function () {
         if (!state.playing) { return; }
+        // Once it has played, or when the network is what failed, a failure
+        // is most likely the connection: open it again a few times first.
+        var code = video.error ? video.error.code : 0;
+        var networkFailed = code === 2; // MEDIA_ERR_NETWORK
+        if (!state.playing.live && (recovery.played || networkFailed || recovery.attempts > 0)
+                && reopenAfterDrop('failed (error ' + code + ')')) {
+            return;
+        }
         if (state.playing.live) {
             // The television would not take the stream: wait for the
             // finished file instead, which it does play.

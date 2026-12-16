@@ -866,6 +866,12 @@ Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up. The television's page lives at `/tv/`; a television asking
 for `/` is sent there, so the address stays the same on it.
 
+When the connection drops for a moment, the television's player does not
+stay stuck: once the picture has stood still for 12 seconds, or the video
+fails after it has played, the page says so and opens the video again where
+it had got to, after 1, 3, 5, 10, 20 and 30 seconds if need be, before it
+gives up. A video still converting is left to wait for its next part.
+
 The same address on a tablet, a phone or a computer opens the **web app**,
 made for touch and a mouse: the library as posters or a list, a video's page
 with Resume, Play and Mark as watched, playing in the browser with the next
