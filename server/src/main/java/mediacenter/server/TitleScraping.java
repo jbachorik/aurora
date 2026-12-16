@@ -81,6 +81,8 @@ final class TitleScraping implements AutoCloseable {
                 this::referee,
                 () -> animationCheck(frames),
                 usage);
+        // A TV shelf's folder of films ("Tales: the anthology") has its films identified.
+        service.identifyFilmsOnSeriesShelves();
         Optional<TmdbClient> tmdb = this.settings.services().tmdbApiKey().map(TmdbClient::new);
         this.episodes = new EpisodeGuide(settings.stateDirectory().resolve(FOLDER_NAME).resolve(EPISODES_FOLDER),
                 (series, season) -> tmdb.flatMap(client -> client.namedSeasonEpisodes(series, season)),
@@ -119,12 +121,12 @@ final class TitleScraping implements AutoCloseable {
         Path folder = video.getParent();
         for (int depth = 0; depth < SERIES_DEPTH && folder != null && folder.getFileName() != null; depth++) {
             Optional<Integer> named = SeriesEvidenceCollector.seasonWithin(folder.getFileName().toString());
-            series = folder(rootType, folder);
+            series = service.seriesStore().load(folder);
             if (series.isPresent()) {
                 // A season folder identified as a series of its own gives way
                 // to the series above it, and its season counts.
                 Optional<ScrapedMetadata> above = folder.getParent() == null ? Optional.empty()
-                        : folder(rootType, folder.getParent());
+                        : service.seriesStore().load(folder.getParent());
                 seriesFolder = folder;
                 if (named.isPresent() && above.isPresent()) {
                     series = above;
@@ -225,7 +227,8 @@ final class TitleScraping implements AutoCloseable {
     /** What was learned about a folder, if anything. */
     Optional<ScrapedMetadata> folder(MediaRootType rootType, Path folder) {
         return switch (rootType) {
-            case TV -> service.seriesStore().load(folder);
+            // A TV shelf's folder may hold a film rather than a series.
+            case TV -> service.seriesStore().load(folder).or(() -> service.movieStore().load(folder));
             case MOVIES -> service.movieStore().load(folder);
             case GENERAL, PHOTOS, MUSIC -> Optional.empty();
         };
@@ -233,7 +236,8 @@ final class TitleScraping implements AutoCloseable {
 
     /** What was learned about one film sharing its folder with others, if anything. */
     Optional<ScrapedMetadata> video(MediaRootType rootType, Path videoFile) {
-        return rootType == MediaRootType.MOVIES ? service.movieStore().loadForVideo(videoFile) : Optional.empty();
+        return rootType == MediaRootType.MOVIES || rootType == MediaRootType.TV
+                ? service.movieStore().loadForVideo(videoFile) : Optional.empty();
     }
 
     /** The poster fetched for a folder or a video, if one was. */

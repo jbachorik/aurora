@@ -31,6 +31,7 @@ final class TempoPass {
     private final Function<String, Optional<Path>> files;
     private final TrackTempo tempos;
     private final Activity activity = new Activity();
+    private final ShareTurns turns;
     private volatile Thread thread;
 
     /**
@@ -38,6 +39,13 @@ final class TempoPass {
      * @param files  a track's file, by its path in the music
      */
     TempoPass(Supplier<Soundtrack.Tracks> tracks, Function<String, Optional<Path>> files, TrackTempo tempos) {
+        this(tracks, files, tempos, ShareTurns.none());
+    }
+
+    /** @param turns when the music may be read: never while someone is using the server */
+    TempoPass(Supplier<Soundtrack.Tracks> tracks, Function<String, Optional<Path>> files, TrackTempo tempos,
+            ShareTurns turns) {
+        this.turns = turns;
         this.tracks = tracks;
         this.files = files;
         this.tempos = tempos;
@@ -82,7 +90,11 @@ final class TempoPass {
                     }
                     activity.working(String.format("Measuring tracks: %,d of %,d looked at, %,d measured in this pass",
                             looked, order.size(), done), looked, order.size());
-                    tempos.measure(file.get());
+                    Path measured = file.get();
+                    turns.take(() -> {
+                        tempos.measure(measured);
+                        return null;
+                    });
                     done++;
                     Thread.sleep(REST);
                 }

@@ -48,6 +48,11 @@ state folder and can be closed.
   `PhotoCache`), dates them (`PhotoDates`), and holds what is known about each:
   `PhotoNotes` (place from `Places`, the vision model's line and labels),
   `PhotoTurns` (photographs stored on their side), `ManualLabels`.
+- `ShareTurns` decides when background work may read the shares: one piece
+  at a time, only after a quiet spell without requests (`asked` marks each
+  request but the status poll, the page-version check, model counts and the
+  television's log), and resting after each piece to keep to a share of the time. The photo
+  labeller, the tempo pass and title identification's reads go through it.
 - `PhotoLabeller` labels every photograph in the background within a network
   budget, and finds turns first.
 - `PhotoSearch` turns words in any language into a filter of the labels.

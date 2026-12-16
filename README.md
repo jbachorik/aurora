@@ -331,15 +331,21 @@ Three steps, each falling back gracefully to the next:
 
 1. **What is on disk.** A TV folder is read into evidence: episodes per
    season (from `Season 1`-style folders or from `S01E01` tags) and a few
-   episode file names; a folder with no episode structure is not a series.
-   Nor is a folder that groups other titles — "Animated" holding
-   "Orbit Street", "The Lamplighters" and a "Lesnye.druzya.S01-16" whose name reads like
-   a season: when a folder holds two or more folders and not all of them
-   are seasons, the decision model (below) is asked whether it is one series
-   or a collection, and without a sure answer the folders are counted —
-   more that are not seasons than seasons make a collection. A folder
-   identified before this was asked is looked at again once per run, and a
-   collection's old identification and poster are forgotten. A
+   episode file names, read the way the television orders episodes (see "Playing on a
+   television"); a folder with no episode structure is not a series. Nor is
+   a folder that groups other titles, such as "Animated" holding several
+   series and one named "Show.S01-16", which reads like a season: when a
+   folder holds two or more folders and not all of them are seasons, the
+   decision model (below) is asked whether it is one series or a
+   collection, and without a sure answer the folders are counted — more
+   that are not seasons than seasons make a collection. A folder identified
+   before this was asked is looked at again once per run, and a
+   collection's old identification and poster are forgotten. On the
+   server, a TV folder that holds films instead — one video, or videos that
+   each carry a year, as in an anthology of films — has its films
+   identified as films, and so does a folder of numbered shorts that each
+   carry their own year when no series fits them (old cartoon shorts that
+   the databases list as films, not as a series). A
    Movies folder must be the one-folder-per-film shape — exactly one video
    (a ripper's `sample.mkv` is ignored), no season folders, no episode tag —
    and yields the folder name, the file name, and the release year when
@@ -892,7 +898,8 @@ scroll them while the focus stays on the row.
 A folder's menu plays everything in it and in its folders, in order, from the
 start or from the first video not yet watched. Videos are in the order they
 are watched: where every video in a folder names its place (`S01E02`, `1x02`,
-`Episode 2`, `1. díl`, a leading `02 - `, or `201` for season 2, episode 1),
+`Episode 2`, `1. díl`, `Tom 2`, a leading `02 - `, a `- 001 -` between
+dashes, `201` for season 2, episode 1, or a bare `S07` with no episode after it),
 by season and episode; otherwise by name, numbers read as numbers. In a folder
 of films below a `movies` root, a trilogy's say, the films (and, apart from
 them, the folders) are in the order they came out where every one has its year
@@ -1131,7 +1138,17 @@ about it, up to a dozen English tags, and how many people are in it, kept in
 `photo-labels.json` beside the small copies, with where and when it was
 taken. Reading the photographs from their share is held to
 `photos.labellingMegabits` (20 by default), so the rest of the network stays
-usable; the roots are gone through again every six hours for new ones. Once
+usable; the roots are gone through again every six hours for new ones.
+
+The background work that reads the shares (labelling photographs, measuring
+the music's tempo, and the frames and running times that identify films)
+gives way to whoever is using the server. It waits until nobody has asked
+the server for anything for `server.backgroundQuietSeconds` (60 by default),
+reads one file at a time, and rests after each long enough to keep to
+`server.backgroundPercent` of the time (25 by default). A NAS read by a dozen
+things at once can slow to a crawl for all of them, the television included.
+It is why a restart, which starts these passes over, no longer makes the
+television wait. Once
 some are labelled, a photo root's top starts with "Find photographs…": what is
 typed there, or dictated with the television keyboard's microphone, in any
 language ("more, Dominikána, bez ľudí"), is turned by the text model into
