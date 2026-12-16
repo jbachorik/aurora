@@ -79,8 +79,23 @@ final class PhotoSearch {
                 return kept;
             }
         }
-        Filter filter = model.flatMap(ask -> ask.answer(prompt(asked), asked)).map(PhotoSearch::filter)
-                .orElseGet(() -> plain(asked));
+        return find(asked, filterFor(asked).orElseGet(() -> plain(asked)));
+    }
+
+    /** The model's filter for the words; empty without the model, or when it did not answer. */
+    Optional<Filter> filterFor(String words) {
+        String asked = words.strip();
+        return model.flatMap(ask -> ask.answer(prompt(asked), asked)).map(PhotoSearch::filter);
+    }
+
+    /** The photographs a filter made before lets through, in the order they were taken; kept under the key. */
+    List<Path> find(String key, Filter filter) {
+        synchronized (found) {
+            List<Path> kept = found.get(key);
+            if (kept != null) {
+                return kept;
+            }
+        }
         List<Map.Entry<Path, PhotoNotes.Labelled>> matching = new ArrayList<>();
         labels.get().forEach((path, label) -> {
             if (matches(filter, path, label, zone)) {
@@ -91,9 +106,37 @@ final class PhotoSearch {
                 .thenComparing(entry -> entry.getKey().toString()));
         List<Path> result = matching.stream().limit(MOST).map(Map.Entry::getKey).toList();
         synchronized (found) {
-            found.put(asked, result);
+            found.put(key, result);
         }
         return result;
+    }
+
+    /** How many photographs the filter lets through, without keeping them. */
+    int count(Filter filter) {
+        int[] count = {0};
+        labels.get().forEach((path, label) -> {
+            if (matches(filter, path, label, zone)) {
+                count[0]++;
+            }
+        });
+        return count[0];
+    }
+
+    /** The filter as the model answers it, so that {@link #filter} reads it back the same. */
+    static JsonObject json(Filter filter) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("all", new JsonArray(filter.all().stream().<JsonValue>map(PhotoSearch::strings).toList()));
+        members.put("none", strings(filter.none()));
+        members.put("places", strings(filter.places()));
+        members.put("people", new JsonString(filter.people()));
+        members.put("from", new JsonNumber(filter.from()));
+        members.put("to", new JsonNumber(filter.to()));
+        members.put("months", new JsonArray(filter.months().stream().<JsonValue>map(JsonNumber::new).toList()));
+        return new JsonObject(members);
+    }
+
+    private static JsonArray strings(List<String> words) {
+        return new JsonArray(words.stream().<JsonValue>map(JsonString::new).toList());
     }
 
     static String prompt(String words) {

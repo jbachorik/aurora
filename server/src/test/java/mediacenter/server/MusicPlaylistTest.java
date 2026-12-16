@@ -59,4 +59,13 @@ class MusicPlaylistTest {
         assertEquals("a0", shown.getFirst());
         assertEquals(shown.size(), shown.stream().collect(Collectors.toSet()).size());
     }
+
+    @Test
+    @DisplayName("albums chosen before are played as they are now; one gone since is passed over")
+    void playChosen() {
+        MusicPlaylist.Playlist playlist = new MusicPlaylist(Optional.empty(), new Random(1)).play(
+                new MusicPlaylist.Choice(List.of("Koop/Waltz", "Gone/Away"), "Evening", true), TRACKS);
+        assertEquals(Set.of("Koop/Waltz/01.mp3", "Koop/Waltz/02.mp3"), Set.copyOf(playlist.tracks()));
+        assertEquals("Evening", playlist.title());
+    }
 }

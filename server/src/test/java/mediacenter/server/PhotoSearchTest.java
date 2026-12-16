@@ -81,4 +81,13 @@ class PhotoSearchTest {
         assertEquals(List.of(Path.of("beach.jpg"), Path.of("family.jpg")), search.find("beach"));
         assertEquals(List.of(Path.of("beach.jpg")), search.find("beach palm"));
     }
+
+    @Test
+    @DisplayName("a filter kept as JSON reads back the same")
+    void keptFilter() {
+        PhotoSearch.Filter filter = filter("{\"all\": [[\"sea\", \"beach\"], [\"sunset\"]], \"none\": [\"car\"], "
+                + "\"places\": [\"Dominican Republic\"], \"people\": \"none\", \"from\": 2018, \"to\": 2020, "
+                + "\"months\": [6, 7]}");
+        assertEquals(filter, PhotoSearch.filter(PhotoSearch.json(filter)));
+    }
 }
