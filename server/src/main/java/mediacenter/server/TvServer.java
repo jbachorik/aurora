@@ -156,7 +156,8 @@ public final class TvServer implements AutoCloseable {
             Map.entry("srt", "application/x-subrip; charset=utf-8"),
             Map.entry("jpg", "image/jpeg"),
             Map.entry("jpeg", "image/jpeg"),
-            Map.entry("png", "image/png"));
+            Map.entry("png", "image/png"),
+            Map.entry("svg", "image/svg+xml"));
 
     /** Beside videos, the only files handed out: a video's subtitles. */
     private static final Set<String> SUBTITLE_EXTENSIONS = Set.of("vtt", "srt");
@@ -1431,6 +1432,8 @@ public final class TvServer implements AutoCloseable {
         members.put("path", new JsonString(Library.child(within.relative(), MOODS)));
         members.put("kind", new JsonString(type.name().toLowerCase(Locale.ROOT)));
         members.put("count", new JsonNumber(count));
+        // Its own picture: a sun in sunglasses for photographs, a grinning record in headphones for music.
+        members.put("art", new JsonString(type == MediaRootType.MUSIC ? "/tv/moods-music.svg" : "/tv/moods-photos.svg"));
         return new JsonObject(members);
     }
 

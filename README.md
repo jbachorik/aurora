@@ -1169,8 +1169,9 @@ language ("more, Dominikána, bez ľudí"), is turned by the text model into
 English tags, places, people and dates, and the photographs that match play
 as a slideshow, in the order they were taken.
 
-In the **✦ Moods** folder at the top of the photographs, apart from the
-folders on disk, are a handful of ready-made slideshows to pick by mood,
+In the **✦ Moods** folder at the top of the photographs (on the television
+it wears a sun in sunglasses; in music, a grinning record in headphones),
+apart from the folders on disk, are a handful of ready-made slideshows to pick by mood,
 without typing: the sea and beaches, snow and mountains, celebrations
 and the like, as suits the photographs. The text model is shown the labels,
 counted (tags, countries, seasons, with or without people), proposes five to
