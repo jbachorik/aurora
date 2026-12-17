@@ -1366,12 +1366,72 @@ public final class TvServer implements AutoCloseable {
             respondJson(exchange, 200, listRoots());
             return;
         }
+        if (path.endsWith("/" + MOODS)) {
+            Optional<JsonObject> moods = library.resolve(path.substring(0, path.length() - MOODS.length() - 1))
+                    .flatMap(this::listMoods);
+            if (moods.isEmpty()) {
+                respondJson(exchange, 404, error("There is no such folder"));
+            } else {
+                respondJson(exchange, 200, moods.get());
+            }
+            return;
+        }
         Optional<Location> location = library.resolve(path);
         if (location.isEmpty()) {
             respondJson(exchange, 404, error("There is no such folder"));
             return;
         }
         respondJson(exchange, 200, listFolder(location.get()));
+    }
+
+    /**
+     * The name of the folder, in a folder offering ready-made topics, that
+     * holds them: no folder on disk can be called so, as a path's names
+     * never hold a colon.
+     */
+    static final String MOODS = ":moods";
+
+    /** The topics a folder offers to pick by mood: photographs' at a photo root's top, the slideshows' music. */
+    private List<Map.Entry<String, String>> topicsOf(Location location) {
+        MediaRootType type = library.rootOf(location.relative()).map(MediaRoot::type).orElse(MediaRootType.GENERAL);
+        if (type == MediaRootType.PHOTOS && location.relative().indexOf('/') < 0) {
+            return topics.photos().stream().map(topic -> Map.entry(topic.title(), topic.request())).toList();
+        }
+        if (type == MediaRootType.MUSIC
+                && soundtrackFolder.filter(location.path().toAbsolutePath().normalize()::equals).isPresent()) {
+            return topics.music().stream().map(topic -> Map.entry(topic.title(), topic.request())).toList();
+        }
+        return List.of();
+    }
+
+    /** The folder of ready-made topics inside a folder that offers them; empty where it offers none. */
+    private Optional<JsonObject> listMoods(Location within) {
+        List<Map.Entry<String, String>> offered = topicsOf(within);
+        if (offered.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("path", new JsonString(Library.child(within.relative(), MOODS)));
+        body.put("name", new JsonString("Moods"));
+        body.put("parent", new JsonString(within.relative()));
+        library.rootOf(within.relative()).ifPresent(root ->
+                body.put("rootType", new JsonString(root.type().name().toLowerCase(Locale.ROOT))));
+        body.put("loading", new JsonBoolean(false));
+        body.put("topics", topicItems(offered));
+        body.put("entries", new JsonArray(List.of()));
+        return Optional.of(new JsonObject(body));
+    }
+
+    /** The row that opens the folder of ready-made topics, first among a folder's own. */
+    private static JsonObject moodsRow(Location within, int count, MediaRootType type) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("moods"));
+        members.put("name", new JsonString(MOODS));
+        members.put("title", new JsonString("Moods"));
+        members.put("path", new JsonString(Library.child(within.relative(), MOODS)));
+        members.put("kind", new JsonString(type.name().toLowerCase(Locale.ROOT)));
+        members.put("count", new JsonNumber(count));
+        return new JsonObject(members);
     }
 
     private JsonObject listRoots() {
@@ -1428,10 +1488,6 @@ public final class TvServer implements AutoCloseable {
             body.put("slideshowSeconds", new JsonNumber(photos.slideshowSeconds()));
             body.put("soundtrack", new JsonBoolean(soundtrack.configured()));
             body.put("labelled", new JsonNumber(photos.labelledCount()));
-            if (location.relative().indexOf('/') < 0) {
-                body.put("topics", topicItems(topics.photos().stream()
-                        .map(topic -> Map.entry(topic.title(), topic.request())).toList()));
-            }
             withoutFfmpeg(PhotoResizer.NATIVE ? "Photographs cannot be shown" : "Some photographs (a telephone's HEIC) cannot be shown")
                     .ifPresent(text -> body.put("ffmpegMissing", new JsonString(text)));
             for (Entry photo : listing.get().photos()) {
@@ -1442,11 +1498,6 @@ public final class TvServer implements AutoCloseable {
         if (listing.isPresent() && library.rootOf(location.relative()).map(MediaRoot::type)
                 .filter(MediaRootType.MUSIC::equals).isPresent()) {
             withoutFfmpeg("Mixes cannot be made").ifPresent(text -> body.put("ffmpegMissing", new JsonString(text)));
-            // The topics are chosen from the slideshows' music, the music that is labelled.
-            if (soundtrackFolder.filter(location.path().toAbsolutePath().normalize()::equals).isPresent()) {
-                body.put("topics", topicItems(topics.music().stream()
-                        .map(topic -> Map.entry(topic.title(), topic.request())).toList()));
-            }
             for (Entry track : listing.get().tracks()) {
                 entries.add(trackEntry(track, Library.child(location.relative(), track.name()), location.relative()));
             }
@@ -1461,6 +1512,12 @@ public final class TvServer implements AutoCloseable {
         // A run of episodes: one finished leads to the next, whatever the root.
         body.put("episodes", new JsonBoolean(listing.isPresent() && EpisodeOrder.isRun(listing.get().entries().stream()
                 .filter(entry -> !entry.directory()).map(Entry::name).toList())));
+        // The ready-made topics are a folder of their own, first, apart from the folders on disk.
+        List<Map.Entry<String, String>> offered = listing.isPresent() ? topicsOf(location) : List.of();
+        if (!offered.isEmpty()) {
+            entries.addFirst(moodsRow(location, offered.size(),
+                    library.rootOf(location.relative()).map(MediaRoot::type).orElse(MediaRootType.GENERAL)));
+        }
         body.put("entries", new JsonArray(entries));
         return new JsonObject(body);
     }

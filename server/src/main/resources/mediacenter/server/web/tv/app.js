@@ -335,7 +335,7 @@
         })) {
             folder.entries = [{ type: 'slideshow', name: '\u0000slideshow', title: 'Slideshow' }].concat(folder.entries);
         }
-        // Ready-made playlists and slideshows to pick by mood, at a root's top under the search.
+        // Ready-made playlists and slideshows to pick by mood: what their folder holds.
         if (folder.topics && folder.topics.length) {
             folder.entries = folder.topics.map(function (topic, i) {
                 return { type: 'topic', name: '\u0000topic' + i, title: topic.title, request: topic.request,
@@ -471,7 +471,7 @@
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
-            : entry.type === 'continue' ? '»'
+            : entry.type === 'continue' ? '»' : entry.type === 'moods' ? '✦'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -970,6 +970,9 @@
         if (entry.type === 'topic') {
             return (entry.kind === 'music' ? 'A ready-made playlist' : 'A ready-made slideshow') + ' · ' + entry.request;
         }
+        if (entry.type === 'moods') {
+            return entry.count + (entry.kind === 'music' ? ' playlists' : ' slideshows') + ' made ready to pick by mood';
+        }
         if (entry.type === 'continue') {
             return ['Next: ' + episodeName(entry.next),
                 entry.next.resume && !entry.next.watched ? 'from ' + clock(entry.next.resume.position) : ''
@@ -1068,7 +1071,7 @@
     function activate() {
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
-        if (entry.type === 'dir') { go(entry.path); return; }
+        if (entry.type === 'dir' || entry.type === 'moods') { go(entry.path); return; }
         if (entry.type === 'ffmpeg') { location.href = '/tv/settings#converting'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }

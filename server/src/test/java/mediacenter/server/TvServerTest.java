@@ -678,6 +678,15 @@ class TvServerTest {
     }
 
     @Test
+    @DisplayName("the folder of ready-made topics is there only where topics are offered")
+    void noMoodsWithoutTopics() throws Exception {
+        assertFalse(names(list("Video")).contains(TvServer.MOODS));
+        assertEquals(404, get("/api/ls?path=" + encode("Video/" + TvServer.MOODS)).statusCode());
+        assertEquals(404, get("/api/ls?path=" + encode("Nowhere/" + TvServer.MOODS)).statusCode());
+        assertEquals(404, get("/api/ls?path=" + encode(TvServer.MOODS)).statusCode());
+    }
+
+    @Test
     @DisplayName("the whole library, hidden folders and paths outside it cannot be marked")
     void refusesWhatCannotBeMarked() throws Exception {
         assertEquals(404, mark("{\"path\": \"\", \"watched\": true}").statusCode());
