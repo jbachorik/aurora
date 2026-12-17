@@ -1113,6 +1113,18 @@ more (CC BY 4.0), downloaded once to `places` in the state folder
 (`photos.placesUrl`): the positions never leave this computer. `photos.places`
 turns it off.
 
+Most cameras write no position, so a photograph without one takes its
+folder's place, for searching, the slideshows to pick by mood, and beside it,
+marked "(from its folder)". Where most of a folder's own photographs with a
+position agree on a town, or failing that a country, that is its place.
+Otherwise the text model reads the folder's names from the top of the photo
+library down, as it already does when labelling, and says where they name a
+place; names of people, events or years are none. Its answer is kept only as
+far as it holds: the country must be a real one, and the town in GeoNames'
+list for that country, or the country alone is kept. The folders' places are
+kept in `folder-places.json` in the state folder, and the status page shows
+the work.
+
 A slideshow can have music: `photos.soundtrack` names a folder whose tracks
 (MP3, AAC, FLAC, Ogg, Opus, WAV), and those of its folders, play shuffled
 while it runs, fading in and out, pausing with it. Down pauses the music
