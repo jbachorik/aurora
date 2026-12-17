@@ -1354,6 +1354,8 @@
                 }
                 if (made.mix) { playMix(made); } else { playTracks(made.tracks, 0); }
                 toast((made.title || words) + ' · ' + made.tracks.length + ' tracks' + (made.mix ? ', mixed' : ''));
+                // A playlist picked by mood is put on to be listened to: it is shown playing.
+                if (topic) { openMusicView(); }
             })
             .catch(function () {
                 if (!stillWorking(job)) { return; }

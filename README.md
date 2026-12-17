@@ -1218,7 +1218,7 @@ the stream can be skipped through and sought in as a film.
 
 The slideshows' music, whose albums are labelled, also offers ready-made
 playlists in its own **✦ Moods** folder, picked by mood or moment without
-typing.
+typing; one picked opens the music playing, with its cover and words.
 The text model is shown how many albums have each mood, energy, genre,
 occasion, decade and language, proposes five to ten broad topics, and the
 albums for each are chosen ahead of time, as for a typed request; picking one
