@@ -878,7 +878,9 @@ An old 4:3 picture can fill the screen: paused, the player's row offers
 picture keeps nearly its shape and the sides stretch more the further out
 they are, so faces stay faces. The choice is kept for every narrow video
 after it. The television draws this with WebGL; one that cannot says so and
-shows the picture as made.
+shows the picture as made. The widened picture covers the video only once it
+is seen to show something; a television that hands the drawing only black
+frames keeps the picture as made after ten seconds, and never goes dark.
 
 The same address on a tablet, a phone or a computer opens the **web app**,
 made for touch and a mouse: the library as posters or a list, a video's page
