@@ -78,7 +78,7 @@ state folder and can be closed.
 | `GET /api/ls?path=` | A folder's rows, with what is known about each |
 | `GET /media?path=` | A file, with Range support |
 | `GET /art`, `GET /photo` | Posters and covers; a photograph's copy for the screen |
-| `POST /api/progress`, `POST /api/watched` | Resume points and watched marks |
+| `POST /api/progress`, `POST /api/watched` | Resume points and watched marks; a folder marked not watched forgets its viewings too |
 | `GET /api/photo-details`, `GET /api/music-details` | The details pane beside the list |
 | `GET /api/photos`, `/api/photo-search`, `/api/soundtrack` | Slideshows and their music; `photo-search?topic=` plays a ready-made one |
 | `GET /api/playlist`, `/api/mix`, `/mix/` | Playlists and mixes; `playlist?topic=` plays a ready-made one |

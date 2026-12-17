@@ -934,6 +934,8 @@ use a held OK, because that browser reports OK only once it is let go.
 
 Marking a video watched forgets where it stopped, as finishing it would. The
 marks are the JavaFX application's own, in the shared `watched.json`.
+Marking a folder not watched starts it over: where its videos stopped, and
+which was seen last, are forgotten too.
 
 #### Titles and posters
 
@@ -1029,7 +1031,7 @@ a page.
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
 | `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
-| `POST /api/watched` `{path, watched}` / `{path, forgetResume: true}` | marks a video, or everything inside a folder, watched or not; forgets where a video stopped |
+| `POST /api/watched` `{path, watched}` / `{path, forgetResume: true}` | marks a video, or everything inside a folder, watched or not (a folder not watched forgets its viewings too); forgets where a video stopped |
 | `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 | `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |

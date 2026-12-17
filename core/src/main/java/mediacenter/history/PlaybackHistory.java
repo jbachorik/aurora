@@ -91,6 +91,17 @@ public final class PlaybackHistory {
     }
 
     /**
+     * Forgets every viewing of the files inside a folder, at any depth: a
+     * series started over has neither a place to resume nor an episode last
+     * seen.
+     *
+     * @return whether any entry went
+     */
+    public synchronized boolean forgetBelow(Path folder) {
+        return entries.removeIf(entry -> entry.mediaPath().startsWith(folder) && !entry.mediaPath().equals(folder));
+    }
+
+    /**
      * Follows a file the library has moved, keeping its place in the list and
      * its timestamp — a reorganised shelf is not a fresh viewing.
      *

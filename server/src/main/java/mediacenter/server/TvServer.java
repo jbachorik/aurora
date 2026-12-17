@@ -1788,7 +1788,8 @@ public final class TvServer implements AutoCloseable {
     /**
      * Marks a video, or everything inside a folder, watched or not watched; or
      * forgets where a video stopped. {@code {path, watched: true|false}} or
-     * {@code {path, forgetResume: true}}.
+     * {@code {path, forgetResume: true}}. A folder marked not watched starts
+     * over: where its videos stopped, and which was seen last, are forgotten.
      */
     /**
      * The labels given by hand to a photograph, a track or a folder of
@@ -1953,7 +1954,7 @@ public final class TvServer implements AutoCloseable {
         } else if (watched.isPresent() && watched.get()) {
             changed = viewing.markWatched(folder ? videosIn(target) : List.of(target));
         } else if (watched.isPresent()) {
-            changed = viewing.markUnwatched(target) ? 1 : 0;
+            changed = (folder ? viewing.startOver(target) : viewing.markUnwatched(target)) ? 1 : 0;
         } else {
             respondJson(exchange, 400, error("Say \"watched\": true or false, or \"forgetResume\": true for a video"));
             return;
