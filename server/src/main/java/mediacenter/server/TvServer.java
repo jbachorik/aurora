@@ -170,6 +170,7 @@ public final class TvServer implements AutoCloseable {
     private final Listings listings;
     private final MediaFacts facts;
     private final ViewingState viewing;
+    private final FolderPlaces folderPlaces;
     private final Conversions conversions;
     private final Photos photos;
     private final Soundtrack soundtrack;
@@ -236,8 +237,23 @@ public final class TvServer implements AutoCloseable {
         this.listings = listings;
         this.facts = facts;
         this.viewing = new ViewingState(settings.stateDirectory());
+        Optional<Places> places = places(settings);
         this.photos = new Photos(settings.photos(), () -> tools.flatMap(ConversionTools::ffmpeg),
-                settings::isHidden, executor, Clock.systemUTC(), describer(settings), places(settings));
+                settings::isHidden, executor, Clock.systemUTC(), describer(settings), places);
+        this.folderPlaces = new FolderPlaces(settings.stateDirectory(), textModel(settings).map(model -> (prompt, subject) ->
+                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)),
+                places.map(known -> new FolderPlaces.Gazetteer() {
+                    @Override
+                    public boolean ready() {
+                        return known.ready();
+                    }
+
+                    @Override
+                    public Optional<String> town(String name, String countryCode) {
+                        return known.town(name, countryCode);
+                    }
+                }),
+                photos::labels, this::folderNames, Duration.ofSeconds(5));
         this.soundtrack = new Soundtrack(settings.photos().soundtrackFolder(), Clock.systemUTC(),
                 Optional.of(settings.stateDirectory().resolve("soundtrack-tracks.json")));
         this.soundtrackFolder = settings.photos().soundtrackFolder().map(path -> path.toAbsolutePath().normalize());
@@ -1134,7 +1150,8 @@ public final class TvServer implements AutoCloseable {
         }
         Map<String, JsonValue> body = new LinkedHashMap<>();
         body.put("taken", new JsonNumber(about.get().taken()));
-        about.get().place().ifPresent(place -> body.put("place", new JsonString(place)));
+        about.get().place().or(() -> folderPlace(location.get().path()))
+                .ifPresent(place -> body.put("place", new JsonString(place)));
         about.get().description().ifPresent(line -> body.put("description", new JsonString(line)));
         body.put("describing", new JsonBoolean(about.get().describing()));
         respondJson(exchange, 200, new JsonObject(body));
@@ -1159,7 +1176,8 @@ public final class TvServer implements AutoCloseable {
         Photos.Details found = details.get();
         Map<String, JsonValue> body = new LinkedHashMap<>();
         body.put("taken", new JsonNumber(found.about().taken()));
-        found.about().place().ifPresent(place -> body.put("place", new JsonString(place)));
+        found.about().place().or(() -> folderPlace(location.get().path()).map(place -> place + " (from its folder)"))
+                .ifPresent(place -> body.put("place", new JsonString(place)));
         found.about().description().ifPresent(line -> body.put("description", new JsonString(line)));
         found.label().ifPresent(label -> {
             Map<String, JsonValue> seen = new LinkedHashMap<>();
@@ -1296,6 +1314,7 @@ public final class TvServer implements AutoCloseable {
         }
         trackMoods.ifPresent(TrackMoods::start);
         topics.start();
+        folderPlaces.start();
         LOG.log(Level.INFO, () -> "Television server listening on " + server.getAddress());
     }
 
@@ -1311,6 +1330,7 @@ public final class TvServer implements AutoCloseable {
         tempoPass.stop();
         trackMoods.ifPresent(TrackMoods::stop);
         topics.stop();
+        folderPlaces.stop();
         Shutdown.now(executor);
         conversions.close();
         tools.ifPresent(ConversionTools::close);
@@ -1980,13 +2000,39 @@ public final class TvServer implements AutoCloseable {
         return new Photos.Known(folders, manualLabels.all(path.get()));
     }
 
+    /** The labels, a photograph without a position of its own given its folder's place. */
+    private Map<Path, PhotoNotes.Labelled> withFolderPlaces(Map<Path, PhotoNotes.Labelled> labels) {
+        Map<Path, PhotoNotes.Labelled> placed = new HashMap<>(labels);
+        labels.forEach((file, label) -> {
+            if (label.place().isEmpty() && file.getParent() != null) {
+                folderPlaces.place(file.getParent()).ifPresent(place -> placed.put(file, new PhotoNotes.Labelled(
+                        label.description(), label.tags(), label.people(), Optional.of(place), label.taken())));
+            }
+        });
+        return placed;
+    }
+
+    /** Where a photograph's folder was taken, for one that says nothing itself. */
+    private Optional<String> folderPlace(Path photo) {
+        return Optional.ofNullable(photo.getParent()).flatMap(folderPlaces::place);
+    }
+
+    /** A folder's names from the top of its photo library down, the library's own left out. */
+    private Optional<List<String>> folderNames(Path folder) {
+        return clientPath(folder).map(path -> {
+            List<String> names = new ArrayList<>(List.of(path.split("/")));
+            names.removeFirst();
+            return names;
+        });
+    }
+
     /**
      * Every photograph the model labelled, with the labels given by hand to it
      * or its folders added to its own; and the photographs labelled only by
      * hand, so that a search finds them too.
      */
     private Map<Path, PhotoNotes.Labelled> photoLabels() {
-        Map<Path, PhotoNotes.Labelled> labels = photos.labels();
+        Map<Path, PhotoNotes.Labelled> labels = withFolderPlaces(photos.labels());
         if (manualLabels.isEmpty()) {
             return labels;
         }
@@ -2299,7 +2345,9 @@ public final class TvServer implements AutoCloseable {
                 new StatusReport.Job("tracks", "Labelling the music's tracks", trackMoods.map(TrackMoods::activity),
                         music),
                 new StatusReport.Job("topics", "Making playlists and slideshows to pick by mood",
-                        textModel(settings).map(model -> topics.activity()), noModel));
+                        textModel(settings).map(model -> topics.activity()), noModel),
+                new StatusReport.Job("places", "Finding where photographs without a position were taken",
+                        Optional.of(folderPlaces.activity()), noModel));
     }
 
     /**

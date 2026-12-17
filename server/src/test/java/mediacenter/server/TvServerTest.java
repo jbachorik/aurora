@@ -244,9 +244,14 @@ class TvServerTest {
         JsonObject status = status();
 
         List<JsonObject> jobs = status.objectArray("jobs");
-        assertEquals(List.of("photos", "tempo", "albums", "tracks", "topics"),
+        assertEquals(List.of("photos", "tempo", "albums", "tracks", "topics", "places"),
                 jobs.stream().map(job -> job.string("id").orElseThrow()).toList());
         for (JsonObject job : jobs) {
+            // Places run without a model too: photographs with a position name their folder's.
+            if (job.string("id").orElseThrow().equals("places")) {
+                assertFalse(job.string("state").orElseThrow().equals("off"), job.toString());
+                continue;
+            }
             assertEquals("off", job.string("state").orElseThrow());
             assertFalse(job.string("note").orElseThrow().isBlank(), job.toString());
         }

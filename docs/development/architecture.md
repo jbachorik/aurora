@@ -123,6 +123,7 @@ The settings' `stateDirectory`, by default `%APPDATA%\SimpleMediaCenter`
 | `photo-cache/` (or the configured folder) | small copies of photographs |
 | `dates.json`, `descriptions-2.json`, `photo-labels.json`, `turns.json` | `Photos` |
 | `manual-labels.json` | `ManualLabels` |
+| `folder-places.json` | `FolderPlaces`: where each folder of photographs was taken, from its photographs' positions or its names |
 | `mood-topics.json` | `MoodTopics`: the playlists and slideshows to pick by mood, and what was chosen for each |
 | `places/` | the GeoNames list |
 | `music-labels.json`, `music-track-labels.json`, `music-tempo.json`, `music-sound.json` | music labels and measurements |

@@ -79,6 +79,24 @@ final class Places {
         return known.name(position);
     }
 
+    /** Whether the list of towns has been read; asking starts reading it. */
+    boolean ready() {
+        if (towns == null && started.compareAndSet(false, true)) {
+            Thread.ofVirtual().name("places").start(this::load);
+        }
+        return towns != null;
+    }
+
+    /**
+     * The town of that name in the country, as GeoNames spells it, the name
+     * compared without accents, case and punctuation; empty where the list
+     * has none, or is not read yet.
+     */
+    Optional<String> town(String name, String countryCode) {
+        Towns known = towns;
+        return known == null ? Optional.empty() : known.town(name, countryCode);
+    }
+
     private void load() {
         Path file = folder.resolve(fileName());
         try {
@@ -140,6 +158,7 @@ final class Places {
         private float[] longitudes = new float[1024];
         private final Map<Long, List<Integer>> cells = new HashMap<>();
         private final Map<String, String> countryNames = new HashMap<>();
+        private volatile Map<String, String> byName;
 
         /** GeoNames' tab-separated lines: name in column 2, position in 5 and 6, kind in 8, country in 9. */
         static Towns read(InputStream in) throws IOException {
@@ -232,6 +251,31 @@ final class Places {
                 return country.isEmpty() ? Optional.empty() : Optional.of(country);
             }
             return Optional.of(country.isEmpty() ? names.get(nearest) : names.get(nearest) + ", " + country);
+        }
+
+        Optional<String> town(String name, String countryCode) {
+            Map<String, String> index = byName;
+            if (index == null) {
+                synchronized (this) {
+                    if (byName == null) {
+                        Map<String, String> built = new HashMap<>();
+                        for (int i = 0; i < names.size(); i++) {
+                            built.putIfAbsent(folded(names.get(i)) + "|" + countries.get(i), names.get(i));
+                        }
+                        byName = built;
+                    }
+                    index = byName;
+                }
+            }
+            String key = folded(name);
+            return key.isEmpty() ? Optional.empty()
+                    : Optional.ofNullable(index.get(key + "|" + countryCode.toUpperCase(Locale.ROOT)));
+        }
+
+        /** A name without accents, case, spaces and punctuation: "Fažana" and "fazana" alike. */
+        static String folded(String name) {
+            return java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD)
+                    .replaceAll("\\p{M}", "").replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase(Locale.ROOT);
         }
 
         private String countryName(String code) {

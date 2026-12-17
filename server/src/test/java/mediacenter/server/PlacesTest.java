@@ -1,6 +1,7 @@
 package mediacenter.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -40,6 +41,19 @@ class PlacesTest {
         assertEquals(Optional.of("Monaco, Monaco"), places.name(new Position(43.7384, 7.4246)));
         assertEquals(Optional.of("Rio de Janeiro, Brazil"), places.name(new Position(-22.95, -43.21)));
         assertEquals(4, towns().size(), "the broken line and the part of a city are not read");
+    }
+
+    @Test
+    @DisplayName("a town is found by its name in its country, without accents, case or punctuation")
+    void townByName() throws IOException {
+        Places places = new Places(towns());
+        assertTrue(places.ready());
+        assertEquals(Optional.of("Rio de Janeiro"), places.town("rio-de-janeiro", "BR"));
+        assertEquals(Optional.of("Nice"), places.town("NICE", "fr"));
+        assertEquals(Optional.of("Antibes"), places.town("Antíbes", "FR"));
+        assertEquals(Optional.empty(), places.town("Nice", "BR"), "not a town in that country");
+        assertEquals(Optional.empty(), places.town("Vieux Nice", "FR"), "parts of cities are not read");
+        assertEquals(Optional.empty(), places.town("", "FR"));
     }
 
     @Test
