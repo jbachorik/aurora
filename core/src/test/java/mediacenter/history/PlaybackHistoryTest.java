@@ -49,6 +49,23 @@ class PlaybackHistoryTest {
     }
 
     @Test
+    @DisplayName("a folder started over forgets every viewing inside it, and only those")
+    void forgettingAFolderForgetsWhatIsInside() {
+        PlaybackHistory history = new PlaybackHistory();
+        Path series = Path.of("/media/Series");
+        history.recordProgress(series.resolve("Season 1/one.mkv"), "One", BASE, Optional.empty());
+        history.recordProgress(series.resolve("two.mkv"), "Two", BASE.plusSeconds(60),
+                Optional.of(ResumePoint.ofSeconds(300, 1200)));
+        history.record(Path.of("/media/Series Two/one.mkv"), "Other", BASE.plusSeconds(120));
+
+        assertTrue(history.forgetBelow(series));
+
+        assertEquals(List.of("Other"),
+                history.entries().stream().map(PlaybackHistoryEntry::displayTitle).toList());
+        assertFalse(history.forgetBelow(series));
+    }
+
+    @Test
     @DisplayName("a moved file keeps its place and its timestamp in the history")
     void aMovedFileKeepsItsEntry() {
         PlaybackHistory history = new PlaybackHistory();

@@ -5,11 +5,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import mediacenter.history.HistoryStore;
 import mediacenter.history.PlaybackHistory;
+import mediacenter.history.PlaybackHistoryEntry;
 import mediacenter.history.ResumePoint;
 import mediacenter.history.WatchedStore;
 import mediacenter.history.WatchedVideos;
@@ -106,19 +110,57 @@ final class ViewingState {
     }
 
     /**
-     * Clears the watched mark from a video, or from everything inside a
-     * folder. Where a viewing stopped is kept: that is a separate question.
+     * Clears the watched mark from a video. Where its viewing stopped is kept:
+     * that is a separate question.
      *
-     * @return whether any mark was cleared
+     * @return whether the mark was cleared
      */
-    synchronized boolean markUnwatched(Path videoOrFolder) {
+    synchronized boolean markUnwatched(Path video) {
         refresh();
-        boolean changed = watched.reset(videoOrFolder) | watched.resetBelow(videoOrFolder);
+        boolean changed = watched.reset(video);
         if (changed) {
             watchedStore.save(watched);
             watchedStamp = stamp(watchedStore.file());
         }
         return changed;
+    }
+
+    /**
+     * Starts a folder over: clears the watched marks from everything inside
+     * it, and forgets every viewing there, where each stopped and which was
+     * seen last, so that continuing a series begins at its first episode.
+     *
+     * @return whether anything was cleared
+     */
+    synchronized boolean startOver(Path folder) {
+        refresh();
+        boolean marks = watched.resetBelow(folder);
+        boolean viewings = history.forgetBelow(folder);
+        if (viewings) {
+            historyStore.save(history);
+            historyStamp = stamp(historyStore.file());
+        }
+        if (marks) {
+            watchedStore.save(watched);
+            watchedStamp = stamp(watchedStore.file());
+        }
+        return marks || viewings;
+    }
+
+    /**
+     * What has been seen, at one moment: when each video was last played, of
+     * those the history still holds, and which are marked watched.
+     */
+    record Seen(Map<Path, Instant> played, Set<Path> watched) {
+    }
+
+    synchronized Seen seen() {
+        refresh();
+        Map<Path, Instant> played = new LinkedHashMap<>();
+        for (PlaybackHistoryEntry entry : history.entries()) {
+            played.putIfAbsent(entry.mediaPath(), entry.lastPlayed());
+        }
+        return new Seen(played, Set.copyOf(watched.paths()));
     }
 
     /**

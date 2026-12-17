@@ -615,6 +615,69 @@ class TvServerTest {
     }
 
     @Test
+    @DisplayName("a series goes on where it stopped, from its own folder and the top of its root, until it is started over")
+    void continuesASeries() throws Exception {
+        server.close();
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Shows", "path": %s, "type": "tv"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0}
+                }
+                """.formatted(quoted(library.resolve("Series")), quoted(state));
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+        String series = "Shows/The Lamplighters";
+        String first = series + "/Season 01/The.Lamplighters.S01E01.mp4";
+
+        assertTrue(list(series).get("continue").isEmpty(), "nothing seen is nothing to continue");
+        assertEquals(List.of(), continuesAtTheTop());
+
+        progress(first, 600, 1320);
+        JsonObject left = member(list(series), "continue");
+        assertEquals(new JsonString(series), left.get("series").orElseThrow());
+        assertEquals(new JsonString("The.Lamplighters.S01E01.mp4"), member(left, "next").get("name").orElseThrow());
+        assertEquals(new JsonNumber(600), resumeOf(member(left, "next")).get("position").orElseThrow());
+        assertEquals(nextOf(left), nextOf(member(list(series + "/Season 01"), "continue")));
+        List<JsonObject> top = continuesAtTheTop();
+        assertEquals(1, top.size());
+        assertEquals(left.get("series"), top.getFirst().get("series"));
+        assertEquals(nextOf(left), nextOf(top.getFirst()));
+
+        progress(first, 1300, 1320);
+        assertEquals(new JsonString("The.Lamplighters.S01E02.mkv"),
+                member(member(list(series), "continue"), "next").get("name").orElseThrow());
+
+        progress(first, 600, 1320);
+        assertEquals(200, mark("{\"path\": \"" + series + "\", \"watched\": false}").statusCode());
+        assertTrue(list(series).get("continue").isEmpty(), "started over, there is nothing to continue");
+        assertEquals(List.of(), continuesAtTheTop());
+        assertEquals(JsonNull.INSTANCE, entry(list(series + "/Season 01"), "The.Lamplighters.S01E01.mp4")
+                .get("resume").orElseThrow());
+    }
+
+    private static JsonValue nextOf(JsonObject continuing) {
+        return member(continuing, "next").get("path").orElseThrow();
+    }
+
+    private static JsonObject member(JsonObject object, String key) {
+        JsonValue value = object.get(key).orElseThrow(() -> new AssertionError("no " + key + " in " + object));
+        assertTrue(value instanceof JsonObject, key + " is not an object: " + value);
+        return (JsonObject) value;
+    }
+
+    /** The series the top of the root offers to continue, once every folder they need is read. */
+    private List<JsonObject> continuesAtTheTop() throws Exception {
+        JsonObject top = list("Shows");
+        for (int i = 0; i < 200 && top.booleanValue("continuesPending", false); i++) {
+            Thread.sleep(20);
+            top = list("Shows");
+        }
+        assertFalse(top.booleanValue("continuesPending", false), "the series were never read");
+        return top.objectArray("continues");
+    }
+
+    @Test
     @DisplayName("the whole library, hidden folders and paths outside it cannot be marked")
     void refusesWhatCannotBeMarked() throws Exception {
         assertEquals(404, mark("{\"path\": \"\", \"watched\": true}").statusCode());
