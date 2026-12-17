@@ -1320,7 +1320,8 @@
 
     /** Music chosen by the text model for what the words ask, shuffled. */
     function playlist(words, again, job, topic) {
-        var root = state.folder.path;
+        // In the folder of ready-made topics, the music is the folder's it belongs to.
+        var root = state.folder.path.replace(/\/:moods$/, '');
         if (!again) { job = working((topic ? 'Getting ready: ' : 'Making a playlist: ') + words); }
         if (!stillWorking(job)) { return; }
         fetch('/api/playlist?' + (topic ? 'topic=' : 'q=') + encodeURIComponent(words)
@@ -1353,6 +1354,8 @@
                 }
                 if (made.mix) { playMix(made); } else { playTracks(made.tracks, 0); }
                 toast((made.title || words) + ' · ' + made.tracks.length + ' tracks' + (made.mix ? ', mixed' : ''));
+                // A playlist picked by mood is put on to be listened to: it is shown playing.
+                if (topic) { openMusicView(); }
             })
             .catch(function () {
                 if (!stillWorking(job)) { return; }
