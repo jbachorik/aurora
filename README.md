@@ -878,7 +878,9 @@ An old 4:3 picture can fill the screen: paused, the player's row offers
 picture keeps nearly its shape and the sides stretch more the further out
 they are, so faces stay faces. The choice is kept for every narrow video
 after it. The television draws this with WebGL; one that cannot says so and
-shows the picture as made.
+shows the picture as made. The widened picture covers the video only once it
+is seen to show something; a television that hands the drawing only black
+frames keeps the picture as made after ten seconds, and never goes dark.
 
 The same address on a tablet, a phone or a computer opens the **web app**,
 made for touch and a mouse: the library as posters or a list, a video's page
@@ -1179,8 +1181,9 @@ language ("more, Dominikána, bez ľudí"), is turned by the text model into
 English tags, places, people and dates, and the photographs that match play
 as a slideshow, in the order they were taken.
 
-Under "Find photographs…" are a handful of ready-made slideshows to pick by
-mood, without typing: the sea and beaches, snow and mountains, celebrations
+In the **✦ Moods** folder at the top of the photographs, apart from the
+folders on disk, are a handful of ready-made slideshows to pick by mood,
+without typing: the sea and beaches, snow and mountains, celebrations
 and the like, as suits the photographs. The text model is shown the labels,
 counted (tags, countries, seasons, with or without people), proposes five to
 ten broad topics, and each is turned into a search ahead of time; those
@@ -1226,7 +1229,8 @@ first asked for and two ahead, kept in `music-mix` for the last three mixes;
 the stream can be skipped through and sought in as a film.
 
 The slideshows' music, whose albums are labelled, also offers ready-made
-playlists under "Make a playlist…", picked by mood or moment without typing.
+playlists in its own **✦ Moods** folder, picked by mood or moment without
+typing.
 The text model is shown how many albums have each mood, energy, genre,
 occasion, decade and language, proposes five to ten broad topics, and the
 albums for each are chosen ahead of time, as for a typed request; picking one

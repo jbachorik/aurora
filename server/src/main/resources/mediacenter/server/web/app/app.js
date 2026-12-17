@@ -216,7 +216,8 @@ function drawFolder(folder, path) {
     if (folder.overview) { view.appendChild(element('p', 'folder-about', folder.overview)); }
     if (folder.error) { view.appendChild(element('p', 'error-text', folder.error)); }
 
-    const entries = folder.entries;
+    // The television's ready-made topics are not offered here yet.
+    const entries = folder.entries.filter((entry) => entry.type !== 'moods');
     if (!entries.length) {
         view.appendChild(element('p', 'empty', path ? 'Nothing here.' : 'No media roots yet: add them in Settings.'));
         return;

@@ -335,7 +335,7 @@
         })) {
             folder.entries = [{ type: 'slideshow', name: '\u0000slideshow', title: 'Slideshow' }].concat(folder.entries);
         }
-        // Ready-made playlists and slideshows to pick by mood, at a root's top under the search.
+        // Ready-made playlists and slideshows to pick by mood: what their folder holds.
         if (folder.topics && folder.topics.length) {
             folder.entries = folder.topics.map(function (topic, i) {
                 return { type: 'topic', name: '\u0000topic' + i, title: topic.title, request: topic.request,
@@ -471,7 +471,7 @@
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
-            : entry.type === 'continue' ? '»'
+            : entry.type === 'continue' ? '»' : entry.type === 'moods' ? '✦'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -970,6 +970,9 @@
         if (entry.type === 'topic') {
             return (entry.kind === 'music' ? 'A ready-made playlist' : 'A ready-made slideshow') + ' · ' + entry.request;
         }
+        if (entry.type === 'moods') {
+            return entry.count + (entry.kind === 'music' ? ' playlists' : ' slideshows') + ' made ready to pick by mood';
+        }
         if (entry.type === 'continue') {
             return ['Next: ' + episodeName(entry.next),
                 entry.next.resume && !entry.next.watched ? 'from ' + clock(entry.next.resume.position) : ''
@@ -1068,7 +1071,7 @@
     function activate() {
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
-        if (entry.type === 'dir') { go(entry.path); return; }
+        if (entry.type === 'dir' || entry.type === 'moods') { go(entry.path); return; }
         if (entry.type === 'ffmpeg') { location.href = '/tv/settings#converting'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
@@ -3253,6 +3256,12 @@
     // WebGL draws each frame so. Where the television has no WebGL, or will not
     // hand it the video, the picture stays as made. The choice is kept, and
     // every narrow picture after it is widened too.
+    //
+    // A television may play a video on a plane of its own, outside the page:
+    // the drawing then gets black frames, or none. So the drawing covers the
+    // video only once a frame it drew shows something; a frame callback that
+    // never comes gives way to drawing with the screen; and frames that stay
+    // black leave the picture as made.
 
     var WIDEN_KEY = 'aurora.widen';
     var NARROWER_THAN_THE_SCREEN = 0.9;
@@ -3260,7 +3269,10 @@
     var STEEPEST_CENTRE = 1.45;  // past 1.5 the edges would fold back
     var WIDEST_DRAWING = 1920;
     var WIDEN_LOG_EVERY_MILLIS = 60000;
-    var widen = { wanted: readWidenChoice(), on: false, failed: false, waiting: false, gl: null, k: null, frames: 0, since: 0 };
+    var FRAME_CALLBACK_GRACE_MILLIS = 1000;
+    var BLACK_FOR_LONGEST_MILLIS = 10000;
+    var widen = { wanted: readWidenChoice(), on: false, failed: false, waiting: false, gl: null, k: null, frames: 0, since: 0,
+        shown: false, started: 0, blackFor: 0, ticket: 0, noFrameCallback: false };
 
     function readWidenChoice() {
         try { return localStorage.getItem(WIDEN_KEY) === '1'; } catch (ignored) { return false; }
@@ -3303,17 +3315,25 @@
     function startWidening() {
         if (!widen.gl && !setUpWidening()) { cannotWiden('no WebGL'); return; }
         widen.on = true;
+        // Laid out to be drawn on, and unseen until a frame it drew shows something.
+        widen.shown = false;
+        el.widened.style.visibility = 'hidden';
         el.widened.hidden = false;
+        widen.blackFor = 0;
         widen.frames = 0;
-        widen.since = Date.now();
-        showSubtitles(shownSubtitle());
-        tvLog('widen: on, ' + video.videoWidth + 'x' + video.videoHeight);
+        widen.since = widen.started = Date.now();
+        tvLog('widen: on, ' + video.videoWidth + 'x' + video.videoHeight + ', frame callbacks: '
+            + (video.requestVideoFrameCallback && !widen.noFrameCallback ? 'yes' : 'no'));
         drawWidened();
     }
 
     function stopWidening() {
         widen.on = false;
+        widen.waiting = false;
+        widen.ticket++;
         el.widened.hidden = true;
+        el.widened.style.visibility = '';
+        widen.shown = false;
         showSubtitles(shownSubtitle());
     }
 
@@ -3366,8 +3386,56 @@
         }
         if (widen.on && !widen.waiting) {
             widen.waiting = true;
-            var again = function () { widen.waiting = false; drawWidened(); };
-            if (video.requestVideoFrameCallback) { video.requestVideoFrameCallback(again); } else { requestAnimationFrame(again); }
+            var ticket = ++widen.ticket;
+            var again = function () {
+                if (ticket !== widen.ticket) { return; }   // given up on, or stopped
+                widen.waiting = false;
+                drawWidened();
+            };
+            if (video.requestVideoFrameCallback && !widen.noFrameCallback) {
+                video.requestVideoFrameCallback(again);
+                // A video the page never sees has no frames to tell of: the screen's own pace takes over.
+                setTimeout(function () {
+                    if (ticket === widen.ticket && widen.waiting && !video.paused && video.readyState >= 2) {
+                        widen.noFrameCallback = true;
+                        tvLog('widen: no frame callbacks while playing; drawing with the screen');
+                        widen.ticket++;
+                        widen.waiting = false;
+                        drawWidened();
+                    }
+                }, FRAME_CALLBACK_GRACE_MILLIS);
+            } else {
+                requestAnimationFrame(again);
+            }
+        }
+    }
+
+    /**
+     * Whether the frame just drawn shows anything: a few points across its
+     * middle, read while the drawing is still there.
+     */
+    function drawnSomething(gl, width, height) {
+        var pixel = new Uint8Array(4);
+        for (var i = 1; i <= 5; i++) {
+            gl.readPixels(Math.floor(width * i / 6), Math.floor(height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+            if (pixel[0] + pixel[1] + pixel[2] > 24) { return true; }
+        }
+        return false;
+    }
+
+    /** Covers the video with the drawing once it shows something; gives up on frames that stay black. */
+    function revealWhenDrawn(gl, width, height) {
+        if (widen.shown) { return; }
+        if (drawnSomething(gl, width, height)) {
+            widen.shown = true;
+            el.widened.style.visibility = '';
+            showSubtitles(shownSubtitle());
+            tvLog('widen: drawing shown after ' + (Date.now() - widen.started) + ' ms');
+            return;
+        }
+        if (!video.paused) { widen.blackFor = Date.now() - widen.started; }
+        if (widen.blackFor >= BLACK_FOR_LONGEST_MILLIS) {
+            cannotWiden('the frames it is handed are black, ' + (gl.getParameter(gl.RENDERER) || 'unknown renderer'));
         }
     }
 
@@ -3388,6 +3456,7 @@
             gl.uniform1f(widen.k, Math.max(1, Math.min(STEEPEST_CENTRE, (width / height) / pictureAspect() / CENTRE_STRETCH)));
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             widen.frames++;
+            revealWhenDrawn(gl, width, height);
         }
     }
 
