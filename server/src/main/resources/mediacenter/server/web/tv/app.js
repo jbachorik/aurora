@@ -3652,7 +3652,13 @@
 
     function gearKey(code) {
         if (code === KEY.ENTER) { location.href = '/tv/settings'; return; }
-        if (code === KEY.DOWN || isBack(code)) { onGear(false); }
+        if (code === KEY.DOWN || isBack(code)) { onGear(false); return; }
+        // Up goes round, past the settings, to the last line.
+        if (code === KEY.UP && el.list.children.length) {
+            state.onGear = false;
+            el.gear.classList.remove('focused');
+            focus(el.list.children.length - 1, false);
+        }
     }
 
     el.gear.addEventListener('click', function () { location.href = '/tv/settings'; });
@@ -3669,7 +3675,8 @@
         var page = Math.max(1, Math.floor(el.list.clientHeight / (el.list.firstChild ? el.list.firstChild.offsetHeight : 1)) - 1);
         switch (code) {
             case KEY.UP: focus(state.focus - 1, false); break;
-            case KEY.DOWN: focus(state.focus + 1, false); break;
+            // Down from the last line goes round to the first.
+            case KEY.DOWN: focus(state.focus + 1 < el.list.children.length ? state.focus + 1 : 0, false); break;
             case KEY.PAGE_UP: case KEY.REWIND: focus(state.focus - page, false); break;
             case KEY.PAGE_DOWN: case KEY.FAST_FORWARD: focus(state.focus + page, false); break;
             case KEY.ENTER: case KEY.PLAY: case KEY.PLAY_PAUSE: activate(); break;

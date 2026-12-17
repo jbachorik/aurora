@@ -863,7 +863,8 @@ folders are on disk and lets a television's browser play the files directly.
 Released versions come ready to install, for Windows, Linux, macOS and Docker;
 see *Installing it* below.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
-plays, Back goes up. The television's page lives at `/tv/`; a television asking
+plays, Back goes up. Down from the last row goes round to the first; up from
+the first reaches the settings button, and up again the last row. The television's page lives at `/tv/`; a television asking
 for `/` is sent there, so the address stays the same on it.
 
 When the connection drops for a moment, the television's player does not
