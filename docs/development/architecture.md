@@ -75,7 +75,7 @@ state folder and can be closed.
 
 | Endpoint | For |
 | --- | --- |
-| `GET /api/ls?path=` | A folder's rows, with what is known about each; in a `tv` root, the series to continue (`continue`, and `continues` at its top) |
+| `GET /api/ls?path=` | A folder's rows, with what is known about each; `<folder>/:moods`, a name no folder on disk can have, lists the ready-made topics a folder offers; in a `tv` root, the series to continue (`continue`, and `continues` at its top) |
 | `GET /media?path=` | A file, with Range support |
 | `GET /art`, `GET /photo` | Posters and covers; a photograph's copy for the screen |
 | `POST /api/progress`, `POST /api/watched` | Resume points and watched marks; a folder marked not watched forgets its viewings too |
