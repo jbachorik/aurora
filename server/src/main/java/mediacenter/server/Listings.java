@@ -155,6 +155,26 @@ final class Listings implements AutoCloseable {
         }
     }
 
+    /**
+     * The folder's listing if it has been read, without waiting for it: a
+     * folder not read yet starts being read and is empty for now. An old
+     * listing is refreshed behind the answer, as {@link #list} does.
+     */
+    Optional<Listing> known(Path directory) {
+        Slot slot = slots.computeIfAbsent(directory, key -> new Slot());
+        synchronized (slot) {
+            if (slot.value == null) {
+                load(directory, slot);
+                return Optional.empty();
+            }
+            long allowed = slot.value.error().isPresent() ? ERROR_MAX_AGE_MILLIS : maxAgeMillis;
+            if (clock.getAsLong() - slot.loadedAt > allowed) {
+                load(directory, slot);
+            }
+            return Optional.of(slot.value);
+        }
+    }
+
     /** Drops what is known about a folder, so the next request reads it afresh. */
     void forget(Path directory) {
         slots.remove(directory);

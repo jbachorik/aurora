@@ -56,6 +56,37 @@ class ListingsTest {
     }
 
     @Test
+    @DisplayName("asked for without waiting, a folder not read yet starts being read and is there once it is")
+    void knownStartsTheReadWithoutWaiting() throws InterruptedException {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicInteger reads = new AtomicInteger();
+        try (Listings listings = new Listings(directory -> {
+            reads.incrementAndGet();
+            started.countDown();
+            await(release);
+            return listingOf("The Lamplighters");
+        }, Duration.ofSeconds(5), Duration.ofMinutes(1), System::currentTimeMillis)) {
+
+            long before = System.nanoTime();
+            assertTrue(listings.known(FOLDER).isEmpty());
+            assertTrue(listings.known(FOLDER).isEmpty());
+            assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(4));
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            assertEquals(1, reads.get());
+
+            release.countDown();
+            Optional<Listing> listing = Optional.empty();
+            for (int i = 0; i < 250 && listing.isEmpty(); i++) {
+                Thread.sleep(20);
+                listing = listings.known(FOLDER);
+            }
+            assertEquals("The Lamplighters", listing.orElseThrow().entries().getFirst().name());
+            assertEquals(1, reads.get());
+        }
+    }
+
+    @Test
     @DisplayName("an old listing is served at once and refreshed behind the answer")
     void aStaleListingIsServedWhileItRefreshes() throws InterruptedException {
         AtomicLong now = new AtomicLong(0);

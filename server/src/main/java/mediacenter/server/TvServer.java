@@ -1404,10 +1404,7 @@ public final class TvServer implements AutoCloseable {
             listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
             MediaRootType rootType = library.rootOf(location.relative()).map(MediaRoot::type)
                     .orElse(MediaRootType.GENERAL);
-            // The folders above, within the root: their names echoed at the front
-            // of a row say nothing the page does not already show.
-            List<String> segments = List.of(location.relative().split("/"));
-            List<String> parents = segments.subList(Math.min(1, segments.size()), segments.size());
+            List<String> parents = parentsOf(location.relative());
             for (Entry entry : listing.get().entries()) {
                 String childPath = Library.child(location.relative(), entry.name());
                 if (entry.directory()) {
@@ -1418,13 +1415,11 @@ public final class TvServer implements AutoCloseable {
                     JsonObject row = folderEntry(entry.name(), childPath, DisplayNames.forDirectory(child));
                     entries.add(withScraped(row, scraping.folder(rootType, child)));
                 } else {
-                    Path video = location.path().resolve(entry.name());
-                    JsonObject row = withScraped(videoEntry(entry, childPath, location, listing.get(), parents),
-                            scraping.video(rootType, video));
-                    entries.add(rootType == MediaRootType.TV
-                            ? withEpisode(row, entry.name(), scraping.episode(rootType, video), parents)
-                            : row);
+                    entries.add(videoRow(location, entry, listing.get(), rootType, parents));
                 }
+            }
+            if (rootType == MediaRootType.TV) {
+                continuing(location, body);
             }
         }
         // In a photo root a folder's pictures are what it holds, after its folders.
@@ -1468,6 +1463,130 @@ public final class TvServer implements AutoCloseable {
                 .filter(entry -> !entry.directory()).map(Entry::name).toList())));
         body.put("entries", new JsonArray(entries));
         return new JsonObject(body);
+    }
+
+    /**
+     * The folders above, within the root: their names echoed at the front of
+     * a row say nothing the page does not already show.
+     */
+    private static List<String> parentsOf(String relative) {
+        List<String> segments = List.of(relative.split("/"));
+        return segments.subList(Math.min(1, segments.size()), segments.size());
+    }
+
+    /** A video's row, with what scraping learned of it, and of an episode where it stands. */
+    private JsonObject videoRow(Location folder, Entry entry, Listing listing, MediaRootType rootType,
+            List<String> parents) {
+        Path video = folder.path().resolve(entry.name());
+        JsonObject row = withScraped(videoEntry(entry, Library.child(folder.relative(), entry.name()), folder,
+                listing, parents), scraping.video(rootType, video));
+        return rootType == MediaRootType.TV
+                ? withEpisode(row, entry.name(), scraping.episode(rootType, video), parents)
+                : row;
+    }
+
+    /** How deep in a series its episodes are looked for, as deep as the page plays a folder. */
+    private static final int SERIES_DEPTH = 6;
+
+    /** How many series, the last seen first, the top of a root of series offers to continue. */
+    private static final int MOST_CONTINUED = 10;
+
+    /** One video of a series, with the folder it is in. */
+    private record Episode(Location folder, Listing listing, Entry entry) {
+        Path path() {
+            return folder.path().resolve(entry.name());
+        }
+    }
+
+    /**
+     * Adds the way to go on watching: at the top of a root of series, a row
+     * for each series seen lately, the last seen first; in a series, or in a
+     * season of one, the series' own. The top never waits for a folder still
+     * being read: it says it is not complete, for the page to ask again.
+     */
+    private void continuing(Location location, Map<String, JsonValue> body) {
+        ViewingState.Seen seen = viewing.seen();
+        if (location.root()) {
+            Optional<MediaRoot> root = library.rootOf(location.relative());
+            if (root.isEmpty()) {
+                return;
+            }
+            Set<String> series = new LinkedHashSet<>();
+            for (Path played : seen.played().keySet()) {
+                if (played.startsWith(root.get().path()) && !played.equals(root.get().path())) {
+                    Path within = root.get().path().relativize(played);
+                    if (within.getNameCount() >= 2 && series.size() < MOST_CONTINUED) {
+                        series.add(within.getName(0).toString());
+                    }
+                }
+            }
+            List<JsonValue> rows = new ArrayList<>();
+            boolean complete = true;
+            for (String name : series) {
+                Optional<Location> folder = library.resolve(Library.child(location.relative(), name));
+                if (folder.isEmpty()) {
+                    continue;
+                }
+                Optional<List<Episode>> episodes = episodesOf(folder.get(), false);
+                complete &= episodes.isPresent();
+                episodes.flatMap(found -> continueRow(folder.get(), found, seen)).ifPresent(rows::add);
+            }
+            body.put("continues", new JsonArray(rows));
+            if (!complete) {
+                body.put("continuesPending", new JsonBoolean(true));
+            }
+            return;
+        }
+        String[] names = location.relative().split("/");
+        library.resolve(names[0] + "/" + names[1])
+                .flatMap(series -> episodesOf(series, true).flatMap(found -> continueRow(series, found, seen)))
+                .ifPresent(row -> body.put("continue", row));
+    }
+
+    /**
+     * A series' videos in the order the page plays them: the folders in a
+     * folder, a season after the one before it, then its own videos.
+     *
+     * @param wait whether to wait for folders still being read, or start
+     *             reading them and answer empty
+     */
+    private Optional<List<Episode>> episodesOf(Location series, boolean wait) {
+        List<Episode> episodes = new ArrayList<>();
+        return gather(series, 0, wait, episodes) ? Optional.of(episodes) : Optional.empty();
+    }
+
+    private boolean gather(Location folder, int depth, boolean wait, List<Episode> episodes) {
+        Optional<Listing> listing = wait ? listings.list(folder.path()) : listings.known(folder.path());
+        if (listing.isEmpty()) {
+            return false;
+        }
+        boolean complete = true;
+        for (Entry entry : listing.get().entries()) {
+            if (!entry.directory()) {
+                episodes.add(new Episode(folder, listing.get(), entry));
+            } else if (depth < SERIES_DEPTH) {
+                // Every folder is asked for, so that those not read yet are all read at once.
+                complete &= gather(new Location(Library.child(folder.relative(), entry.name()),
+                        folder.path().resolve(entry.name()), false), depth + 1, wait, episodes);
+            }
+        }
+        return complete;
+    }
+
+    /** The row that goes on with a series, at the episode that comes next; none when nothing does. */
+    private Optional<JsonObject> continueRow(Location series, List<Episode> episodes, ViewingState.Seen seen) {
+        return SeriesProgress.next(episodes.stream().map(Episode::path).toList(), seen.played(), seen.watched())
+                .map(index -> {
+                    Episode next = episodes.get(index);
+                    JsonObject folder = withScraped(folderEntry(series.name(), series.relative(),
+                            DisplayNames.forDirectory(series.path())), scraping.folder(MediaRootType.TV, series.path()));
+                    Map<String, JsonValue> members = new LinkedHashMap<>();
+                    members.put("series", new JsonString(series.relative()));
+                    members.put("title", folder.get("title").orElse(new JsonString(series.name())));
+                    members.put("next", videoRow(next.folder(), next.entry(), next.listing(), MediaRootType.TV,
+                            parentsOf(next.folder().relative())));
+                    return new JsonObject(members);
+                });
     }
 
     /** The topics to pick by mood, by their titles and what they stand for. */

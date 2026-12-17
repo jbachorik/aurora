@@ -301,7 +301,8 @@
                     return entry.type === 'video'
                         && (entry.tvReady === null || (entry.conversion && CONVERTING[entry.conversion.state]));
                 });
-                if (checking) { state.retry = setTimeout(function () { load(path, true); }, 2000); }
+                // The series to continue wait for their folders to be read too.
+                if (checking || folder.continuesPending) { state.retry = setTimeout(function () { load(path, true); }, 2000); }
             })
             .catch(function () {
                 if (state.path !== path) { return; }
@@ -317,8 +318,17 @@
         // The rows the page adds itself, put back afresh each time.
         folder.entries = folder.entries.filter(function (entry) {
             return entry.type !== 'slideshow' && entry.type !== 'nowplaying' && entry.type !== 'ffmpeg'
-                && entry.type !== 'topic' && entry.type !== 'photosearch' && entry.type !== 'playlist';
+                && entry.type !== 'topic' && entry.type !== 'photosearch' && entry.type !== 'playlist'
+                && entry.type !== 'continue';
         });
+        // A series goes on where it stopped: in its folder, and at the top of the root for each seen lately.
+        var continuing = (folder.continues || []).map(function (series, i) {
+            return continueRow(series, '\u0000continue' + i, 'Continue ' + series.title);
+        });
+        if (folder['continue']) {
+            continuing.push(continueRow(folder['continue'], '\u0000continue', 'Continue: ' + episodeName(folder['continue'].next)));
+        }
+        folder.entries = continuing.concat(folder.entries);
         // A folder of photographs, or of folders of them, starts with its slideshow.
         if (folder.rootType === 'photos' && folder.entries.some(function (entry) {
             return entry.type === 'photo' || entry.type === 'dir';
@@ -368,6 +378,16 @@
         folder.entries.forEach(function (entry, i) { if (entry.name === focusedName) { index = i; } });
         focus(index, true);
         prefetchArt(folder, index);
+    }
+
+    function continueRow(series, name, title) {
+        return { type: 'continue', name: name, title: title, series: series.series, seriesTitle: series.title,
+            next: series.next, art: series.next.art, overview: series.next.overview };
+    }
+
+    /** An episode as a line names it: where it stands, and its name. */
+    function episodeName(video) {
+        return (video.episode ? 'S' + video.season + ' E' + video.episode + ' · ' : '') + (video.title || video.name);
     }
 
     // A folder's pictures are fetched as soon as it is shown, nearest the
@@ -451,6 +471,7 @@
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
+            : entry.type === 'continue' ? '»'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -949,6 +970,11 @@
         if (entry.type === 'topic') {
             return (entry.kind === 'music' ? 'A ready-made playlist' : 'A ready-made slideshow') + ' · ' + entry.request;
         }
+        if (entry.type === 'continue') {
+            return ['Next: ' + episodeName(entry.next),
+                entry.next.resume && !entry.next.watched ? 'from ' + clock(entry.next.resume.position) : ''
+            ].filter(Boolean).join('  ·  ');
+        }
         if (entry.type === 'photosearch') {
             return 'A slideshow of what you ask for, in any language · ' + state.folder.labelled + ' photographs labelled so far';
         }
@@ -1005,7 +1031,7 @@
 
     /** What a file is about: its own story, the episode's or the film's; never the whole series'. */
     function description(entry) {
-        return entry.type === 'video' ? entry.overview || '' : '';
+        return entry.type === 'video' || entry.type === 'continue' ? entry.overview || '' : '';
     }
 
     function poster(entry) {
@@ -1054,6 +1080,7 @@
         }
         if (entry.type === 'track') { playFolderTracks(state.folder, entry); return; }
         if (entry.type === 'nowplaying') { openMusicView(); return; }
+        if (entry.type === 'continue') { continueSeries(entry); return; }
         lineUp(state.focus);
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
@@ -2612,6 +2639,27 @@
             }
             state.queue = videos;
             state.played = [];
+            state.lastEntry = null;
+            state.carryFrom = null;   // all of it is in the queue already
+            playNext();
+        }).catch(function () { toast('The server is not answering'); });
+    }
+
+    /**
+     * Goes on with a series at the episode the server says comes next, from
+     * where it stopped, and on through the rest of the series.
+     */
+    function continueSeries(entry) {
+        toast('Continuing "' + entry.seriesTitle + '"…');
+        collectVideos(entry.series, 0).then(function (videos) {
+            var at = videos.findIndex(function (video) { return video.path === entry.next.path; });
+            if (at < 0) {
+                toast('That episode is no longer there');
+                load(state.folder.path, true);
+                return;
+            }
+            state.queue = videos.slice(at);
+            state.played = videos.slice(0, at);
             state.lastEntry = null;
             state.carryFrom = null;   // all of it is in the queue already
             playNext();

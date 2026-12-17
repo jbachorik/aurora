@@ -937,6 +937,15 @@ marks are the JavaFX application's own, in the shared `watched.json`.
 Marking a folder not watched starts it over: where its videos stopped, and
 which was seen last, are forgotten too.
 
+In a root of the kind `tv`, a series goes on where it stopped. Its folder, and
+each season's, starts with **Continue**, naming the episode that comes next;
+the top of the root starts with **Continue *series*** for each series seen
+lately, the last seen first. The episode seen last decides: left part-way, it
+plays on from where it stopped; finished, the first episode after it not yet
+watched plays, and the rest of the series follows. A series seen long ago,
+gone from the history of the last 60 viewings, goes on after its last episode
+marked watched. A series not begun, or watched to its end, offers none.
+
 #### Titles and posters
 
 In roots of the kind `tv` or `movies`, the server identifies folders the way
@@ -1027,7 +1036,7 @@ a page.
 
 | Request | Answer |
 | --- | --- |
-| `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork |
+| `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork; in a `tv` root, the series to continue |
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
 | `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
