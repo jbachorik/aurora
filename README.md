@@ -1188,7 +1188,8 @@ without typing: the sea and beaches, snow and mountains, celebrations
 and the like, as suits the photographs. The text model is shown the labels,
 counted (tags, countries, seasons, with or without people), proposes five to
 ten broad topics, and each is turned into a search ahead of time; those
-finding fewer than thirty photographs are left out. They are made once two
+finding fewer than thirty photographs are left out. Picked, one plays every
+photograph it finds, shuffled anew each time. They are made once two
 hundred photographs are labelled, and again once a quarter more are, and kept
 in `mood-topics.json` in the state folder. The status page shows the making.
 

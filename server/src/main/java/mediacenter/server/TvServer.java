@@ -1229,7 +1229,10 @@ public final class TvServer implements AutoCloseable {
 
     /**
      * Photographs found by what they show, a page at a time as a slideshow's:
-     * {@code q} the words, in any language; {@code from} where the page starts.
+     * {@code q} the words, in any language, or {@code topic} a ready-made
+     * slideshow's title; {@code from} where the page starts. A topic's are
+     * shuffled when {@code order} is given: every page of one slideshow names
+     * the same, so its pages follow on from each other.
      */
     private void handlePhotoSearch(HttpExchange exchange) throws IOException {
         if (!isRead(exchange)) {
@@ -1249,8 +1252,14 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         // A topic's filter was made ahead of time: no model to wait for.
+        Optional<Integer> order = topic.isPresent() ? number(query.get("order")) : Optional.empty();
         List<Path> found = topic.map(chosen -> photoSearch.find("\u0000topic " + chosen.title() + " "
-                + chosen.filter().hashCode(), chosen.filter())).orElseGet(() -> photoSearch.find(words));
+                + chosen.filter().hashCode(), chosen.filter(), Integer.MAX_VALUE)).orElseGet(() -> photoSearch.find(words));
+        if (order.isPresent()) {
+            found = shuffled(found, order.get());
+        } else if (topic.isPresent()) {
+            found = found.subList(0, Math.min(found.size(), PhotoSearch.MOST));
+        }
         int from = Math.clamp(number(query.get("from")).orElse(0), 0, found.size());
         int to = Math.min(found.size(), from + PHOTOS_AT_ONCE);
         List<JsonValue> items = new ArrayList<>();
@@ -1264,6 +1273,13 @@ public final class TvServer implements AutoCloseable {
         body.put("found", new JsonNumber(found.size()));
         body.put("labelled", new JsonNumber(photos.labelledCount()));
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /** The photographs in an order of their own, the same for the same order. */
+    static List<Path> shuffled(List<Path> photos, long order) {
+        List<Path> mixed = new ArrayList<>(photos);
+        Collections.shuffle(mixed, new Random(order));
+        return mixed;
     }
 
     /** A file's path as the page names it: its photo root's name, then the folders inside. */

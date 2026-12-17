@@ -83,6 +83,26 @@ class PhotoSearchTest {
     }
 
     @Test
+    @DisplayName("a mood's slideshow is drawn from every match, and shuffled the same way for the same order")
+    void shuffledFromAll() {
+        Map<Path, PhotoNotes.Labelled> labels = new java.util.HashMap<>();
+        for (int i = 0; i < PhotoSearch.MOST + 50; i++) {
+            labels.put(Path.of("beach" + i + ".jpg"), new PhotoNotes.Labelled("Beach", List.of("beach"), 0,
+                    Optional.empty(), i));
+        }
+        PhotoSearch search = new PhotoSearch(Optional.empty(), () -> labels, UTC);
+        List<Path> all = search.find("\u0000topic beach", PhotoSearch.plain("beach"), Integer.MAX_VALUE);
+        assertEquals(PhotoSearch.MOST + 50, all.size());
+        assertEquals(PhotoSearch.MOST, search.find("beach").size());
+
+        List<Path> once = TvServer.shuffled(all, 7);
+        assertEquals(once, TvServer.shuffled(all, 7));
+        assertFalse(once.equals(TvServer.shuffled(all, 8)));
+        assertFalse(once.equals(all));
+        assertEquals(new java.util.HashSet<>(all), new java.util.HashSet<>(once));
+    }
+
+    @Test
     @DisplayName("a filter kept as JSON reads back the same")
     void keptFilter() {
         PhotoSearch.Filter filter = filter("{\"all\": [[\"sea\", \"beach\"], [\"sunset\"]], \"none\": [\"car\"], "

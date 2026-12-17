@@ -90,6 +90,14 @@ final class PhotoSearch {
 
     /** The photographs a filter made before lets through, in the order they were taken; kept under the key. */
     List<Path> find(String key, Filter filter) {
+        return find(key, filter, MOST);
+    }
+
+    /**
+     * As {@link #find(String, Filter)}, but at most {@code most} of them: a
+     * slideshow shuffled is drawn from all, not only the earliest taken.
+     */
+    List<Path> find(String key, Filter filter, int most) {
         synchronized (found) {
             List<Path> kept = found.get(key);
             if (kept != null) {
@@ -104,7 +112,7 @@ final class PhotoSearch {
         });
         matching.sort(Comparator.comparingLong((Map.Entry<Path, PhotoNotes.Labelled> entry) -> entry.getValue().taken())
                 .thenComparing(entry -> entry.getKey().toString()));
-        List<Path> result = matching.stream().limit(MOST).map(Map.Entry::getKey).toList();
+        List<Path> result = matching.stream().limit(most).map(Map.Entry::getKey).toList();
         synchronized (found) {
             found.put(key, result);
         }

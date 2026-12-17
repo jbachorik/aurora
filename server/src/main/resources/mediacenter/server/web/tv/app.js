@@ -1366,7 +1366,9 @@
 
     /** A slideshow of a ready-made topic's photographs. */
     function topicSlideshow(title) {
-        openPhotos([], 0, true, { search: title, topic: true, next: 0, complete: false, fetching: false });
+        // Shuffled, a new way each time: the order is named with every page, so the pages follow on.
+        var order = Math.floor(Math.random() * 2147483647);
+        openPhotos([], 0, true, { search: title, topic: true, order: order, next: 0, complete: false, fetching: false });
         caption(title, true);
         morePhotos();
         if (state.folder && state.folder.soundtrack && !musicPlaying()) { startMusic(state.viewing); }
@@ -2287,7 +2289,8 @@
         if (!source || source.complete || source.fetching) { return; }
         source.fetching = true;
         fetch((source.search ? '/api/photo-search?' + (source.topic ? 'topic=' : 'q=') + encodeURIComponent(source.search)
-            : '/api/photos?path=' + encodeURIComponent(source.path)) + '&from=' + source.next)
+            : '/api/photos?path=' + encodeURIComponent(source.path))
+            + (source.order !== undefined ? '&order=' + source.order : '') + '&from=' + source.next)
             .then(function (response) {
                 // A topic made again meanwhile is no longer offered: nothing found, said so below.
                 return response.status === 404 ? { photos: [], next: 0, complete: true, gone: true } : response.json();
