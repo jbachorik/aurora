@@ -1320,7 +1320,8 @@
 
     /** Music chosen by the text model for what the words ask, shuffled. */
     function playlist(words, again, job, topic) {
-        var root = state.folder.path;
+        // In the folder of ready-made topics, the music is the folder's it belongs to.
+        var root = state.folder.path.replace(/\/:moods$/, '');
         if (!again) { job = working((topic ? 'Getting ready: ' : 'Making a playlist: ') + words); }
         if (!stillWorking(job)) { return; }
         fetch('/api/playlist?' + (topic ? 'topic=' : 'q=') + encodeURIComponent(words)
