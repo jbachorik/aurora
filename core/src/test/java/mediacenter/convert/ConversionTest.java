@@ -174,13 +174,18 @@ class ConversionTest {
     }
 
     @Test
-    void durationsAgreeWithinTwoSecondsOrOnePercent() {
+    void durationsAgreeWithinThreeSecondsOrAThousandth() {
         Optional<Duration> twentyMinutes = Optional.of(Duration.ofMinutes(20));
+        Optional<Duration> twoHours = Optional.of(Duration.ofHours(2));
         Optional<Duration> tenHours = Optional.of(Duration.ofHours(10));
 
-        assertTrue(Converter.sameDuration(twentyMinutes, Optional.of(Duration.ofMinutes(20).minusSeconds(2))));
-        assertFalse(Converter.sameDuration(twentyMinutes, Optional.of(Duration.ofMinutes(20).minusSeconds(13))));
-        assertTrue(Converter.sameDuration(tenHours, Optional.of(Duration.ofHours(10).minusMinutes(5))));
+        assertTrue(Converter.sameDuration(twentyMinutes, Optional.of(Duration.ofMinutes(20).minusSeconds(3))));
+        // An episode that lost its closing credits is refused; one percent let it through.
+        assertFalse(Converter.sameDuration(twentyMinutes, Optional.of(Duration.ofMinutes(20).minusSeconds(10))));
+        assertTrue(Converter.sameDuration(twoHours, Optional.of(Duration.ofHours(2).minusSeconds(7))));
+        assertFalse(Converter.sameDuration(twoHours, Optional.of(Duration.ofHours(2).minusSeconds(10))));
+        assertTrue(Converter.sameDuration(tenHours, Optional.of(Duration.ofHours(10).minusSeconds(36))));
+        assertFalse(Converter.sameDuration(tenHours, Optional.of(Duration.ofHours(10).minusMinutes(5))));
         assertFalse(Converter.sameDuration(twentyMinutes, Optional.empty()));
     }
 

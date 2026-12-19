@@ -145,7 +145,13 @@ public final class Converter {
         }
     }
 
-    /** Within two seconds or one percent, whichever is more. A source of unknown length cannot disagree. */
+    /**
+     * Within three seconds or a thousandth, whichever is more: three seconds
+     * for an episode, seven for a two-hour film. A conversion that is right
+     * keeps the length to a fraction of a second; one percent let an episode
+     * lose its closing credits and still replace its original. A source of
+     * unknown length cannot disagree.
+     */
     public static boolean sameDuration(Optional<Duration> source, Optional<Duration> output) {
         if (output.isEmpty()) {
             return false;
@@ -153,7 +159,7 @@ public final class Converter {
         if (source.isEmpty()) {
             return true;
         }
-        long allowed = Math.max(2_000, source.get().toMillis() / 100);
+        long allowed = Math.max(3_000, source.get().toMillis() / 1000);
         return Math.abs(source.get().toMillis() - output.get().toMillis()) <= allowed;
     }
 
