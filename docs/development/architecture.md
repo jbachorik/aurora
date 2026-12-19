@@ -87,6 +87,7 @@ state folder and can be closed.
 | --- | --- |
 | `GET /api/ls?path=` | A folder's rows, with what is known about each; `<folder>/:moods`, a name no folder on disk can have, lists the ready-made topics a folder offers; in a `tv` root, the series to continue (`continue`, and `continues` at its top) |
 | `GET /api/continue`, `POST /api/continue` | Continue watching at the top of the library: `TvServer.seriesToContinue` (the series rows of #55's `SeriesProgress`, a series found by `seriesOf`) for roots of series, `filmsToContinue` for the others; a POST takes a row out (`SetAside`) |
+| `GET /api/picks`, `POST /api/picks`, `/api/ls?path=:picks` | Today's pick (`DailyPick`): the library's titles come from the scraped folder in the state folder (`TvServer.ownedTitles`, weighed by `ViewingState`), TMDB's recommendations from `TmdbClient.recommendedMovies`/`recommendedSeries`; made once a day behind the answer, and the top of the library gets a `picks` row while there is one |
 | `GET /media?path=` | A file, with Range support |
 | `GET /art`, `GET /photo` | Posters and covers, borrowed from the series or from inside where a folder has none (`TvServer.borrowedArtwork`); a photograph's copy for the screen |
 | `POST /api/progress`, `POST /api/watched` | Resume points and watched marks; a folder marked not watched forgets its viewings too |
@@ -136,6 +137,7 @@ The settings' `stateDirectory`, by default `%APPDATA%\SimpleMediaCenter`
 | `dates.json`, `descriptions-2.json`, `photo-labels.json`, `turns.json` | `Photos` |
 | `manual-labels.json` | `ManualLabels` |
 | `continue-set-aside.json` | `SetAside` |
+| `daily-pick.json` | `DailyPick`: the day's picks and spares, every title offered, and those turned down with the titles that led to them |
 | `radio-stations.json` | `RadioStations`: the radio stations kept |
 | `folder-places.json` | `FolderPlaces`: where each folder of photographs was taken, from its photographs' positions or its names |
 | `mood-topics.json` | `MoodTopics`: the playlists and slideshows to pick by mood, and what was chosen for each |

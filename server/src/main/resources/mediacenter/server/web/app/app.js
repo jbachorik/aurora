@@ -182,6 +182,13 @@ async function showFolder(path, alive, quiet) {
         if (!alive()) { return; }
         folder.continues = answer.entries || [];
         folder.continuesPending = !!answer.pending;
+        // Then today's pick, where the server makes one.
+        if (folder.entries.some((entry) => entry.type === 'picks')) {
+            const picks = await getJson('/api/picks').catch(() => ({ entries: [] }));
+            if (!alive()) { return; }
+            folder.picks = picks.entries || [];
+            folder.picksPending = !!picks.pending;
+        }
     }
     if (folder.loading) {
         // A slow share: the server keeps reading; ask again.
@@ -212,7 +219,7 @@ function recheck(folder, path, alive) {
         && (entry.tvReady === null || (entry.conversion && ['queued', 'converting', 'verifying', 'filing']
             .includes(entry.conversion.state))));
     // Continue watching may still be waiting on a slow share too.
-    if (checking || folder.continuesPending) { setTimeout(() => { if (alive()) { showFolder(path, alive, true); } }, 2500); }
+    if (checking || folder.continuesPending || folder.picksPending) { setTimeout(() => { if (alive()) { showFolder(path, alive, true); } }, 2500); }
 }
 
 function drawFolder(folder, path) {
@@ -243,12 +250,15 @@ function drawFolder(folder, path) {
             // The last one gone, the library needs no heading of its own either.
             if (!cards.children.length) { heading.remove(); cards.remove(); library.remove(); }
         })));
-        view.append(heading, cards, library);
+        // Today's pick, where there is one, comes between them and heads the library itself.
+        view.append(heading, cards);
+        if (!(folder.picks || []).length) { view.appendChild(library); }
     }
+    if (!path && (folder.picks || []).length) { drawPicks(folder); }
     if (folder.error) { view.appendChild(element('p', 'error-text', folder.error)); }
 
-    // The television's ready-made topics are not offered here yet.
-    const entries = folder.entries.filter((entry) => entry.type !== 'moods');
+    // The television's ready-made topics are not offered here yet; today's pick is drawn above.
+    const entries = folder.entries.filter((entry) => entry.type !== 'moods' && entry.type !== 'picks');
     if (!entries.length) {
         view.appendChild(element('p', 'empty', path ? 'Nothing here.' : 'No media roots yet: add them in Settings.'));
         return;
@@ -365,6 +375,69 @@ function entryCard(entry, folder) {
     const sub = entry.type === 'video' ? videoSub(entry) : '';
     if (sub) { card.appendChild(element('div', 'sub', sub)); }
     return card;
+}
+
+/**
+ * Today's pick, below Continue watching: films and then series the library
+ * does not have, each with why it fits, its story a click away, and a way to
+ * turn it down for good.
+ */
+function drawPicks(folder) {
+    const section = element('section', 'picks');
+    section.appendChild(element('h2', null, "Today's pick"));
+    const groups = [['film', 'Films'], ['series', 'Series']];
+    const draw = () => {
+        section.querySelectorAll('.picks-group').forEach((group) => group.remove());
+        groups.forEach(([kind, heading]) => {
+            const mine = folder.picks.filter((pick) => pick.kind === kind);
+            if (!mine.length) { return; }
+            const group = element('div', 'picks-group');
+            group.appendChild(element('h3', null, heading));
+            const cards = element('div', 'grid');
+            mine.forEach((pick) => cards.appendChild(pickCard(pick, async () => {
+                const answer = await postJson('/api/picks', { kind: pick.kind, id: pick.id });
+                folder.picks = (answer.entries || []);
+                draw();
+            })));
+            group.appendChild(cards);
+            section.appendChild(group);
+        });
+        if (!folder.picks.length) { section.remove(); }
+    };
+    draw();
+    view.appendChild(section);
+    view.appendChild(element('h2', null, 'Library'));
+}
+
+/** One title picked: its poster, name and why; a click shows its story. */
+function pickCard(pick, turnDown) {
+    const holder = element('div', 'pick');
+    const card = element('button', 'card');
+    card.type = 'button';
+    card.appendChild(picture(pick.art || pick.poster, '✧'));
+    card.appendChild(element('div', 'label', shownName(pick)));
+    card.appendChild(element('div', 'sub', [pick.rating ? '★ ' + pick.rating.toFixed(1) : '', pick.originalTitle || '']
+        .filter(Boolean).join(' · ')));
+    card.appendChild(element('div', 'why', pick.why || ''));
+    const about = element('p', 'pick-about', pick.overview || '');
+    about.hidden = true;
+    card.setAttribute('aria-expanded', 'false');
+    card.addEventListener('click', () => {
+        about.hidden = !about.hidden;
+        card.setAttribute('aria-expanded', String(!about.hidden));
+    });
+    const refuse = button('Not for me', 'ghost not-for-me', async () => {
+        refuse.disabled = true;
+        try {
+            await turnDown();
+        } catch (error) {
+            refuse.disabled = false;
+            refuse.title = 'Could not turn it down: ' + error.message;
+        }
+    });
+    refuse.title = 'It will not come back, and what led to it counts for less';
+    holder.append(card, about, refuse);
+    return holder;
 }
 
 /** A series to go on with, at its next episode, or a film stopped part-way: the video's own card. */

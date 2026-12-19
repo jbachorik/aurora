@@ -303,7 +303,8 @@
                         && (entry.tvReady === null || (entry.conversion && CONVERTING[entry.conversion.state]));
                 });
                 // The series to continue wait for their folders to be read too.
-                if (checking || folder.continuesPending) { state.retry = setTimeout(function () { load(path, true); }, 2000); }
+                // So does today's pick while it is being chosen.
+                if (checking || folder.continuesPending || (folder.picks && folder.pending)) { state.retry = setTimeout(function () { load(path, true); }, 2000); }
             })
             .catch(function () {
                 if (state.path !== path) { return; }
@@ -498,7 +499,19 @@
             var before = state.folder.entries[index - 1];
             var isContinue = entry.type === 'continue';
             if (isContinue && !(before && before.type === 'continue')) { node.classList.add('continuing-first'); }
-            if (!isContinue && before && before.type === 'continue') { node.classList.add('library-first'); }
+            // Today's pick comes between them, labelled apart too.
+            if (entry.type === 'picks') { node.classList.add('picks-first'); }
+            if (!isContinue && entry.type !== 'picks' && before && (before.type === 'continue' || before.type === 'picks')) {
+                node.classList.add('library-first');
+            }
+        }
+
+        // Today's pick names its films and its series apart.
+        if (entry.type === 'pick') {
+            var previous = state.folder.entries[index - 1];
+            if (!previous || previous.kind !== entry.kind) {
+                node.classList.add(entry.kind === 'film' ? 'films-first' : 'series-first');
+            }
         }
 
         var dot = document.createElement('div');
@@ -509,6 +522,7 @@
         thumb.className = 'thumb';
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
             : entry.type === 'continue' ? '»' : entry.type === 'moods' ? '✦'
+            : entry.type === 'picks' || entry.type === 'pick' ? '✧'
             : entry.type === 'radio' || entry.type === 'station' || entry.type === 'stations' ? '◉'
             : entry.type === 'findstations' ? '⌕'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
@@ -1027,7 +1041,8 @@
             return 'Internet radio · ' + (entry.count ? entry.count + (entry.count === 1 ? ' station kept' : ' stations kept')
                 : 'stations like your music, popular ones, and any you find');
         }
-        if (entry.type === 'stations') { return entry.line || ''; }
+        if (entry.type === 'stations' || entry.type === 'picks') { return entry.line || ''; }
+        if (entry.type === 'pick') { return pickLine(entry); }
         if (entry.type === 'findstations') {
             return 'By name, or by what they play: jazz, BBC, Czech · or like an artist: like Pink Martini, Koop';
         }
@@ -1127,7 +1142,9 @@
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'photosearch') { openSearch('photos'); return; }
         if (entry.type === 'playlist') { openSearch('music'); return; }
-        if (entry.type === 'radio' || entry.type === 'stations') { go(entry.path); return; }
+        if (entry.type === 'radio' || entry.type === 'stations' || entry.type === 'picks') { go(entry.path); return; }
+        // Nothing of a pick is here to play: OK offers turning it down.
+        if (entry.type === 'pick') { openMenu(); return; }
         if (entry.type === 'findstations') { openSearch('radio'); return; }
         if (entry.type === 'station') { playStation(state.folder, entry); return; }
         if (entry.type === 'topic') {
@@ -1202,7 +1219,30 @@
     /** Whether a row has a menu: videos, folders, and photographs and tracks, which can be labelled. */
     function hasMenu(entry) {
         return !!entry && (entry.type === 'video' || entry.type === 'dir' || entry.type === 'photo'
-            || entry.type === 'track' || entry.type === 'station' || (entry.type === 'continue' && !!entry.removable));
+            || entry.type === 'track' || entry.type === 'station' || entry.type === 'pick'
+            || (entry.type === 'continue' && !!entry.removable));
+    }
+
+    /** A pick's line: a film or a series, how well it is liked, and why it fits. */
+    function pickLine(entry) {
+        return [entry.kind === 'film' ? 'Film' : 'Series', entry.rating ? '★ ' + entry.rating.toFixed(1) : '',
+            entry.originalTitle || '', entry.why || ''].filter(Boolean).join('  ·  ');
+    }
+
+    /**
+     * Turns a pick down for good: another takes its place, and what led to
+     * it counts for less in the days' picks to come.
+     */
+    function turnDown(entry) {
+        fetch('/api/picks', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind: entry.kind, id: entry.id }) })
+            .then(function (response) { return response.json(); })
+            .then(function (answer) {
+                if (answer.error) { toast(answer.error); return; }
+                toast('Turned down: ' + entry.title + ' will not come back');
+                load(state.folder.path, true);
+            })
+            .catch(function () { toast('The server is not answering'); });
     }
 
     /**
@@ -1263,6 +1303,11 @@
                 ? { label: 'Remove from your stations', run: function () { keepStation(entry, false); } }
                 : { label: 'Keep among your stations', run: function () { keepStation(entry, true); } });
             ask(entry.title, options);
+            return;
+        }
+        if (entry.type === 'pick') {
+            options.push({ label: 'Not for me', run: function () { turnDown(entry); } });
+            ask(shownName(entry), options);
             return;
         }
         if (entry.type === 'continue') {

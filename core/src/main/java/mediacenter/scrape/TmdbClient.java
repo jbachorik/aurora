@@ -210,6 +210,46 @@ public final class TmdbClient implements MetadataProvider {
         return List.copyOf(candidates);
     }
 
+    /** The films TMDB recommends to those who liked a film; empty when it cannot be asked. */
+    public Optional<List<Recommendation>> recommendedMovies(long movieId) {
+        return get("/movie/" + movieId + "/recommendations?page=1").map(TmdbClient::parseMovieRecommendations);
+    }
+
+    /** The series TMDB recommends to those who liked a series; empty when it cannot be asked. */
+    public Optional<List<Recommendation>> recommendedSeries(long seriesId) {
+        return get("/tv/" + seriesId + "/recommendations?page=1").map(TmdbClient::parseSeriesRecommendations);
+    }
+
+    /** Reads a film's recommendations. Static and pure. */
+    public static List<Recommendation> parseMovieRecommendations(JsonObject document) {
+        return parseRecommendations(document, "title", "original_title", "release_date");
+    }
+
+    /** Reads a series' recommendations; the fields are named as in a series search. */
+    public static List<Recommendation> parseSeriesRecommendations(JsonObject document) {
+        return parseRecommendations(document, "name", "original_name", "first_air_date");
+    }
+
+    private static List<Recommendation> parseRecommendations(
+            JsonObject document, String nameKey, String originalNameKey, String dateKey) {
+        List<Recommendation> found = new ArrayList<>();
+        for (JsonObject result : document.objectArray("results")) {
+            Optional<Long> id = result.longValue("id");
+            Optional<String> name = result.nonBlankString(nameKey);
+            if (id.isEmpty() || name.isEmpty() || result.booleanValue("adult", false)) {
+                continue;
+            }
+            double rating = result.get("vote_average")
+                    .map(value -> value instanceof JsonNumber(double number) ? number : 0.0).orElse(0.0);
+            found.add(new Recommendation(id.get(), name.get(), result.nonBlankString(originalNameKey),
+                    yearOf(result.nonBlankString(dateKey)), result.nonBlankString("overview"),
+                    result.nonBlankString("poster_path").map(path -> IMAGE_BASE_URL + path),
+                    rating, result.longValue("vote_count").orElse(0L),
+                    result.nonBlankString("original_language")));
+        }
+        return List.copyOf(found);
+    }
+
     /**
      * Reads season sizes out of a series' record — carried whole, specials as
      * season zero, exactly the shape the cross-check wants.
