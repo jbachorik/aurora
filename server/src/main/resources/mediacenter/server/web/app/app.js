@@ -176,6 +176,13 @@ async function showFolder(path, alive, quiet) {
     }
     const folder = await getJson('/api/ls?path=' + encodeURIComponent(path));
     if (!alive()) { return; }
+    if (!path && !folder.loading) {
+        // The library's top starts with what was being watched.
+        const answer = await getJson('/api/continue').catch(() => ({ entries: [] }));
+        if (!alive()) { return; }
+        folder.continues = answer.entries || [];
+        folder.continuesPending = !!answer.pending;
+    }
     if (folder.loading) {
         // A slow share: the server keeps reading; ask again.
         view.querySelector('.loading')?.replaceChildren('Loading… the library is slow to answer');
@@ -184,6 +191,11 @@ async function showFolder(path, alive, quiet) {
     }
     const before = folders.get(path);
     folders.set(path, folder);
+    // A film's folder holding the film alone is the film: its page stands in for a list of one.
+    if (!quiet && folder.rootType === 'movies' && folder.entries.length === 1 && folder.entries[0].type === 'video') {
+        location.replace(videoHref(folder.entries[0].path));
+        return;
+    }
     if (quiet && before && JSON.stringify(before) === JSON.stringify(folder)) {
         recheck(folder, path, alive);
         return;
@@ -199,14 +211,15 @@ function recheck(folder, path, alive) {
     const checking = folder.entries.some((entry) => entry.type === 'video'
         && (entry.tvReady === null || (entry.conversion && ['queued', 'converting', 'verifying', 'filing']
             .includes(entry.conversion.state))));
-    if (checking) { setTimeout(() => { if (alive()) { showFolder(path, alive, true); } }, 2500); }
+    // Continue watching may still be waiting on a slow share too.
+    if (checking || folder.continuesPending) { setTimeout(() => { if (alive()) { showFolder(path, alive, true); } }, 2500); }
 }
 
 function drawFolder(folder, path) {
     view.textContent = '';
-    view.appendChild(crumbs(path));
+    view.appendChild(crumbs(path, folder));
     const head = element('div', 'folder-head');
-    head.appendChild(element('h1', null, path ? (folder.title || folder.name || path.split('/').pop()) : 'Library'));
+    head.appendChild(element('h1', null, path ? (folder.title ? shownName(folder) : folder.name || path.split('/').pop()) : 'Library'));
     const switcher = element('div', 'view-switch');
     const grid = button('▦ Posters', 'ghost' + (listMode ? '' : ' on'), () => { setMode(false); drawFolder(folder, path); });
     const list = button('☰ List', 'ghost' + (listMode ? ' on' : ''), () => { setMode(true); drawFolder(folder, path); });
@@ -214,6 +227,16 @@ function drawFolder(folder, path) {
     head.appendChild(switcher);
     view.appendChild(head);
     if (folder.overview) { view.appendChild(element('p', 'folder-about', folder.overview)); }
+    if (!path && folder.continues && folder.continues.length) {
+        const heading = element('h2', null, 'Continue watching');
+        const cards = element('div', 'grid');
+        const library = element('h2', null, 'Library');
+        folder.continues.forEach((item) => cards.appendChild(continueCard(item, folder, () => {
+            // The last one gone, the library needs no heading of its own either.
+            if (!cards.children.length) { heading.remove(); cards.remove(); library.remove(); }
+        })));
+        view.append(heading, cards, library);
+    }
     if (folder.error) { view.appendChild(element('p', 'error-text', folder.error)); }
 
     // The television's ready-made topics are not offered here yet.
@@ -283,7 +306,11 @@ function setMode(list) {
     localStorage.setItem('aurora.list', list ? '1' : '0');
 }
 
-function crumbs(path) {
+/** Where a folder is, each step by the name it is known by where the listing gives one. */
+function crumbs(path, folder) {
+    const known = folder && folder.path === path && folder.trail
+        ? folder.trail.map((step) => step.title).concat([folder.title ? shownName(folder) : null])
+        : [];
     const trail = element('nav', 'crumbs');
     trail.setAttribute('aria-label', 'Where');
     const library = element('a', null, 'Library');
@@ -292,7 +319,7 @@ function crumbs(path) {
     const parts = path ? path.split('/') : [];
     parts.forEach((part, index) => {
         trail.appendChild(element('span', 'sep', '›'));
-        const link = element('a', null, part);
+        const link = element('a', null, known[index] || part);
         link.href = browseHref(parts.slice(0, index + 1).join('/'));
         trail.appendChild(link);
     });
@@ -316,7 +343,7 @@ function entryCard(entry, folder) {
     const box = picture(entry.art, entry.type === 'dir' ? '▤' : '▶');
     if (entry.type === 'video') {
         if (entry.watched) { box.appendChild(element('span', 'badge watched', '✓')); }
-        else if (entry.tvReady === false && !entry.conversion) { box.appendChild(element('span', 'badge', 'not converted')); }
+        else if (entry.tvReady === false && !entry.conversion) { box.appendChild(element('span', 'badge', 'not for the TV')); }
         if (entry.resume && entry.resume.duration) {
             const bar = element('div', 'resume-bar');
             const fill = element('div');
@@ -330,6 +357,40 @@ function entryCard(entry, folder) {
     const sub = entry.type === 'video' ? videoSub(entry) : '';
     if (sub) { card.appendChild(element('div', 'sub', sub)); }
     return card;
+}
+
+/** A series to go on with, at its next episode, or a film stopped part-way: the video's own card. */
+function continueCard(item, folder, gone) {
+    const video = item.next;
+    const card = entryCard(video, folder);
+    card.querySelector('.label').textContent = item.title;
+    const resumed = video.resume && !video.watched && video.resume.position > 30;
+    const sub = card.querySelector('.sub') || card.appendChild(element('div', 'sub'));
+    sub.textContent = item.series
+        ? ['Next: ' + [episodeLine(video), video.title || video.name].filter(Boolean).join(' · '),
+            resumed ? 'from ' + clock(video.resume.position) : ''].filter(Boolean).join(', ')
+        : 'Resume from ' + clock(resumed ? video.resume.position : 0);
+    // Taking it out lasts until something of it is played again; its marks and resume point stay.
+    const holder = element('div', 'continue-item');
+    const remove = element('button', 'set-aside', '✕');
+    remove.type = 'button';
+    remove.title = 'Remove from Continue watching';
+    remove.setAttribute('aria-label', 'Remove ' + item.title + ' from Continue watching');
+    remove.addEventListener('click', async () => {
+        remove.disabled = true;
+        try {
+            await postJson('/api/continue', { path: item.series || video.path });
+            const cached = folders.get('');
+            if (cached && cached.continues) { cached.continues = cached.continues.filter((each) => each !== item); }
+            holder.remove();
+            gone();
+        } catch (error) {
+            remove.disabled = false;
+            remove.title = 'Could not remove it: ' + error.message;
+        }
+    });
+    holder.append(card, remove);
+    return holder;
 }
 
 function entryRow(entry, folder) {
@@ -382,7 +443,7 @@ async function showVideo(path, alive) {
     if (!alive()) { return; }
     const entry = folder.entries.find((candidate) => candidate.path === path);
     view.textContent = '';
-    view.appendChild(crumbs(parentOf(path)));
+    view.appendChild(crumbs(parentOf(path), folder));
     if (!entry) {
         view.appendChild(element('p', 'error-text', 'This video is no longer there.'));
         return;

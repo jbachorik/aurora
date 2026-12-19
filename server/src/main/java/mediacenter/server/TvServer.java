@@ -34,6 +34,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -88,6 +89,7 @@ import mediacenter.server.MediaFacts.Fact;
  * <ul>
  *   <li>{@code GET  /}                 — the ten-foot web page</li>
  *   <li>{@code GET  /api/ls?path=}     — one folder: its sub-folders and videos</li>
+ *   <li>{@code GET  /api/continue}     — Continue watching: series to go on with, films stopped part-way</li>
  *   <li>{@code GET  /media?path=}      — a file, with Range support</li>
  *   <li>{@code GET  /art?path=}        — the artwork of a folder or a video</li>
  *   <li>{@code POST /api/progress}     — {@code {"path", "position", "duration"}}</li>
@@ -183,6 +185,7 @@ public final class TvServer implements AutoCloseable {
     private final MusicPlaylist playlists;
     private final MoodTopics topics;
     private final ManualLabels manualLabels;
+    private final SetAside setAside;
     private final MusicMix mixes;
     private final TrackTempo tempos;
     private final TempoPass tempoPass;
@@ -263,6 +266,7 @@ public final class TvServer implements AutoCloseable {
                 () -> tools.flatMap(ConversionTools::ffmpeg));
         this.labeller = labeller(settings);
         this.manualLabels = new ManualLabels(settings.stateDirectory());
+        this.setAside = new SetAside(settings.stateDirectory());
         photos.knownBy(this::knownOutside);
         this.photoSearch = new PhotoSearch(textModel(settings).map(model -> (prompt, subject) ->
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), this::photoLabels, ZoneId.systemDefault());
@@ -298,6 +302,7 @@ public final class TvServer implements AutoCloseable {
         server.setExecutor(executor);
         server.createContext("/", asked(this::handlePage));
         server.createContext("/api/ls", asked(this::handleList));
+        server.createContext("/api/continue", asked(this::handleContinue));
         server.createContext("/api/progress", asked(this::handleProgress));
         server.createContext("/api/watched", asked(this::handleWatched));
         server.createContext("/api/labels", asked(this::handleLabels));
@@ -1518,13 +1523,25 @@ public final class TvServer implements AutoCloseable {
         // The kind of root decides, for one, whether the next episode plays by itself.
         library.rootOf(location.relative()).ifPresent(root ->
                 body.put("rootType", new JsonString(root.type().name().toLowerCase(Locale.ROOT))));
+        MediaRootType folderRootType = library.rootOf(location.relative()).map(MediaRoot::type)
+                .orElse(MediaRootType.GENERAL);
+        // The folder as it is known, "The Gods Must Be Crazy (1980)", not its release's name.
+        Optional<ScrapedMetadata> known = location.root() ? Optional.empty()
+                : scraping.folder(folderRootType, location.path());
+        known.ifPresent(scraped -> {
+            body.put("title", new JsonString(scraped.displayTitle()));
+            scraped.year().ifPresent(year -> body.put("year", new JsonNumber(year)));
+        });
+        body.put("trail", trail(location.relative(), folderRootType));
         // Not an error: the share is slow, the read carries on, ask again.
         body.put("loading", new JsonBoolean(listing.isEmpty()));
         List<JsonValue> entries = new ArrayList<>();
         if (listing.isPresent()) {
             listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
-            MediaRootType rootType = library.rootOf(location.relative()).map(MediaRoot::type)
-                    .orElse(MediaRootType.GENERAL);
+            MediaRootType rootType = folderRootType;
+            // A film alone in its folder is the film the folder is known as.
+            long videos = listing.get().entries().stream().filter(entry -> !entry.directory()).count();
+            Optional<ScrapedMetadata> lone = rootType == MediaRootType.MOVIES && videos == 1 ? known : Optional.empty();
             List<String> parents = parentsOf(location.relative());
             for (Entry entry : listing.get().entries()) {
                 String childPath = Library.child(location.relative(), entry.name());
@@ -1536,7 +1553,7 @@ public final class TvServer implements AutoCloseable {
                     JsonObject row = folderEntry(entry.name(), childPath, DisplayNames.forDirectory(child));
                     entries.add(withScraped(row, scraping.folder(rootType, child)));
                 } else {
-                    entries.add(videoRow(location, entry, listing.get(), rootType, parents));
+                    entries.add(videoRow(location, entry, listing.get(), rootType, parents, lone));
                 }
             }
             if (rootType == MediaRootType.TV) {
@@ -1595,9 +1612,20 @@ public final class TvServer implements AutoCloseable {
     /** A video's row, with what scraping learned of it, and of an episode where it stands. */
     private JsonObject videoRow(Location folder, Entry entry, Listing listing, MediaRootType rootType,
             List<String> parents) {
+        return videoRow(folder, entry, listing, rootType, parents, Optional.empty());
+    }
+
+    /**
+     * A video's row, as above; {@code instead} is what is known of it where
+     * scraping learned nothing of the file itself: a film alone in its folder
+     * is the film the folder is known as.
+     */
+    private JsonObject videoRow(Location folder, Entry entry, Listing listing, MediaRootType rootType,
+            List<String> parents, Optional<ScrapedMetadata> instead) {
         Path video = folder.path().resolve(entry.name());
+        Optional<ScrapedMetadata> own = scraping.video(rootType, video);
         JsonObject row = withScraped(videoEntry(entry, Library.child(folder.relative(), entry.name()), folder,
-                listing, parents), scraping.video(rootType, video));
+                listing, parents), own.isPresent() ? own : instead);
         return rootType == MediaRootType.TV
                 ? withEpisode(row, entry.name(), scraping.episode(rootType, video), parents)
                 : row;
@@ -1629,36 +1657,241 @@ public final class TvServer implements AutoCloseable {
             if (root.isEmpty()) {
                 return;
             }
-            Set<String> series = new LinkedHashSet<>();
-            for (Path played : seen.played().keySet()) {
-                if (played.startsWith(root.get().path()) && !played.equals(root.get().path())) {
-                    Path within = root.get().path().relativize(played);
-                    if (within.getNameCount() >= 2 && series.size() < MOST_CONTINUED) {
-                        series.add(within.getName(0).toString());
-                    }
-                }
-            }
-            List<JsonValue> rows = new ArrayList<>();
-            boolean complete = true;
-            for (String name : series) {
-                Optional<Location> folder = library.resolve(Library.child(location.relative(), name));
-                if (folder.isEmpty()) {
-                    continue;
-                }
-                Optional<List<Episode>> episodes = episodesOf(folder.get(), false);
-                complete &= episodes.isPresent();
-                episodes.flatMap(found -> continueRow(folder.get(), found, seen)).ifPresent(rows::add);
-            }
-            body.put("continues", new JsonArray(rows));
-            if (!complete) {
+            Continuing found = seriesToContinue(location, root.get(), seen);
+            body.put("continues", new JsonArray(found.rows().stream().<JsonValue>map(Continued::row).toList()));
+            if (!found.complete()) {
                 body.put("continuesPending", new JsonBoolean(true));
             }
             return;
         }
-        String[] names = location.relative().split("/");
-        library.resolve(names[0] + "/" + names[1])
+        Optional<MediaRoot> root = library.rootOf(location.relative());
+        if (root.isEmpty()) {
+            return;
+        }
+        // In a series, or a season of one, the series' own row; none in a folder that only gathers series.
+        seriesOf(location.path(), root.get().path(), true).series()
+                .filter(series -> isSeriesOfSeen(series, root.get().path(), seen))
+                .filter(series -> !setAside.hides(series, lastSeenIn(series, seen)))
+                .flatMap(series -> folderAt(location, root.get(), series))
                 .flatMap(series -> episodesOf(series, true).flatMap(found -> continueRow(series, found, seen)))
                 .ifPresent(row -> body.put("continue", row));
+    }
+
+    /** The series a folder of videos is part of, if found; not complete while a folder it needs is being read. */
+    private record SeriesFolder(Optional<Path> series, boolean complete) {
+    }
+
+    /**
+     * The series a folder of videos is part of: the folder itself, or, where
+     * it is a season among the seasons of its folder, that folder. A folder
+     * named like a season among folders that are not ("Nu.pogodi.S01-16" in a
+     * folder of cartoons) is a series of its own. None for the root itself.
+     *
+     * @param wait whether to wait for folders still being read, or start
+     *             reading them and answer not complete
+     */
+    private SeriesFolder seriesOf(Path folder, Path root, boolean wait) {
+        Path series = folder;
+        while (!series.equals(root) && series.getParent() != null && !series.getParent().equals(root)
+                && Seasons.isSeason(series.getFileName().toString())) {
+            Path parent = series.getParent();
+            Optional<Listing> listing = wait ? listings.list(parent) : listings.known(parent);
+            if (listing.isEmpty()) {
+                return new SeriesFolder(Optional.empty(), false);
+            }
+            List<String> folders = listing.get().entries().stream().filter(Entry::directory).map(Entry::name).toList();
+            long seasons = folders.stream().filter(Seasons::isSeason).count();
+            if (seasons * 2 <= folders.size()) {
+                break;
+            }
+            series = parent;
+        }
+        return new SeriesFolder(series.equals(root) || !series.startsWith(root) ? Optional.empty() : Optional.of(series),
+                true);
+    }
+
+    /** When anything in this folder was last played; the beginning of time where nothing was. */
+    private static Instant lastSeenIn(Path folder, ViewingState.Seen seen) {
+        return seen.played().entrySet().stream().filter(played -> played.getKey().startsWith(folder))
+                .map(Map.Entry::getValue).max(Comparator.naturalOrder()).orElse(Instant.MIN);
+    }
+
+    /** Whether a video seen or marked watched is an episode of this series, and not of one inside it. */
+    private boolean isSeriesOfSeen(Path series, Path root, ViewingState.Seen seen) {
+        return Stream.concat(seen.played().keySet().stream(), seen.watched().stream())
+                .filter(path -> path.startsWith(series) && !path.equals(series))
+                .map(Path::getParent).distinct()
+                .anyMatch(folder -> seriesOf(folder, root, true).series().filter(series::equals).isPresent());
+    }
+
+    /** A folder of the root, found by where it is on disk, as a {@link Location}. */
+    private Optional<Location> folderAt(Location within, MediaRoot root, Path folder) {
+        String relative = within.relative().split("/")[0];
+        for (Path name : root.path().relativize(folder)) {
+            relative = Library.child(relative, name.toString());
+        }
+        return library.resolve(relative);
+    }
+
+    /**
+     * Takes a row out of Continue watching: {@code {"path": …}}, a series'
+     * folder or a film, as the row's {@code series}, or else its
+     * {@code next}, names it. It comes back once something of it is played.
+     */
+    private void setAside(HttpExchange exchange) throws IOException {
+        JsonObject request;
+        try {
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+            request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("Send {\"path\": the series or the film}"));
+            return;
+        }
+        Optional<Location> location = request.string("path").flatMap(library::resolve);
+        if (location.isEmpty() || location.get().root() || !Files.exists(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such series or film"));
+            return;
+        }
+        setAside.add(location.get().path(), Instant.now());
+        respondJson(exchange, 200, new JsonObject(Map.of()));
+    }
+
+    /** A row to go on watching, and when what it goes on with was last seen. */
+    private record Continued(JsonObject row, Instant seen) {
+    }
+
+    /** Rows to go on watching, and whether every folder they needed had been read. */
+    private record Continuing(List<Continued> rows, boolean complete) {
+    }
+
+    /**
+     * The series of a root of series seen lately, the last seen first, each
+     * at the episode that comes next. Never waits for a folder: one not read
+     * yet starts being read, and the answer says it is not complete.
+     */
+    private Continuing seriesToContinue(Location location, MediaRoot root, ViewingState.Seen seen) {
+        Map<Path, Instant> series = new LinkedHashMap<>();
+        boolean complete = true;
+        for (Map.Entry<Path, Instant> played : seen.played().entrySet()) {
+            Path path = played.getKey();
+            if (series.size() >= MOST_CONTINUED) {
+                break;
+            }
+            if (path.startsWith(root.path()) && root.path().relativize(path).getNameCount() >= 2) {
+                SeriesFolder found = seriesOf(path.getParent(), root.path(), false);
+                complete &= found.complete();
+                found.series().ifPresent(folder -> series.putIfAbsent(folder, played.getValue()));
+            }
+        }
+        List<Continued> rows = new ArrayList<>();
+        for (Map.Entry<Path, Instant> each : series.entrySet()) {
+            if (setAside.hides(each.getKey(), each.getValue())) {
+                continue;
+            }
+            Optional<Location> folder = folderAt(location, root, each.getKey());
+            if (folder.isEmpty()) {
+                continue;
+            }
+            Optional<List<Episode>> episodes = episodesOf(folder.get(), false);
+            complete &= episodes.isPresent();
+            episodes.flatMap(found -> continueRow(folder.get(), found, seen))
+                    .ifPresent(row -> rows.add(new Continued(row, each.getValue())));
+        }
+        return new Continuing(rows, complete);
+    }
+
+    /** A start shorter than this was a look, not a viewing: the page asks to resume only past it too. */
+    private static final double WORTH_RESUMING_SECONDS = 30;
+
+    /**
+     * The films of a root that is not of series, stopped part of the way and
+     * not watched, the last seen first, in the shape of a series' row: a
+     * title, and the film as {@code next}, with no {@code series} to go on
+     * through.
+     */
+    private Continuing filmsToContinue(MediaRoot root, ViewingState.Seen seen) {
+        List<Continued> rows = new ArrayList<>();
+        boolean complete = true;
+        for (Map.Entry<Path, Instant> played : seen.played().entrySet()) {
+            Path path = played.getKey();
+            if (rows.size() >= MOST_CONTINUED) {
+                break;
+            }
+            if (!path.startsWith(root.path()) || path.equals(root.path()) || seen.watched().contains(path)
+                    || setAside.hides(path, played.getValue())
+                    || viewing.resume(path).filter(point -> point.positionSeconds() >= WORTH_RESUMING_SECONDS)
+                            .isEmpty()) {
+                continue;
+            }
+            Path parent = path.getParent();
+            Optional<Location> folder = (parent.equals(root.path()) ? Optional.of(root.displayName())
+                    : clientPath(parent, root.type())).flatMap(library::resolve);
+            if (folder.isEmpty()) {
+                continue;
+            }
+            Optional<Listing> listing = listings.known(folder.get().path());
+            if (listing.isEmpty()) {
+                complete = false;
+                continue;
+            }
+            Optional<Entry> entry = listing.get().entry(path.getFileName().toString());
+            if (entry.isEmpty()) {
+                continue;
+            }
+            long videos = listing.get().entries().stream().filter(each -> !each.directory()).count();
+            Optional<ScrapedMetadata> lone = root.type() == MediaRootType.MOVIES && videos == 1 && !folder.get().root()
+                    ? scraping.folder(MediaRootType.MOVIES, folder.get().path()) : Optional.empty();
+            JsonObject film = videoRow(folder.get(), entry.get(), listing.get(), root.type(),
+                    parentsOf(folder.get().relative()), lone);
+            String title = film.nonBlankString("title").orElse(entry.get().name())
+                    + film.longValue("year").map(year -> " (" + year + ")").orElse("");
+            Map<String, JsonValue> members = new LinkedHashMap<>();
+            members.put("title", new JsonString(title));
+            members.put("next", film);
+            rows.add(new Continued(new JsonObject(members), played.getValue()));
+        }
+        return new Continuing(rows, complete);
+    }
+
+    /** How many rows Continue watching offers: few enough that the library is still a short way down. */
+    static final int CONTINUE_WATCHING = 8;
+
+    /**
+     * Continue watching, at the top of the library: the series to go on with
+     * from every root of series, and the films stopped part of the way from
+     * the other roots of videos, the last seen first.
+     */
+    private void handleContinue(HttpExchange exchange) throws IOException {
+        if (exchange.getRequestMethod().equals("POST")) {
+            setAside(exchange);
+            return;
+        }
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET, or POST to take a row out"));
+            return;
+        }
+        ViewingState.Seen seen = viewing.seen();
+        List<Continued> all = new ArrayList<>();
+        boolean complete = true;
+        for (MediaRoot root : library.roots()) {
+            Optional<Location> location = library.resolve(root.displayName());
+            if (location.isEmpty() || root.type() == MediaRootType.PHOTOS || root.type() == MediaRootType.MUSIC) {
+                continue;
+            }
+            Continuing found = root.type() == MediaRootType.TV
+                    ? seriesToContinue(location.get(), root, seen) : filmsToContinue(root, seen);
+            all.addAll(found.rows());
+            complete &= found.complete();
+        }
+        List<JsonValue> rows = all.stream().sorted(Comparator.comparing(Continued::seen).reversed())
+                .limit(CONTINUE_WATCHING).<JsonValue>map(Continued::row).toList();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("entries", new JsonArray(rows));
+        // As at the top of a root of series: a folder not read yet, and the page asks again.
+        if (!complete) {
+            body.put("pending", new JsonBoolean(true));
+        }
+        respondJson(exchange, 200, new JsonObject(body));
     }
 
     /**
@@ -1731,6 +1964,28 @@ public final class TvServer implements AutoCloseable {
         return Optional.of(new MoodTopics.Music(tracks.tracks(),
                 album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)),
                 album -> given.getOrDefault(album, List.of())));
+    }
+
+    /**
+     * The folders above this one, from its root down, each with the name the
+     * page shows for it: the title scraping knows it by, else its own name.
+     */
+    private JsonArray trail(String relative, MediaRootType rootType) {
+        List<JsonValue> steps = new ArrayList<>();
+        String[] segments = relative.isEmpty() ? new String[0] : relative.split("/");
+        StringBuilder path = new StringBuilder();
+        for (int i = 0; i < segments.length - 1; i++) {
+            if (i > 0) {
+                path.append('/');
+            }
+            path.append(segments[i]);
+            String name = segments[i];
+            String shown = i == 0 ? name : library.resolve(path.toString())
+                    .flatMap(step -> scraping.folder(rootType, step.path()))
+                    .map(ScrapedMetadata::displayTitle).orElse(name);
+            steps.add(new JsonObject(Map.of("path", new JsonString(path.toString()), "title", new JsonString(shown))));
+        }
+        return new JsonArray(steps);
     }
 
     /**
@@ -2732,6 +2987,29 @@ public final class TvServer implements AutoCloseable {
             respondText(exchange, 503, "Still loading");
             return;
         }
+        if (artwork.get().isEmpty() && isFolder(location.get())) {
+            // A folder with no picture of its own borrows one: never an empty box.
+            Borrowing borrowing = new Borrowing();
+            Optional<String> photo = photoInside(location.get(), BORROW_DEPTH, borrowing);
+            if (photo.isPresent()) {
+                exchange.getResponseHeaders().set("Cache-Control", "max-age=3600");
+                exchange.getResponseHeaders().set("Location", "/photo?path=" + encode(photo.get())
+                        + "&w=" + PHOTO_PREVIEW + "&h=" + PHOTO_PREVIEW);
+                respondText(exchange, 302, "A photograph inside");
+                return;
+            }
+            Optional<Path> borrowed = borrowedArtwork(location.get(), borrowing);
+            if (borrowed.isPresent()) {
+                // Kept short: the folder's own may yet be found, or a better one inside.
+                sendFile(exchange, borrowed.get(), "max-age=300");
+                return;
+            }
+            if (borrowing.waiting) {
+                exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                respondText(exchange, 404, "No artwork yet");
+                return;
+            }
+        }
         if (artwork.get().isEmpty()) {
             // A cover being looked up is there the next time the folder is shown.
             boolean looking = covers.isPresent() && covers.get().looking(location.get().relative());
@@ -2740,6 +3018,105 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         sendFile(exchange, artwork.get().get(), "max-age=3600");
+    }
+
+    /** How far down a folder looks for a picture to borrow: a root's genres' films. */
+    private static final int BORROW_DEPTH = 2;
+    /** How many of a folder's rows are looked at for one, at each level. */
+    private static final int BORROW_WIDTH = 8;
+
+    /** Whether a folder borrowing a picture met a folder still being read. */
+    private static final class Borrowing {
+        boolean waiting;
+    }
+
+    private boolean isFolder(Location location) {
+        if (location.root()) {
+            return true;
+        }
+        Optional<Listing> siblings = listings.list(location.path().getParent());
+        return siblings.flatMap(listing -> listing.entry(location.name())).map(Entry::directory).orElse(false);
+    }
+
+    /**
+     * The picture a folder without one of its own shows: a season its
+     * series', any other the first found inside it, the films of a genre's
+     * folder or a series' poster for its root, looking {@link #BORROW_DEPTH}
+     * folders down. Only listings and posters already known are read; a
+     * folder still being read is passed over, and noted.
+     */
+    private Optional<Path> borrowedArtwork(Location folder, Borrowing borrowing) {
+        if (!folder.root() && Seasons.isSeason(folder.name())) {
+            Optional<Path> series = folder.parent().flatMap(library::resolve).filter(parent -> !parent.root())
+                    .flatMap(parent -> artwork(parent).orElse(Optional.empty()));
+            if (series.isPresent()) {
+                return series;
+            }
+        }
+        return inside(folder, BORROW_DEPTH, borrowing);
+    }
+
+    private Optional<Path> inside(Location folder, int depth, Borrowing borrowing) {
+        Optional<Listing> listing = listings.list(folder.path());
+        if (listing.isEmpty()) {
+            borrowing.waiting = true;
+            return Optional.empty();
+        }
+        List<Entry> entries = listing.get().entries();
+        List<Location> folders = new ArrayList<>();
+        for (Entry entry : entries.subList(0, Math.min(BORROW_WIDTH, entries.size()))) {
+            Optional<Location> child = library.resolve(Library.child(folder.relative(), entry.name()));
+            if (child.isEmpty()) {
+                continue;
+            }
+            Optional<Optional<Path>> own = artwork(child.get());
+            if (own.isEmpty()) {
+                borrowing.waiting = true;
+            } else if (own.get().isPresent()) {
+                return own.get();
+            } else if (entry.directory()) {
+                folders.add(child.get());
+            }
+        }
+        if (depth > 1) {
+            for (Location child : folders) {
+                Optional<Path> found = inside(child, depth - 1, borrowing);
+                if (found.isPresent()) {
+                    return found;
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** In a root of photographs, the first photograph in a folder or the folders in it. */
+    private Optional<String> photoInside(Location folder, int depth, Borrowing borrowing) {
+        if (library.rootOf(folder.relative()).map(MediaRoot::type).filter(MediaRootType.PHOTOS::equals).isEmpty()) {
+            return Optional.empty();
+        }
+        Optional<Listing> listing = listings.list(folder.path());
+        if (listing.isEmpty()) {
+            borrowing.waiting = true;
+            return Optional.empty();
+        }
+        if (!listing.get().photos().isEmpty()) {
+            return Optional.of(Library.child(folder.relative(), listing.get().photos().getFirst().name()));
+        }
+        if (depth <= 1) {
+            return Optional.empty();
+        }
+        List<Entry> entries = listing.get().entries();
+        for (Entry entry : entries.subList(0, Math.min(BORROW_WIDTH, entries.size()))) {
+            if (!entry.directory()) {
+                continue;
+            }
+            Optional<String> found = library.resolve(Library.child(folder.relative(), entry.name()))
+                    .flatMap(child -> photoInside(child, depth - 1, borrowing));
+            if (found.isPresent()) {
+                return found;
+            }
+        }
+        return Optional.empty();
     }
 
     /**
@@ -2787,7 +3164,12 @@ public final class TvServer implements AutoCloseable {
                 .map(location.path()::resolveSibling)
                 .or(() -> scraping.poster(location.path()))
                 .or(() -> ArtworkResolver.selectCover(names).map(location.path()::resolveSibling))
-                .or(() -> folder == null ? Optional.empty() : scraping.poster(folder)));
+                .or(() -> folder == null ? Optional.empty() : scraping.poster(folder))
+                // An episode in a season's folder shows its series' poster.
+                .or(() -> location.parent().flatMap(library::resolve)
+                        .filter(season -> !season.root() && Seasons.isSeason(season.name()))
+                        .flatMap(Location::parent).flatMap(library::resolve).filter(series -> !series.root())
+                        .flatMap(series -> artwork(series).orElse(Optional.empty()))));
     }
 
     // -- plumbing ------------------------------------------------------------------

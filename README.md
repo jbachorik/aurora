@@ -864,14 +864,26 @@ Released versions come ready to install, for Windows, Linux, macOS and Docker;
 see *Installing it* below.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up. Down from the last row goes round to the first; up from
-the first reaches the settings button, and up again the last row. The television's page lives at `/tv/`; a television asking
-for `/` is sent there, so the address stays the same on it.
+the first reaches the settings button, and up again the last row. The
+television's page lives at `/tv/`; a television asking for `/` is sent there,
+so the address stays the same on it. A film alone in its folder is the film:
+OK on the folder plays it (or asks whether to resume), and the web app opens
+the film's page; the folder's menu still has "Open the folder". Headings and
+the path above them use the titles films and series are known by, not their
+release's folder names.
 
 When the connection drops for a moment, the television's player does not
 stay stuck: once the picture has stood still for 12 seconds, or the video
 fails after it has played, the page says so and opens the video again where
 it had got to, after 1, 3, 5, 10, 20 and 30 seconds if need be, before it
 gives up. A video still converting is left to wait for its next part.
+
+No folder is an empty box. One without a picture of its own borrows one: a
+season its series' poster (and so do its episodes), a folder of photographs
+its first photograph, and any other the first picture found inside it, up to
+two folders down, so a genre shows one of its films and a root one of its
+genres'. Right after the server starts, while the shares are still being read,
+a picture may only appear the next time the folder is shown.
 
 The same address on a tablet, a phone or a computer opens the **web app**,
 made for touch and a mouse: the library as posters or a list, a video's page
@@ -943,6 +955,21 @@ plays on from where it stopped; finished, the first episode after it not yet
 watched plays, and the rest of the series follows. A series seen long ago,
 gone from the history of the last 60 viewings, goes on after its last episode
 marked watched. A series not begun, or watched to its end, offers none.
+A series is the folder that holds its episodes, or the folder above when that
+one is a season among seasons, however deep: in a folder of cartoons, "The
+Simpsons" is the series, not the folder of cartoons, which offers no Continue.
+
+The top of the library starts with **Continue watching**, on the television
+and in the web app: those same series from every root of the kind `tv`, and
+the films stopped part of the way (past their first 30 seconds) from the other
+roots of videos, up to eight, the last seen first. A series plays on through
+the rest of it, as its own Continue does; a film plays from where it stopped.
+Not wanting to go on with one, take it out: on the television, the row's menu
+(Right, or the ⋯) has **Remove from Continue watching**; in the web app, the
+card's ✕; a series' own Continue row, in its folder and its seasons', has the
+same in its menu. It stays out everywhere, there, at the top of its root and
+in its folder, until something of it is played again; what was watched, and
+where it stopped, are kept (`continue-set-aside.json`).
 
 #### Titles and posters
 
@@ -1026,17 +1053,19 @@ dialog adds an entry to the browser's history, and the browser's own Back
 closes it.
 
 A file is offered for playing when it is an MP4 with H.264 or HEVC video, AAC
-audio and its index in front; every other video is listed, greyed, as not
-converted — or as "convert & play" when converting on demand is switched on
-(below). Whether a file qualifies is read from its
+audio and its index in front; every other video is listed, greyed, as "can't
+play here" (in the web app "not for the TV") — or as "convert & play" when
+converting on demand is switched on (below). Whether a file qualifies is read from its
 header in the background and remembered, so a slow share delays a badge, never
 a page.
 
 | Request | Answer |
 | --- | --- |
 | `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork; in a `tv` root, the series to continue |
+| `GET /api/continue` | Continue watching: the series to go on with and the films stopped part-way, as `{title, series?, next}`; `pending` while a folder it needs is being read |
+| `POST /api/continue` | `{"path": …}`, a row's `series` or film: takes it out of Continue watching, and a series' Continue out of its folder, until something of it is played again |
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
-| `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
+| `GET /art?path=…` | the folder's or file's cover, found the way the application finds it; a folder without one borrows one (below), a folder of photographs redirects to its first photograph's small copy |
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
 | `POST /api/watched` `{path, watched}` / `{path, forgetResume: true}` | marks a video, or everything inside a folder, watched or not (a folder not watched forgets its viewings too); forgets where a video stopped |
 | `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |
@@ -1072,7 +1101,8 @@ where and when it was taken, the labels given it by hand, what its camera wrote
 file. The channel keys scroll those details from the list, and Right opens the
 photograph's menu as on any row. With a pointer, the wheel scrolls them, and a
 click holds them for Up and Down to scroll until Left or Back. Nothing is asked
-of the model for them (`/api/photo-details`).
+of the model for them (`/api/photo-details`). A photograph's day is written the
+same way in the list and in the viewer, as "28 Oct 2023".
 
 Music has the same pane (`/api/music-details`). Beside an album's folder: its
 cover, then artist, album, year, genre, number of tracks and size from its
@@ -1082,7 +1112,8 @@ moods, energy and tempo. An artist's folder lists its albums, each as the model
 labelled it. Beside a track: what the model made of it, its measured tempo,
 loudness and liveliness, its album's label, the labels given by hand and the
 moods and energy the mixes use for it. Only the slideshows' music folder is
-labelled by the model.
+labelled by the model; what it has not labelled yet is left out of the pane,
+not listed as missing.
 
 Beside an artist's folder (one whose albums are in folders of their own) the
 pane shows the artist's picture, what Wikipedia says about them (its short
