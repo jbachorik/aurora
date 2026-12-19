@@ -1363,9 +1363,9 @@ A music root's top also has **Radio**: internet stations, found in
 (`music.radioDirectoryUrl`, no key) by their name or by what they play
 ("jazz", "BBC", "Czech"), the most listened to first. Only streams the pages
 can play are offered: MP3 or AAC, working when the directory last looked, not
-HLS. OK plays one; the folder's other stations are the next and the one
-before, and its menu keeps it among your stations, or lets it go
-(`radio-stations.json` in the state folder). In the web app, Radio has a
+HLS. OK plays one and opens Now playing, where Down keeps it among your
+stations, or lets it go, as its menu does (`radio-stations.json` in the state
+folder); the arrows do nothing on a station. In the web app, Radio has a
 search box, and each station a ★ Keep or Remove.
 
 Nothing has to be kept or looked for: under your stations, Radio has
