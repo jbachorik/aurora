@@ -83,8 +83,9 @@ state folder and can be closed.
 | Endpoint | For |
 | --- | --- |
 | `GET /api/ls?path=` | A folder's rows, with what is known about each; `<folder>/:moods`, a name no folder on disk can have, lists the ready-made topics a folder offers; in a `tv` root, the series to continue (`continue`, and `continues` at its top) |
+| `GET /api/continue`, `POST /api/continue` | Continue watching at the top of the library: `TvServer.seriesToContinue` (the series rows of #55's `SeriesProgress`, a series found by `seriesOf`) for roots of series, `filmsToContinue` for the others; a POST takes a row out (`SetAside`) |
 | `GET /media?path=` | A file, with Range support |
-| `GET /art`, `GET /photo` | Posters and covers; a photograph's copy for the screen |
+| `GET /art`, `GET /photo` | Posters and covers, borrowed from the series or from inside where a folder has none (`TvServer.borrowedArtwork`); a photograph's copy for the screen |
 | `POST /api/progress`, `POST /api/watched` | Resume points and watched marks; a folder marked not watched forgets its viewings too |
 | `GET /api/photo-details`, `GET /api/music-details` | The details pane beside the list |
 | `GET /api/photos`, `/api/photo-search`, `/api/soundtrack` | Slideshows and their music; `photo-search?topic=` plays a ready-made one |
@@ -131,6 +132,7 @@ The settings' `stateDirectory`, by default `%APPDATA%\SimpleMediaCenter`
 | `photo-cache/` (or the configured folder) | small copies of photographs |
 | `dates.json`, `descriptions-2.json`, `photo-labels.json`, `turns.json` | `Photos` |
 | `manual-labels.json` | `ManualLabels` |
+| `continue-set-aside.json` | `SetAside` |
 | `radio-stations.json` | `RadioStations`: the radio stations kept |
 | `folder-places.json` | `FolderPlaces`: where each folder of photographs was taken, from its photographs' positions or its names |
 | `mood-topics.json` | `MoodTopics`: the playlists and slideshows to pick by mood, and what was chosen for each |

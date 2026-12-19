@@ -480,6 +480,69 @@ class TvServerTest {
         assertEquals(404, get("/art?path=" + encode("_originals")).statusCode());
     }
 
+    @Test
+    @DisplayName("a folder with no picture of its own borrows the first one inside it, two folders down")
+    void aFolderBorrowsAPictureFromInside() throws Exception {
+        Path heat = library.resolve("Movies").resolve("Action").resolve("Heat (1995)");
+        Files.createDirectories(heat);
+        Files.write(heat.resolve("poster.jpg"), new byte[] {7, 7, 7});
+        Files.createDirectories(library.resolve("Movies").resolve("Action").resolve("Empty"));
+
+        HttpResponse<byte[]> genre = artWhenRead("Video/Movies/Action");
+        assertEquals(200, genre.statusCode());
+        assertArrayEquals(new byte[] {7, 7, 7}, genre.body());
+        HttpResponse<byte[]> movies = artWhenRead("Video/Movies");
+        assertEquals(200, movies.statusCode(), "the root's genres' films are two folders down");
+        assertArrayEquals(new byte[] {7, 7, 7}, movies.body());
+        assertEquals(404, artWhenRead("Video/Movies/Action/Empty").statusCode());
+    }
+
+    @Test
+    @DisplayName("a season with no picture, and its episodes, show the series' poster")
+    void aSeasonShowsItsSeriesPoster() throws Exception {
+        Path series = library.resolve("Series").resolve("The Lamplighters");
+        Files.write(series.resolve("poster.jpg"), new byte[] {5, 5});
+        Path seasonTwo = series.resolve("Season 02");
+        Files.createDirectories(seasonTwo);
+        Files.write(seasonTwo.resolve("The.Lamplighters.S02E01.mp4"), episode);
+
+        HttpResponse<byte[]> season = artWhenRead("Video/Series/The Lamplighters/Season 02");
+        assertEquals(200, season.statusCode());
+        assertArrayEquals(new byte[] {5, 5}, season.body());
+        HttpResponse<byte[]> video = artWhenRead("Video/Series/The Lamplighters/Season 02/The.Lamplighters.S02E01.mp4");
+        assertEquals(200, video.statusCode());
+        assertArrayEquals(new byte[] {5, 5}, video.body());
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, artWhenRead("Video/Series/The Lamplighters/Season 01").body(),
+                "a season's own poster still wins");
+    }
+
+    @Test
+    @DisplayName("an album of photographs shows its first photograph")
+    void anAlbumShowsItsFirstPhotograph() throws Exception {
+        server.close();
+        Path photos = temp.resolve("photos");
+        Path trip = photos.resolve("2023").resolve("Trip");
+        Files.createDirectories(trip);
+        Files.write(trip.resolve("a.jpg"), new byte[] {1});
+        Files.write(trip.resolve("b.jpg"), new byte[] {2});
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Photos", "path": %s, "type": "photos"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0},
+                  "photos": {"describe": false, "places": false, "labelAll": false, "turnByModel": false}
+                }
+                """.formatted(quoted(photos), quoted(state));
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+
+        HttpResponse<byte[]> album = artWhenRead("Photos/2023/Trip");
+        assertEquals(302, album.statusCode());
+        assertTrue(album.headers().firstValue("Location").orElseThrow()
+                .startsWith("/photo?path=" + encode("Photos/2023/Trip/a.jpg")));
+        assertEquals(302, artWhenRead("Photos/2023").statusCode(), "a year's folder shows its first album's");
+    }
+
     // -- progress --------------------------------------------------------------------
 
     private static final String EPISODE_PATH = "Video/Series/The Lamplighters/Season 01/The.Lamplighters.S01E01.mp4";
@@ -661,6 +724,121 @@ class TvServerTest {
                 .get("resume").orElseThrow());
     }
 
+    @Test
+    @DisplayName("Continue watching gathers series and films, the last seen first; one taken out comes back once played")
+    void continueWatchingGathersSeriesAndFilms() throws Exception {
+        server.close();
+        Path films = library.resolve("Movies");
+        Path heat = films.resolve("Heat (1995)");
+        Files.createDirectories(heat);
+        Files.write(heat.resolve("Heat.1995.mp4"), episode);
+        Files.write(films.resolve("Coco.2017.mp4"), episode);
+        Files.write(films.resolve("Up.2009.mp4"), episode);
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Shows", "path": %s, "type": "tv"},
+                                 {"name": "Films", "path": %s, "type": "movies"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0}
+                }
+                """.formatted(quoted(library.resolve("Series")), quoted(films), quoted(state));
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+        String episodePath = "Shows/The Lamplighters/Season 01/The.Lamplighters.S01E01.mp4";
+        listWhenChecked("Films/Heat (1995)");
+        listWhenChecked("Films");
+        assertEquals(List.of(), continueWatching());
+
+        progress("Films/Heat (1995)/Heat.1995.mp4", 600, 1320);
+        progress("Films/Coco.2017.mp4", 10, 1320);
+        progress("Films/Up.2009.mp4", 1310, 1320);
+        Thread.sleep(5);
+        progress(episodePath, 300, 1320);
+
+        List<JsonObject> rows = continueWatching();
+        assertEquals(List.of(episodePath, "Films/Heat (1995)/Heat.1995.mp4"),
+                rows.stream().map(TvServerTest::nextOf).map(path -> ((JsonString) path).value()).toList(),
+                "a look of seconds and a film finished are not offered");
+        assertEquals(new JsonString("Shows/The Lamplighters"), rows.getFirst().get("series").orElseThrow());
+        assertTrue(rows.get(1).get("series").isEmpty(), "a film has no series to go on through");
+        assertEquals(new JsonNumber(600), resumeOf(member(rows.get(1), "next")).get("position").orElseThrow());
+        assertEquals(404, post("/api/continue", "{}").statusCode());
+
+        // Taken out, each stays out, after a restart too, until something of it is played again.
+        assertEquals(200, post("/api/continue", "{\"path\": \"Shows/The Lamplighters\"}").statusCode());
+        assertEquals(200, post("/api/continue", "{\"path\": \"Films/Heat (1995)/Heat.1995.mp4\"}").statusCode());
+        assertEquals(List.of(), continueWatching());
+        assertEquals(List.of(), continuesAtTheTop());
+        assertTrue(list("Shows/The Lamplighters").get("continue").isEmpty(), "out of its own folder too");
+        assertTrue(list("Shows/The Lamplighters/Season 01").get("continue").isEmpty(), "and of its seasons'");
+        server.close();
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+        assertEquals(List.of(), continueWatching());
+        assertEquals(new JsonNumber(600), resumeOf(entry(listWhenChecked("Films/Heat (1995)"), "Heat.1995.mp4"))
+                .get("position").orElseThrow(), "where it stopped is kept");
+        Thread.sleep(5);
+        progress(episodePath, 400, 1320);
+        assertEquals(List.of(new JsonString(episodePath)),
+                continueWatching().stream().map(TvServerTest::nextOf).toList());
+        assertEquals(new JsonString(episodePath), nextOf(member(list("Shows/The Lamplighters"), "continue")));
+        Thread.sleep(5);
+        progress("Films/Heat (1995)/Heat.1995.mp4", 700, 1320);
+        assertEquals(List.of(new JsonString("Films/Heat (1995)/Heat.1995.mp4"), new JsonString(episodePath)),
+                continueWatching().stream().map(TvServerTest::nextOf).toList(), "watched again, the film is back first");
+    }
+
+    /** Continue watching, once every folder it needs is read. */
+    private List<JsonObject> continueWatching() throws Exception {
+        JsonObject answer = Json.parseObject(new String(get("/api/continue").body(), StandardCharsets.UTF_8));
+        for (int i = 0; i < 200 && answer.booleanValue("pending", false); i++) {
+            Thread.sleep(20);
+            answer = Json.parseObject(new String(get("/api/continue").body(), StandardCharsets.UTF_8));
+        }
+        assertFalse(answer.booleanValue("pending", false), "the folders were never read");
+        return answer.objectArray("entries");
+    }
+
+    @Test
+    @DisplayName("a series inside a folder of series is continued as itself, and a pack named like a season is one")
+    void continuesASeriesInsideAFolderOfSeries() throws Exception {
+        server.close();
+        Path cartoons = library.resolve("Series").resolve("Cartoons");
+        Path toons = cartoons.resolve("Toons");
+        for (String season : List.of("Season 01", "Season 02")) {
+            Files.createDirectories(toons.resolve(season));
+        }
+        Files.write(toons.resolve("Season 01").resolve("Toons.S01E01.mp4"), episode);
+        Files.write(toons.resolve("Season 02").resolve("Toons.S02E01.mp4"), episode);
+        Files.write(toons.resolve("Season 02").resolve("Toons.S02E02.mp4"), episode);
+        Path pack = cartoons.resolve("Wolf.S01-16.Pack");
+        Files.createDirectories(pack);
+        Files.write(pack.resolve("Wolf.S01.mp4"), episode);
+        Files.write(pack.resolve("Wolf.S02.mp4"), episode);
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Shows", "path": %s, "type": "tv"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0}
+                }
+                """.formatted(quoted(library.resolve("Series")), quoted(state));
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+
+        progress("Shows/Cartoons/Wolf.S01-16.Pack/Wolf.S01.mp4", 600, 1320);
+        Thread.sleep(5);
+        progress("Shows/Cartoons/Toons/Season 02/Toons.S02E01.mp4", 1300, 1320);
+
+        List<JsonObject> top = continuesAtTheTop();
+        assertEquals(List.of(new JsonString("Shows/Cartoons/Toons"), new JsonString("Shows/Cartoons/Wolf.S01-16.Pack")),
+                top.stream().map(row -> row.get("series").orElseThrow()).toList());
+        assertEquals(new JsonString("Toons"), top.getFirst().get("title").orElseThrow());
+        assertEquals(new JsonString("Toons.S02E02.mp4"), member(top.getFirst(), "next").get("name").orElseThrow());
+        assertEquals(nextOf(top.getFirst()), nextOf(member(list("Shows/Cartoons/Toons/Season 01"), "continue")));
+        assertEquals(nextOf(top.get(1)), nextOf(member(list("Shows/Cartoons/Wolf.S01-16.Pack"), "continue")));
+        assertTrue(list("Shows/Cartoons").get("continue").isEmpty(), "a folder of series is not a series");
+    }
+
     private static JsonValue nextOf(JsonObject continuing) {
         return member(continuing, "next").get("path").orElseThrow();
     }
@@ -739,6 +917,16 @@ class TvServerTest {
         return folder.objectArray("entries").stream().map(entry -> entry.string("name").orElseThrow()).toList();
     }
 
+    /** A folder's artwork, asked again while the folders it looks in are still being read. */
+    private HttpResponse<byte[]> artWhenRead(String path) throws Exception {
+        HttpResponse<byte[]> response = get("/art?path=" + encode(path));
+        for (int i = 0; i < 100 && (response.statusCode() == 503
+                || response.headers().firstValue("Cache-Control").filter("no-store"::equals).isPresent()); i++) {
+            Thread.sleep(20);
+            response = get("/art?path=" + encode(path));
+        }
+        return response;
+    }
     private JsonObject progress(String path, double position, double duration) throws Exception {
         HttpResponse<byte[]> response = post("/api/progress",
                 "{\"path\":\"" + path + "\",\"position\":" + position + ",\"duration\":" + duration + "}");
