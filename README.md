@@ -966,9 +966,10 @@ roots of videos, up to eight, the last seen first. A series plays on through
 the rest of it, as its own Continue does; a film plays from where it stopped.
 Not wanting to go on with one, take it out: on the television, the row's menu
 (Right, or the ⋯) has **Remove from Continue watching**; in the web app, the
-card's ✕. It stays out, there and at the top of its root, until something of
-it is played again; what was watched, and where it stopped, are kept
-(`continue-set-aside.json`).
+card's ✕; a series' own Continue row, in its folder and its seasons', has the
+same in its menu. It stays out everywhere, there, at the top of its root and
+in its folder, until something of it is played again; what was watched, and
+where it stopped, are kept (`continue-set-aside.json`).
 
 #### Titles and posters
 
@@ -1062,7 +1063,7 @@ a page.
 | --- | --- |
 | `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork; in a `tv` root, the series to continue |
 | `GET /api/continue` | Continue watching: the series to go on with and the films stopped part-way, as `{title, series?, next}`; `pending` while a folder it needs is being read |
-| `POST /api/continue` | `{"path": …}`, a row's `series` or film: takes it out of Continue watching until something of it is played again |
+| `POST /api/continue` | `{"path": …}`, a row's `series` or film: takes it out of Continue watching, and a series' Continue out of its folder, until something of it is played again |
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
 | `GET /art?path=…` | the folder's or file's cover, found the way the application finds it; a folder without one borrows one (below), a folder of photographs redirects to its first photograph's small copy |
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |

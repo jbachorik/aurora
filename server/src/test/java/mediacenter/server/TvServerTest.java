@@ -769,6 +769,8 @@ class TvServerTest {
         assertEquals(200, post("/api/continue", "{\"path\": \"Films/Heat (1995)/Heat.1995.mp4\"}").statusCode());
         assertEquals(List.of(), continueWatching());
         assertEquals(List.of(), continuesAtTheTop());
+        assertTrue(list("Shows/The Lamplighters").get("continue").isEmpty(), "out of its own folder too");
+        assertTrue(list("Shows/The Lamplighters/Season 01").get("continue").isEmpty(), "and of its seasons'");
         server.close();
         server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
         server.start();
@@ -779,6 +781,7 @@ class TvServerTest {
         progress(episodePath, 400, 1320);
         assertEquals(List.of(new JsonString(episodePath)),
                 continueWatching().stream().map(TvServerTest::nextOf).toList());
+        assertEquals(new JsonString(episodePath), nextOf(member(list("Shows/The Lamplighters"), "continue")));
     }
 
     /** Continue watching, once every folder it needs is read. */

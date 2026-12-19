@@ -345,7 +345,9 @@
             return row;
         });
         if (folder['continue']) {
-            continuing.push(continueRow(folder['continue'], '\u0000continue', 'Continue: ' + episodeName(folder['continue'].next)));
+            var own = continueRow(folder['continue'], '\u0000continue', 'Continue: ' + episodeName(folder['continue'].next));
+            own.removable = true;
+            continuing.push(own);
         }
         folder.entries = continuing.concat(folder.entries);
         // A folder of photographs, or of folders of them, starts with its slideshow.
@@ -1237,7 +1239,7 @@
         if (entry.type === 'continue') {
             options.push({ label: entry.series ? 'Continue' : 'Play', run: activate });
             options.push({ label: 'Remove from Continue watching', run: function () { setAside(entry); } });
-            ask(entry.title, options);
+            ask(entry.seriesTitle || entry.title, options);
             return;
         }
         if (entry.type === 'photo' || entry.type === 'track') {

@@ -1671,6 +1671,7 @@ public final class TvServer implements AutoCloseable {
         // In a series, or a season of one, the series' own row; none in a folder that only gathers series.
         seriesOf(location.path(), root.get().path(), true).series()
                 .filter(series -> isSeriesOfSeen(series, root.get().path(), seen))
+                .filter(series -> !setAside.hides(series, lastSeenIn(series, seen)))
                 .flatMap(series -> folderAt(location, root.get(), series))
                 .flatMap(series -> episodesOf(series, true).flatMap(found -> continueRow(series, found, seen)))
                 .ifPresent(row -> body.put("continue", row));
@@ -1707,6 +1708,12 @@ public final class TvServer implements AutoCloseable {
         }
         return new SeriesFolder(series.equals(root) || !series.startsWith(root) ? Optional.empty() : Optional.of(series),
                 true);
+    }
+
+    /** When anything in this folder was last played; the beginning of time where nothing was. */
+    private static Instant lastSeenIn(Path folder, ViewingState.Seen seen) {
+        return seen.played().entrySet().stream().filter(played -> played.getKey().startsWith(folder))
+                .map(Map.Entry::getValue).max(Comparator.naturalOrder()).orElse(Instant.MIN);
     }
 
     /** Whether a video seen or marked watched is an episode of this series, and not of one inside it. */
