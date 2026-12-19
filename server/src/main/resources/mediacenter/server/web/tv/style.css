@@ -206,6 +206,9 @@ footer b { color: var(--mc-text); font-weight: 600; margin-right: 0.4vw; }
     opacity: 0; visibility: hidden; transition: opacity 2s, visibility 0s 2s;
 }
 #music-view.dimmed #mv-dim { opacity: 1; visibility: visible; transition: opacity 2s; }
+/* Ripples or flames behind the title: a small picture stretched, which blurs it as water and fire are. */
+#mv-fx { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: none; opacity: 0.55; }
+#music-view.fx #mv-fx { display: block; }
 #mv-drift { position: absolute; left: 50%; top: 50%; right: 4vw; bottom: 5vh; }
 #mv-drift-y { position: absolute; left: 0; right: 0; animation: mv-drift-y 29s linear infinite alternate paused; }
 #mv-drift-x {

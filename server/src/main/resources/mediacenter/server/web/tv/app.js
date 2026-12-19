@@ -29,7 +29,7 @@
         'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
         'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics',
-        'mv-drift-title', 'mv-drift-where', 'mv-keys-step', 'now-keys-step'].forEach(function (id) {
+        'mv-drift-title', 'mv-drift-where', 'mv-keys-step', 'mv-fx', 'now-keys-step'].forEach(function (id) {
         el[id] = document.getElementById(id);
     });
 
@@ -2259,6 +2259,7 @@
     function closeMusicView() {
         state.musicView = false;
         clearTimeout(dimTimer);
+        stopEffect();
         el['music-view'].classList.remove('dimmed');
         el['music-view'].hidden = true;
         keepAwake(false);
@@ -2377,11 +2378,25 @@
 
     var DIM_AFTER_MS = 10000;
     var DIMMER_STORE = 'aurora.tv.musicDimmer';
+    /** What Up steps through: lit, dark, and dark with ripples or flames behind the title. */
+    var DIMMER_MODES = ['off', 'dark', 'ripples', 'flames'];
+    var DIMMER_SAYS = {
+        off: 'The screen stays lit while music plays',
+        dark: 'The screen dims while music plays',
+        ripples: 'The screen dims to water while music plays',
+        flames: 'The screen dims to a fire while music plays'
+    };
     var dimTimer = null;
 
-    /** Whether the screen dims while music plays: on unless turned off with Up, remembered on this television. */
+    /** How the screen dims while music plays: dark unless changed with Up, remembered on this television. */
+    function dimmerMode() {
+        var mode = null;
+        try { mode = localStorage.getItem(DIMMER_STORE); } catch (ignored) { /* the default, then */ }
+        return DIMMER_MODES.indexOf(mode) >= 0 ? mode : 'dark';
+    }
+
     function dimmerOn() {
-        try { return localStorage.getItem(DIMMER_STORE) !== 'off'; } catch (ignored) { return true; }
+        return dimmerMode() !== 'off';
     }
 
     function musicViewDimmed() {
@@ -2392,17 +2407,147 @@
     function wakeMusicView() {
         el['music-view'].classList.remove('dimmed');
         clearTimeout(dimTimer);
+        stopEffect();
         if (!state.musicView || !dimmerOn()) { return; }
         dimTimer = setTimeout(function () {
-            if (state.musicView) { el['music-view'].classList.add('dimmed'); }
+            if (!state.musicView) { return; }
+            el['music-view'].classList.add('dimmed');
+            startEffect(dimmerMode());
         }, DIM_AFTER_MS);
     }
 
-    function toggleDimmer() {
-        var on = !dimmerOn();
-        try { localStorage.setItem(DIMMER_STORE, on ? 'on' : 'off'); } catch (ignored) { /* kept for this visit only */ }
-        toast(on ? 'The screen dims while music plays' : 'The screen stays lit while music plays');
+    function stepDimmer() {
+        var mode = DIMMER_MODES[(DIMMER_MODES.indexOf(dimmerMode()) + 1) % DIMMER_MODES.length];
+        try { localStorage.setItem(DIMMER_STORE, mode); } catch (ignored) { /* kept for this visit only */ }
+        toast(DIMMER_SAYS[mode]);
         wakeMusicView();
+    }
+
+    // -- the dimmed screen's water and fire -----------------------------------------------
+    //
+    // Both are worked out on a picture of 160 by 90 and stretched to the screen,
+    // a few thousand sums a frame, which even a television does twenty times a
+    // second; the stretching softens them as water and fire are soft.
+
+    var FX_W = 160, FX_H = 90, FX_FRAME_MS = 50, FLAME_COOLING = 11;
+    var fx = null;
+
+    function startEffect(mode) {
+        stopEffect();
+        if (mode !== 'ripples' && mode !== 'flames') { return; }
+        var canvas = el['mv-fx'];
+        var context = canvas.getContext && canvas.getContext('2d');
+        if (!context) { return; }
+        var picture = context.createImageData(FX_W, FX_H);
+        var run = { mode: mode, context: context, picture: picture, last: 0, frame: 0, timer: null };
+        if (mode === 'ripples') {
+            run.now = new Int16Array(FX_W * FX_H);
+            run.before = new Int16Array(FX_W * FX_H);
+            run.nextDrop = 0;
+        } else {
+            // Rows below the picture, where the fire is fed, kept out of sight.
+            run.heat = new Uint8Array(FX_W * (FX_H + 4));
+            run.feed = new Float32Array(FX_W);
+            run.palette = flamePalette();
+        }
+        fx = run;
+        el['music-view'].classList.add('fx');
+        effectFrame(run);
+    }
+
+    function stopEffect() {
+        if (fx) { clearTimeout(fx.timer); fx = null; }
+        el['music-view'].classList.remove('fx');
+    }
+
+    function effectFrame(run) {
+        if (fx !== run) { return; }
+        if (run.mode === 'ripples') { ripplesStep(run); } else { flamesStep(run); }
+        run.context.putImageData(run.picture, 0, 0);
+        run.frame++;
+        run.timer = setTimeout(function () { effectFrame(run); }, FX_FRAME_MS);
+    }
+
+    /** Drops on water: each point the mean of its neighbours a moment ago, less where it was, slowly calming. */
+    function ripplesStep(run) {
+        var w = FX_W, h = FX_H, now = run.now, before = run.before, pixels = run.picture.data;
+        if (run.frame >= run.nextDrop) {
+            var x = 3 + Math.floor(Math.random() * (w - 6)), y = 3 + Math.floor(Math.random() * (h - 6));
+            var depth = 600 + Math.floor(Math.random() * 900);
+            for (var dy = -1; dy <= 1; dy++) {
+                for (var dx = -1; dx <= 1; dx++) { now[(y + dy) * w + x + dx] = dx || dy ? depth >> 1 : depth; }
+            }
+            // Now and then a few drops close together, as a shower.
+            run.nextDrop = run.frame + (Math.random() < 0.3 ? 3 : 10 + Math.floor(Math.random() * 40));
+        }
+        var next = before;
+        for (var row = 1; row < h - 1; row++) {
+            var i = row * w + 1;
+            for (var col = 1; col < w - 1; col++, i++) {
+                var value = ((now[i - 1] + now[i + 1] + now[i - w] + now[i + w]) >> 1) - next[i];
+                next[i] = value - (value >> 5);
+            }
+        }
+        run.before = now;
+        run.now = next;
+        for (var y2 = 0, p = 0, j = 0; y2 < h; y2++) {
+            // Deep water, a little lighter below; the light caught where the surface slopes.
+            var depthShade = 4 + (y2 * 8 / h);
+            for (var x2 = 0; x2 < w; x2++, j++, p += 4) {
+                var slope = x2 > 0 && x2 < w - 1 ? next[j - 1] - next[j + 1] : 0;
+                if (y2 > 0 && y2 < h - 1) { slope += next[j - w] - next[j + w]; }
+                var light = slope > 0 ? slope >> 3 : slope >> 4;
+                pixels[p] = 2 + light * 0.45;
+                pixels[p + 1] = depthShade + 4 + light * 0.8;
+                pixels[p + 2] = depthShade * 2 + 8 + light;
+                pixels[p + 3] = 255;
+            }
+        }
+    }
+
+    /** Fire: each point the mean of the heat just below it, cooling a little at random as it rises. */
+    function flamesStep(run) {
+        var w = FX_W, rows = FX_H + 4, heat = run.heat, feed = run.feed;
+        // The embers along the bottom wander slowly, so the flames rise and fall in tongues.
+        for (var x = 0; x < w; x++) {
+            feed[x] += (Math.random() - 0.5) * 0.3;
+            feed[x] = feed[x] < 0.2 ? 0.2 : feed[x] > 1 ? 1 : feed[x];
+        }
+        var base = (rows - 1) * w, under = base - w;
+        for (var x1 = 0; x1 < w; x1++) {
+            var near = (feed[x1 > 0 ? x1 - 1 : x1] + feed[x1] * 2 + feed[x1 < w - 1 ? x1 + 1 : x1]) / 4;
+            heat[base + x1] = heat[under + x1] = 255 * near;
+        }
+        for (var row = 0; row < rows - 2; row++) {
+            var i = row * w;
+            for (var col = 0; col < w; col++, i++) {
+                var below = i + w;
+                var sum = heat[below] * 2 + heat[col > 0 ? below - 1 : below] + heat[col < w - 1 ? below + 1 : below]
+                    + heat[below + w] * 2;
+                var value = sum / 6 - Math.random() * FLAME_COOLING;
+                heat[i] = value > 0 ? value : 0;
+            }
+        }
+        var pixels = run.picture.data, palette = run.palette;
+        for (var j = 0, p = 0; j < FX_W * FX_H; j++, p += 4) {
+            var c = heat[j] * 3;
+            pixels[p] = palette[c];
+            pixels[p + 1] = palette[c + 1];
+            pixels[p + 2] = palette[c + 2];
+            pixels[p + 3] = 255;
+        }
+    }
+
+    /** From nothing through deep red and orange to a pale yellow, for heat 0 to 255. */
+    function flamePalette() {
+        var colours = new Uint8Array(256 * 3);
+        for (var i = 0; i < 256; i++) {
+            var t = i / 255;
+            colours[i * 3] = Math.min(255, Math.round(t * 2.2 * 255));
+            colours[i * 3 + 1] = Math.max(0, Math.min(255, Math.round((t * 2.2 - 0.8) * 255)));
+            colours[i * 3 + 2] = Math.max(0, Math.min(255, Math.round((t * 2.2 - 1.7) * 200)));
+        }
+        return colours;
     }
 
     /** What drifts about the dimmed screen: the title, and what a station says it plays or where the track is. */
@@ -2424,7 +2569,7 @@
                 break;
             case KEY.RIGHT: case KEY.FAST_FORWARD: musicStep(1, false); break;
             case KEY.LEFT: case KEY.REWIND: musicStep(-1, false); break;
-            case KEY.UP: toggleDimmer(); break;
+            case KEY.UP: stepDimmer(); break;
             case KEY.CHANNEL_UP: el['mv-lyrics'].scrollTop -= el['mv-lyrics'].clientHeight / 3; break;
             case KEY.DOWN:
                 // A station has no words to scroll: Down keeps it among your stations, or lets it go.

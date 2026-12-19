@@ -1353,8 +1353,9 @@ On the television, Now playing dims after ten seconds without a key: the
 screen at about a tenth of its light, and the title, pulsing slowly, drifting
 about its lower right quarter, so nothing stays in one place on the panel. Any
 key brings the light back and does nothing else, so OK does not pause and Back
-does not close. Up turns the dimming off and on again; the television
-remembers which. The words scroll with Channel up and down.
+does not close. Up steps through how it dims: dark, dark with ripples
+spreading from drops of water, dark with a low fire, and not at all; the
+television remembers which. The words scroll with Channel up and down.
 
 #### Radio
 
