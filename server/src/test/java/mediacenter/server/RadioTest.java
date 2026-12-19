@@ -26,7 +26,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -252,6 +254,50 @@ class RadioTest {
         directory.genre("irish folk");
         assertEquals(4, asked.size(), "asked again after a day");
         assertTrue(directory.language("czech").isEmpty(), "nothing where the directory does not answer");
+    }
+
+    @Test
+    @DisplayName("music like artists is their albums' genres, and the model's for those not in the library")
+    void stationsLikeArtists() throws Exception {
+        assertEquals(List.of("Pink Martini", "Koop", "Moby"), RadioLikeness.names("like Pink Martini, Koop and Moby"));
+        Map<String, SmartSoundtrack.Mood> labels = new LinkedHashMap<>();
+        labels.put("Koop/(2002) - Waltz For Koop", album(List.of("nu jazz", "downtempo", "jazz"), "english"));
+        labels.put("Koop/(2006) - Koop Islands", album(List.of("nu jazz", "downtempo", "electronic"), "english"));
+        labels.put("Moby/Play", album(List.of("downtempo", "electronic", "trip hop"), "english"));
+        List<String> asked = new ArrayList<>();
+        JsonObject answer = Json.parseObject("{\"genres\": [\"Lounge\", \"easy listening\"]}");
+        RadioLikeness likeness = new RadioLikeness(() -> labels, Optional.of((prompt, subject) -> {
+            asked.add(prompt);
+            return Optional.of(answer);
+        }));
+
+        RadioLikeness.Likeness koop = likeness.of("koop").orElseThrow();
+        assertEquals(List.of("nu jazz", "downtempo"), koop.genres(),
+                "the first genres count most; one on a single album of several is left out");
+        assertEquals(List.of("koop"), koop.known());
+        assertEquals(List.of(), asked, "what the library knows is not asked");
+        assertEquals("downtempo", likeness.of("Waltz for Koop, Play").orElseThrow().genres().getFirst(),
+                "an album's folder names it too");
+
+        RadioLikeness.Likeness mixed = likeness.of("like Pink Martini, Koop").orElseThrow();
+        assertEquals(List.of("Pink Martini"), mixed.asked());
+        assertTrue(mixed.genres().containsAll(List.of("lounge", "nu jazz")), mixed.genres().toString());
+        likeness.of("like Pink Martini, Koop");
+        assertEquals(1, asked.size(), "an answer is kept");
+
+        RadioLikeness alone = new RadioLikeness(() -> labels, Optional.empty());
+        assertTrue(alone.of("Pink Martini").isEmpty(), "without the model, only the library is known");
+    }
+
+    @Test
+    @DisplayName("several genres' stations are taken in turn")
+    void mixesGenres() {
+        RadioDirectory directory = new RadioDirectory(path -> Optional.of(path.contains("tag=lounge&")
+                ? "[" + station("l1", "L1", "http://l1/", "MP3", 0, 1) + "," + station("l2", "L2", "http://l2/", "MP3", 0, 1) + "]"
+                : "[" + station("d1", "D1", "http://d1/", "MP3", 0, 1) + "," + station("l1", "L1", "http://l1/", "MP3", 0, 1)
+                        + "," + station("d3", "D3", "http://d3/", "MP3", 0, 1) + "]"));
+        assertEquals(List.of("l1", "d1", "l2", "d3"), directory.genres(List.of("lounge", "downtempo")).orElseThrow()
+                .stream().map(RadioStation::id).toList());
     }
 
     private static SmartSoundtrack.Mood album(List<String> genres, String language) {

@@ -70,7 +70,8 @@ state folder and can be closed.
   the background, and keep them; a miss is asked again after 30 days.
 - Radio: `RadioDirectory` searches radio-browser, and gives its popular,
   genre and language lists, each kept a day; `RadioShelves` picks the genres
-  and languages to list from the albums' labels; `RadioStations` keeps the
+  and languages to list from the albums' labels; `RadioLikeness` turns names
+  of artists or albums into genres, from their labels or the text model; `RadioStations` keeps the
   stations kept, and those found lately, which alone may be played;
   `RadioRelay` passes a station's sound on, over a plain HTTP/1.0 socket
   (the oldest stations answer `ICY 200 OK`, which no HTTP client takes),
