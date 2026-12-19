@@ -878,6 +878,13 @@ fails after it has played, the page says so and opens the video again where
 it had got to, after 1, 3, 5, 10, 20 and 30 seconds if need be, before it
 gives up. A video still converting is left to wait for its next part.
 
+No folder is an empty box. One without a picture of its own borrows one: a
+season its series' poster (and so do its episodes), a folder of photographs
+its first photograph, and any other the first picture found inside it, up to
+two folders down, so a genre shows one of its films and a root one of its
+genres'. Right after the server starts, while the shares are still being read,
+a picture may only appear the next time the folder is shown.
+
 The same address on a tablet, a phone or a computer opens the **web app**,
 made for touch and a mouse: the library as posters or a list, a video's page
 with Resume, Play and Mark as watched, playing in the browser with the next
@@ -1048,7 +1055,8 @@ a page.
 | `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork; in a `tv` root, the series to continue |
 | `GET /api/continue` | Continue watching: the series to go on with and the films stopped part-way, as `{title, series?, next}`; `pending` while a folder it needs is being read |
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
-| `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
+| `GET /art?path=…` | the folder's or file's cover, found the way the application finds it; a folder without one borrows one (below), a folder of photographs redirects to its first photograph's small copy |
+| `GET /api/continue` | Continue watching: videos to resume and the episodes next, as rows of `/api/ls` |
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |
 | `POST /api/watched` `{path, watched}` / `{path, forgetResume: true}` | marks a video, or everything inside a folder, watched or not (a folder not watched forgets its viewings too); forgets where a video stopped |
 | `POST /api/convert` `{path}` / `GET /api/convert?path=…` | starts converting a video, or says how it is going |

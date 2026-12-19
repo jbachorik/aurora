@@ -2888,6 +2888,29 @@ public final class TvServer implements AutoCloseable {
             respondText(exchange, 503, "Still loading");
             return;
         }
+        if (artwork.get().isEmpty() && isFolder(location.get())) {
+            // A folder with no picture of its own borrows one: never an empty box.
+            Borrowing borrowing = new Borrowing();
+            Optional<String> photo = photoInside(location.get(), BORROW_DEPTH, borrowing);
+            if (photo.isPresent()) {
+                exchange.getResponseHeaders().set("Cache-Control", "max-age=3600");
+                exchange.getResponseHeaders().set("Location", "/photo?path=" + encode(photo.get())
+                        + "&w=" + PHOTO_PREVIEW + "&h=" + PHOTO_PREVIEW);
+                respondText(exchange, 302, "A photograph inside");
+                return;
+            }
+            Optional<Path> borrowed = borrowedArtwork(location.get(), borrowing);
+            if (borrowed.isPresent()) {
+                // Kept short: the folder's own may yet be found, or a better one inside.
+                sendFile(exchange, borrowed.get(), "max-age=300");
+                return;
+            }
+            if (borrowing.waiting) {
+                exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                respondText(exchange, 404, "No artwork yet");
+                return;
+            }
+        }
         if (artwork.get().isEmpty()) {
             // A cover being looked up is there the next time the folder is shown.
             boolean looking = covers.isPresent() && covers.get().looking(location.get().relative());
@@ -2896,6 +2919,105 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         sendFile(exchange, artwork.get().get(), "max-age=3600");
+    }
+
+    /** How far down a folder looks for a picture to borrow: a root's genres' films. */
+    private static final int BORROW_DEPTH = 2;
+    /** How many of a folder's rows are looked at for one, at each level. */
+    private static final int BORROW_WIDTH = 8;
+
+    /** Whether a folder borrowing a picture met a folder still being read. */
+    private static final class Borrowing {
+        boolean waiting;
+    }
+
+    private boolean isFolder(Location location) {
+        if (location.root()) {
+            return true;
+        }
+        Optional<Listing> siblings = listings.list(location.path().getParent());
+        return siblings.flatMap(listing -> listing.entry(location.name())).map(Entry::directory).orElse(false);
+    }
+
+    /**
+     * The picture a folder without one of its own shows: a season its
+     * series', any other the first found inside it, the films of a genre's
+     * folder or a series' poster for its root, looking {@link #BORROW_DEPTH}
+     * folders down. Only listings and posters already known are read; a
+     * folder still being read is passed over, and noted.
+     */
+    private Optional<Path> borrowedArtwork(Location folder, Borrowing borrowing) {
+        if (!folder.root() && Seasons.isSeason(folder.name())) {
+            Optional<Path> series = folder.parent().flatMap(library::resolve).filter(parent -> !parent.root())
+                    .flatMap(parent -> artwork(parent).orElse(Optional.empty()));
+            if (series.isPresent()) {
+                return series;
+            }
+        }
+        return inside(folder, BORROW_DEPTH, borrowing);
+    }
+
+    private Optional<Path> inside(Location folder, int depth, Borrowing borrowing) {
+        Optional<Listing> listing = listings.list(folder.path());
+        if (listing.isEmpty()) {
+            borrowing.waiting = true;
+            return Optional.empty();
+        }
+        List<Entry> entries = listing.get().entries();
+        List<Location> folders = new ArrayList<>();
+        for (Entry entry : entries.subList(0, Math.min(BORROW_WIDTH, entries.size()))) {
+            Optional<Location> child = library.resolve(Library.child(folder.relative(), entry.name()));
+            if (child.isEmpty()) {
+                continue;
+            }
+            Optional<Optional<Path>> own = artwork(child.get());
+            if (own.isEmpty()) {
+                borrowing.waiting = true;
+            } else if (own.get().isPresent()) {
+                return own.get();
+            } else if (entry.directory()) {
+                folders.add(child.get());
+            }
+        }
+        if (depth > 1) {
+            for (Location child : folders) {
+                Optional<Path> found = inside(child, depth - 1, borrowing);
+                if (found.isPresent()) {
+                    return found;
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** In a root of photographs, the first photograph in a folder or the folders in it. */
+    private Optional<String> photoInside(Location folder, int depth, Borrowing borrowing) {
+        if (library.rootOf(folder.relative()).map(MediaRoot::type).filter(MediaRootType.PHOTOS::equals).isEmpty()) {
+            return Optional.empty();
+        }
+        Optional<Listing> listing = listings.list(folder.path());
+        if (listing.isEmpty()) {
+            borrowing.waiting = true;
+            return Optional.empty();
+        }
+        if (!listing.get().photos().isEmpty()) {
+            return Optional.of(Library.child(folder.relative(), listing.get().photos().getFirst().name()));
+        }
+        if (depth <= 1) {
+            return Optional.empty();
+        }
+        List<Entry> entries = listing.get().entries();
+        for (Entry entry : entries.subList(0, Math.min(BORROW_WIDTH, entries.size()))) {
+            if (!entry.directory()) {
+                continue;
+            }
+            Optional<String> found = library.resolve(Library.child(folder.relative(), entry.name()))
+                    .flatMap(child -> photoInside(child, depth - 1, borrowing));
+            if (found.isPresent()) {
+                return found;
+            }
+        }
+        return Optional.empty();
     }
 
     /**
@@ -2943,7 +3065,12 @@ public final class TvServer implements AutoCloseable {
                 .map(location.path()::resolveSibling)
                 .or(() -> scraping.poster(location.path()))
                 .or(() -> ArtworkResolver.selectCover(names).map(location.path()::resolveSibling))
-                .or(() -> folder == null ? Optional.empty() : scraping.poster(folder)));
+                .or(() -> folder == null ? Optional.empty() : scraping.poster(folder))
+                // An episode in a season's folder shows its series' poster.
+                .or(() -> location.parent().flatMap(library::resolve)
+                        .filter(season -> !season.root() && Seasons.isSeason(season.name()))
+                        .flatMap(Location::parent).flatMap(library::resolve).filter(series -> !series.root())
+                        .flatMap(series -> artwork(series).orElse(Optional.empty()))));
     }
 
     // -- plumbing ------------------------------------------------------------------

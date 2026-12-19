@@ -480,6 +480,69 @@ class TvServerTest {
         assertEquals(404, get("/art?path=" + encode("_originals")).statusCode());
     }
 
+    @Test
+    @DisplayName("a folder with no picture of its own borrows the first one inside it, two folders down")
+    void aFolderBorrowsAPictureFromInside() throws Exception {
+        Path heat = library.resolve("Movies").resolve("Action").resolve("Heat (1995)");
+        Files.createDirectories(heat);
+        Files.write(heat.resolve("poster.jpg"), new byte[] {7, 7, 7});
+        Files.createDirectories(library.resolve("Movies").resolve("Action").resolve("Empty"));
+
+        HttpResponse<byte[]> genre = artWhenRead("Video/Movies/Action");
+        assertEquals(200, genre.statusCode());
+        assertArrayEquals(new byte[] {7, 7, 7}, genre.body());
+        HttpResponse<byte[]> movies = artWhenRead("Video/Movies");
+        assertEquals(200, movies.statusCode(), "the root's genres' films are two folders down");
+        assertArrayEquals(new byte[] {7, 7, 7}, movies.body());
+        assertEquals(404, artWhenRead("Video/Movies/Action/Empty").statusCode());
+    }
+
+    @Test
+    @DisplayName("a season with no picture, and its episodes, show the series' poster")
+    void aSeasonShowsItsSeriesPoster() throws Exception {
+        Path series = library.resolve("Series").resolve("The Lamplighters");
+        Files.write(series.resolve("poster.jpg"), new byte[] {5, 5});
+        Path seasonTwo = series.resolve("Season 02");
+        Files.createDirectories(seasonTwo);
+        Files.write(seasonTwo.resolve("The.Lamplighters.S02E01.mp4"), episode);
+
+        HttpResponse<byte[]> season = artWhenRead("Video/Series/The Lamplighters/Season 02");
+        assertEquals(200, season.statusCode());
+        assertArrayEquals(new byte[] {5, 5}, season.body());
+        HttpResponse<byte[]> video = artWhenRead("Video/Series/The Lamplighters/Season 02/The.Lamplighters.S02E01.mp4");
+        assertEquals(200, video.statusCode());
+        assertArrayEquals(new byte[] {5, 5}, video.body());
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, artWhenRead("Video/Series/The Lamplighters/Season 01").body(),
+                "a season's own poster still wins");
+    }
+
+    @Test
+    @DisplayName("an album of photographs shows its first photograph")
+    void anAlbumShowsItsFirstPhotograph() throws Exception {
+        server.close();
+        Path photos = temp.resolve("photos");
+        Path trip = photos.resolve("2023").resolve("Trip");
+        Files.createDirectories(trip);
+        Files.write(trip.resolve("a.jpg"), new byte[] {1});
+        Files.write(trip.resolve("b.jpg"), new byte[] {2});
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Photos", "path": %s, "type": "photos"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0},
+                  "photos": {"describe": false, "places": false, "labelAll": false, "turnByModel": false}
+                }
+                """.formatted(quoted(photos), quoted(state));
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+
+        HttpResponse<byte[]> album = artWhenRead("Photos/2023/Trip");
+        assertEquals(302, album.statusCode());
+        assertTrue(album.headers().firstValue("Location").orElseThrow()
+                .startsWith("/photo?path=" + encode("Photos/2023/Trip/a.jpg")));
+        assertEquals(302, artWhenRead("Photos/2023").statusCode(), "a year's folder shows its first album's");
+    }
+
     // -- progress --------------------------------------------------------------------
 
     private static final String EPISODE_PATH = "Video/Series/The Lamplighters/Season 01/The.Lamplighters.S01E01.mp4";
@@ -791,6 +854,16 @@ class TvServerTest {
         return folder.objectArray("entries").stream().map(entry -> entry.string("name").orElseThrow()).toList();
     }
 
+    /** A folder's artwork, asked again while the folders it looks in are still being read. */
+    private HttpResponse<byte[]> artWhenRead(String path) throws Exception {
+        HttpResponse<byte[]> response = get("/art?path=" + encode(path));
+        for (int i = 0; i < 100 && (response.statusCode() == 503
+                || response.headers().firstValue("Cache-Control").filter("no-store"::equals).isPresent()); i++) {
+            Thread.sleep(20);
+            response = get("/art?path=" + encode(path));
+        }
+        return response;
+    }
     private JsonObject progress(String path, double position, double duration) throws Exception {
         HttpResponse<byte[]> response = post("/api/progress",
                 "{\"path\":\"" + path + "\",\"position\":" + position + ",\"duration\":" + duration + "}");
