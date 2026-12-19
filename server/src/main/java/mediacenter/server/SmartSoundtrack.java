@@ -349,7 +349,8 @@ final class SmartSoundtrack {
      * the model has said what suits them; until then, while that is asked,
      * none and still choosing; all the tracks when nothing can be chosen.
      */
-    Choice choose(String slideshow, Path folder, List<String> tracks, Supplier<Photographs> photographs) {
+    Choice choose(String slideshow, Path folder, List<String> tracks, Supplier<Photographs> photographs,
+            int liveliest) {
         Asked asked;
         synchronized (this) {
             asked = slideshows.get(slideshow);
@@ -366,7 +367,10 @@ final class SmartSoundtrack {
             }
             return new Choice(tracks, Optional.empty(), false);
         }
-        Optional<Mood> mood = asked.mood().join();
+        // Slideshow music stays in the background: the model's wish is calmed to the liveliest allowed.
+        Optional<Mood> mood = asked.mood().join().map(wanted -> wanted.energy() <= liveliest ? wanted
+                : new Mood(wanted.moods(), liveliest, wanted.genres(), wanted.decade(), wanted.language(),
+                        wanted.occasions()));
         if (mood.isEmpty()) {
             return new Choice(tracks, Optional.empty(), false);
         }

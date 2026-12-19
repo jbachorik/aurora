@@ -58,6 +58,10 @@
                   help: 'From LRCLIB, timed to the music where it has them; kept on this computer.' },
                 { key: 'smartSoundtrack', type: 'bool', label: 'Choose slideshow music to suit the photographs',
                   help: 'Ollama\'s model labels the music once, then picks what fits each slideshow.' },
+                { key: 'slideshowEnergy', type: 'number', label: 'Slideshow music: liveliest track (1–5)',
+                  help: '1 is very quiet, 5 loud and fast, as the model labelled each track. 2 keeps it soft.' },
+                { key: 'slideshowSkip', type: 'list', label: 'Slideshow music: never play', item: 'artist or genre',
+                  help: 'An artist\'s folder name, or part of a genre (metal also skips heavy metal).' },
                 { key: 'artistInfo', type: 'bool', label: 'Look up artists on Wikipedia',
                   help: 'Shown beside an artist\'s folder, with facts Ollama\'s model picks out of the article.' }
             ] }

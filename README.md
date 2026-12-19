@@ -1141,6 +1141,18 @@ the first track's caption names the moods. If nothing suits, or the model
 takes more than 25 seconds, the whole folder plays shuffled as before. Both
 questions are counted in the model usage.
 
+Slideshow music stays soft, in the background. Only tracks no livelier than
+`music.slideshowEnergy` play (1, very quiet, to 5, loud and fast; 2 by
+default), by the liveliness the model gave the track itself, or else its
+album; tracks not labelled yet wait until they are. A slideshow whose
+photographs the model would give livelier music gets the calmest of what it
+asked for. `music.slideshowSkip` names artists and genres never played behind
+a slideshow: an artist by its folder name (`Artist`, or `Artist - Album`), a
+genre by any part of the genres its album was labelled with, so `metal` also
+skips heavy metal; by default metal, punk, hardcore and industrial. Should
+nothing be left soft enough, every track not skipped plays rather than none.
+Both are on the settings page, under Music.
+
 The television gets each photograph made for its screen: turned the right way
 up, no larger than the screen (4K at most), as a JPEG of a few hundred
 kilobytes, made when it is first asked for. The next two are made while one is

@@ -44,6 +44,8 @@ const FIELDS = {
         coverArt: { label: 'Look up covers for music folders without a picture', help: 'From Deezer\'s catalogue, by artist and album.' },
         lyrics: { label: 'Look up lyrics', help: 'From LRCLIB, timed to the music where it has them.' },
         smartSoundtrack: { label: 'Choose slideshow music to suit the photographs', help: 'Ollama\'s model labels the music once, then picks what fits each slideshow.' },
+        slideshowEnergy: { label: 'Slideshow music: liveliest track (1–5)', help: '1 is very quiet, 5 loud and fast, as the model labelled each track. 2 keeps it soft.' },
+        slideshowSkip: { label: 'Slideshow music: never play', help: 'Artists (their folder names) and genres, one per line; a genre matches any that contains it, so metal also skips heavy metal.' },
         artistInfo: { label: 'Look up artists on Wikipedia' },
         coverArtUrl: { label: 'Music catalogue' },
         lyricsUrl: { label: 'Lyrics service' },

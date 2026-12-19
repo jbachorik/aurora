@@ -134,7 +134,7 @@ class SmartSoundtrackTest {
         Instant until = Instant.now().plus(Duration.ofSeconds(10));
         do {
             choice = smart.choose("Photos/Garden", music, tracks,
-                    () -> new SmartSoundtrack.Photographs("Photos/Garden", 3, List.of(), List.of(), List.of()));
+                    () -> new SmartSoundtrack.Photographs("Photos/Garden", 3, List.of(), List.of(), List.of()), 5);
         } while (choice.choosing() && Instant.now().isBefore(until));
         assertEquals(List.of("Koop/Sons of Koop/01 - Koop Island Blues.mp3"), choice.tracks());
         assertEquals(Optional.of(new Mood(List.of("dreamy"), 2)), choice.mood());
