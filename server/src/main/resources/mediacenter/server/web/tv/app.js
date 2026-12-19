@@ -340,7 +340,9 @@
         });
         // A series goes on where it stopped: in its folder, and at the top of the root for each seen lately.
         var continuing = (folder.continues || []).map(function (series, i) {
-            return continueRow(series, '\u0000continue' + i, 'Continue ' + series.title);
+            var row = continueRow(series, '\u0000continue' + i, 'Continue ' + series.title);
+            row.removable = true;
+            return row;
         });
         if (folder['continue']) {
             continuing.push(continueRow(folder['continue'], '\u0000continue', 'Continue: ' + episodeName(folder['continue'].next)));
@@ -1177,7 +1179,23 @@
     /** Whether a row has a menu: videos, folders, and photographs and tracks, which can be labelled. */
     function hasMenu(entry) {
         return !!entry && (entry.type === 'video' || entry.type === 'dir' || entry.type === 'photo'
-            || entry.type === 'track');
+            || entry.type === 'track' || (entry.type === 'continue' && !!entry.removable));
+    }
+
+    /**
+     * Takes a series or a film out of Continue watching, until something of
+     * it is played again; what was watched, and where it stopped, stay.
+     */
+    function setAside(entry) {
+        fetch('/api/continue', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: entry.series || entry.next.path }) })
+            .then(function (response) { return response.json(); })
+            .then(function (answer) {
+                if (answer.error) { toast(answer.error); return; }
+                toast('Removed from Continue watching');
+                load(state.folder.path, true);
+            })
+            .catch(function () { toast('The server is not answering'); });
     }
 
     /** Asks for labels for a photograph, a track or a folder of either, showing those it has. */
@@ -1216,6 +1234,12 @@
         if (!hasMenu(entry)) { return; }
         var options = [];
         var labelled = state.folder.rootType === 'photos' || state.folder.rootType === 'music';
+        if (entry.type === 'continue') {
+            options.push({ label: entry.series ? 'Continue' : 'Play', run: activate });
+            options.push({ label: 'Remove from Continue watching', run: function () { setAside(entry); } });
+            ask(entry.title, options);
+            return;
+        }
         if (entry.type === 'photo' || entry.type === 'track') {
             options.push({ label: entry.type === 'photo' ? 'Show' : 'Play', run: activate });
             options.push({ label: 'Labels…', run: function () { editLabels(entry); } });

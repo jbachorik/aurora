@@ -185,6 +185,7 @@ public final class TvServer implements AutoCloseable {
     private final MusicPlaylist playlists;
     private final MoodTopics topics;
     private final ManualLabels manualLabels;
+    private final SetAside setAside;
     private final MusicMix mixes;
     private final TrackTempo tempos;
     private final TempoPass tempoPass;
@@ -265,6 +266,7 @@ public final class TvServer implements AutoCloseable {
                 () -> tools.flatMap(ConversionTools::ffmpeg));
         this.labeller = labeller(settings);
         this.manualLabels = new ManualLabels(settings.stateDirectory());
+        this.setAside = new SetAside(settings.stateDirectory());
         photos.knownBy(this::knownOutside);
         this.photoSearch = new PhotoSearch(textModel(settings).map(model -> (prompt, subject) ->
                 model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)), this::photoLabels, ZoneId.systemDefault());
@@ -1724,6 +1726,29 @@ public final class TvServer implements AutoCloseable {
         return library.resolve(relative);
     }
 
+    /**
+     * Takes a row out of Continue watching: {@code {"path": …}}, a series'
+     * folder or a film, as the row's {@code series}, or else its
+     * {@code next}, names it. It comes back once something of it is played.
+     */
+    private void setAside(HttpExchange exchange) throws IOException {
+        JsonObject request;
+        try {
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+            request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("Send {\"path\": the series or the film}"));
+            return;
+        }
+        Optional<Location> location = request.string("path").flatMap(library::resolve);
+        if (location.isEmpty() || location.get().root() || !Files.exists(location.get().path())) {
+            respondJson(exchange, 404, error("There is no such series or film"));
+            return;
+        }
+        setAside.add(location.get().path(), Instant.now());
+        respondJson(exchange, 200, new JsonObject(Map.of()));
+    }
+
     /** A row to go on watching, and when what it goes on with was last seen. */
     private record Continued(JsonObject row, Instant seen) {
     }
@@ -1753,6 +1778,9 @@ public final class TvServer implements AutoCloseable {
         }
         List<Continued> rows = new ArrayList<>();
         for (Map.Entry<Path, Instant> each : series.entrySet()) {
+            if (setAside.hides(each.getKey(), each.getValue())) {
+                continue;
+            }
             Optional<Location> folder = folderAt(location, root, each.getKey());
             if (folder.isEmpty()) {
                 continue;
@@ -1783,6 +1811,7 @@ public final class TvServer implements AutoCloseable {
                 break;
             }
             if (!path.startsWith(root.path()) || path.equals(root.path()) || seen.watched().contains(path)
+                    || setAside.hides(path, played.getValue())
                     || viewing.resume(path).filter(point -> point.positionSeconds() >= WORTH_RESUMING_SECONDS)
                             .isEmpty()) {
                 continue;
@@ -1826,8 +1855,12 @@ public final class TvServer implements AutoCloseable {
      * the other roots of videos, the last seen first.
      */
     private void handleContinue(HttpExchange exchange) throws IOException {
+        if (exchange.getRequestMethod().equals("POST")) {
+            setAside(exchange);
+            return;
+        }
         if (!isRead(exchange)) {
-            respondJson(exchange, 405, error("Use GET"));
+            respondJson(exchange, 405, error("Use GET, or POST to take a row out"));
             return;
         }
         ViewingState.Seen seen = viewing.seen();

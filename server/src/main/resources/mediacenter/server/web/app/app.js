@@ -228,11 +228,14 @@ function drawFolder(folder, path) {
     view.appendChild(head);
     if (folder.overview) { view.appendChild(element('p', 'folder-about', folder.overview)); }
     if (!path && folder.continues && folder.continues.length) {
-        view.appendChild(element('h2', null, 'Continue watching'));
+        const heading = element('h2', null, 'Continue watching');
         const cards = element('div', 'grid');
-        folder.continues.forEach((item) => cards.appendChild(continueCard(item, folder)));
-        view.appendChild(cards);
-        view.appendChild(element('h2', null, 'Library'));
+        const library = element('h2', null, 'Library');
+        folder.continues.forEach((item) => cards.appendChild(continueCard(item, folder, () => {
+            // The last one gone, the library needs no heading of its own either.
+            if (!cards.children.length) { heading.remove(); cards.remove(); library.remove(); }
+        })));
+        view.append(heading, cards, library);
     }
     if (folder.error) { view.appendChild(element('p', 'error-text', folder.error)); }
 
@@ -357,7 +360,7 @@ function entryCard(entry, folder) {
 }
 
 /** A series to go on with, at its next episode, or a film stopped part-way: the video's own card. */
-function continueCard(item, folder) {
+function continueCard(item, folder, gone) {
     const video = item.next;
     const card = entryCard(video, folder);
     card.querySelector('.label').textContent = item.title;
@@ -367,7 +370,27 @@ function continueCard(item, folder) {
         ? ['Next: ' + [episodeLine(video), video.title || video.name].filter(Boolean).join(' · '),
             resumed ? 'from ' + clock(video.resume.position) : ''].filter(Boolean).join(', ')
         : 'Resume from ' + clock(resumed ? video.resume.position : 0);
-    return card;
+    // Taking it out lasts until something of it is played again; its marks and resume point stay.
+    const holder = element('div', 'continue-item');
+    const remove = element('button', 'set-aside', '✕');
+    remove.type = 'button';
+    remove.title = 'Remove from Continue watching';
+    remove.setAttribute('aria-label', 'Remove ' + item.title + ' from Continue watching');
+    remove.addEventListener('click', async () => {
+        remove.disabled = true;
+        try {
+            await postJson('/api/continue', { path: item.series || video.path });
+            const cached = folders.get('');
+            if (cached && cached.continues) { cached.continues = cached.continues.filter((each) => each !== item); }
+            holder.remove();
+            gone();
+        } catch (error) {
+            remove.disabled = false;
+            remove.title = 'Could not remove it: ' + error.message;
+        }
+    });
+    holder.append(card, remove);
+    return holder;
 }
 
 function entryRow(entry, folder) {

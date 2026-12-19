@@ -762,7 +762,23 @@ class TvServerTest {
         assertEquals(new JsonString("Shows/The Lamplighters"), rows.getFirst().get("series").orElseThrow());
         assertTrue(rows.get(1).get("series").isEmpty(), "a film has no series to go on through");
         assertEquals(new JsonNumber(600), resumeOf(member(rows.get(1), "next")).get("position").orElseThrow());
-        assertEquals(405, post("/api/continue", "{}").statusCode());
+        assertEquals(404, post("/api/continue", "{}").statusCode());
+
+        // Taken out, each stays out, after a restart too, until something of it is played again.
+        assertEquals(200, post("/api/continue", "{\"path\": \"Shows/The Lamplighters\"}").statusCode());
+        assertEquals(200, post("/api/continue", "{\"path\": \"Films/Heat (1995)/Heat.1995.mp4\"}").statusCode());
+        assertEquals(List.of(), continueWatching());
+        assertEquals(List.of(), continuesAtTheTop());
+        server.close();
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+        assertEquals(List.of(), continueWatching());
+        assertEquals(new JsonNumber(600), resumeOf(entry(listWhenChecked("Films/Heat (1995)"), "Heat.1995.mp4"))
+                .get("position").orElseThrow(), "where it stopped is kept");
+        Thread.sleep(5);
+        progress(episodePath, 400, 1320);
+        assertEquals(List.of(new JsonString(episodePath)),
+                continueWatching().stream().map(TvServerTest::nextOf).toList());
     }
 
     /** Continue watching, once every folder it needs is read. */
