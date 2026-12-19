@@ -28,7 +28,8 @@
         'bar-fill', 'overlay-time', 'controls', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
         'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
-        'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics'].forEach(function (id) {
+        'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics',
+        'mv-drift-title', 'mv-drift-where'].forEach(function (id) {
         el[id] = document.getElementById(id);
     });
 
@@ -2187,6 +2188,7 @@
         el['now-title'].textContent = track.title;
         if (track.live) {
             el['now-where'].textContent = track.now ? '♪  ' + track.now : 'Radio';
+            driftText(track);
             if (el['now-art'].dataset.art !== track.art) { showArt(el['now-art'], track.art); }
             nowTime();
             if (wasHidden) { setTimeout(updateScrollers, 0); }
@@ -2240,10 +2242,13 @@
         el['music-view'].hidden = false;
         openLayer();
         showMusicView();
+        wakeMusicView();
     }
 
     function closeMusicView() {
         state.musicView = false;
+        clearTimeout(dimTimer);
+        el['music-view'].classList.remove('dimmed');
         el['music-view'].hidden = true;
         keepAwake(false);
         releaseLayer();
@@ -2253,6 +2258,7 @@
         var track = music.tracks[music.index];
         showArt(el['mv-art'], track.art);
         el['mv-title'].textContent = track.title;
+        driftText(track);
         if (track.live) {
             el['mv-where'].textContent = track.line || 'Radio';
             // No words to follow: what the station says it plays, large, in their place.
@@ -2356,7 +2362,50 @@
         }
     }
 
+    // -- now playing, dimmed ------------------------------------------------------------
+
+    var DIM_AFTER_MS = 10000;
+    var DIMMER_STORE = 'aurora.tv.musicDimmer';
+    var dimTimer = null;
+
+    /** Whether the screen dims while music plays: on unless turned off with Up, remembered on this television. */
+    function dimmerOn() {
+        try { return localStorage.getItem(DIMMER_STORE) !== 'off'; } catch (ignored) { return true; }
+    }
+
+    function musicViewDimmed() {
+        return el['music-view'].classList.contains('dimmed');
+    }
+
+    /** Full light now, and dimmed again after a while without a key, when the dimmer is on. */
+    function wakeMusicView() {
+        el['music-view'].classList.remove('dimmed');
+        clearTimeout(dimTimer);
+        if (!state.musicView || !dimmerOn()) { return; }
+        dimTimer = setTimeout(function () {
+            if (state.musicView) { el['music-view'].classList.add('dimmed'); }
+        }, DIM_AFTER_MS);
+    }
+
+    function toggleDimmer() {
+        var on = !dimmerOn();
+        try { localStorage.setItem(DIMMER_STORE, on ? 'on' : 'off'); } catch (ignored) { /* kept for this visit only */ }
+        toast(on ? 'The screen dims while music plays' : 'The screen stays lit while music plays');
+        wakeMusicView();
+    }
+
+    /** What drifts about the dimmed screen: the title, and what a station says it plays or where the track is. */
+    function driftText(track) {
+        el['mv-drift-title'].textContent = track.title;
+        el['mv-drift-where'].textContent = track.live
+            ? (track.now ? '♪  ' + track.now : track.line || 'Radio')
+            : track.folder.split('/').slice(1).join('  ›  ');
+    }
+
     function musicViewKey(code) {
+        // A key on the dimmed screen only brings the light back: OK does not pause, Back does not close.
+        if (musicViewDimmed()) { wakeMusicView(); return; }
+        wakeMusicView();
         switch (code) {
             case KEY.ENTER: case KEY.SPACE: case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
                 musicToggle();
@@ -2364,8 +2413,9 @@
                 break;
             case KEY.RIGHT: case KEY.FAST_FORWARD: musicStep(1, false); break;
             case KEY.LEFT: case KEY.REWIND: musicStep(-1, false); break;
-            case KEY.UP: el['mv-lyrics'].scrollTop -= el['mv-lyrics'].clientHeight / 3; break;
-            case KEY.DOWN: el['mv-lyrics'].scrollTop += el['mv-lyrics'].clientHeight / 3; break;
+            case KEY.UP: toggleDimmer(); break;
+            case KEY.CHANNEL_UP: el['mv-lyrics'].scrollTop -= el['mv-lyrics'].clientHeight / 3; break;
+            case KEY.DOWN: case KEY.CHANNEL_DOWN: el['mv-lyrics'].scrollTop += el['mv-lyrics'].clientHeight / 3; break;
             case KEY.STOP: stopLibraryMusic(); break;
             default: if (isBack(code)) { closeMusicView(); }
         }
@@ -3974,6 +4024,12 @@
         if (state.searching) { searchKey(event); return; }
         var code = event.keyCode;
         var handled = Object.keys(KEY).some(function (name) { return KEY[name] === code; });
+        if (state.musicView && !state.dialog && !state.playing && !state.viewing && musicViewDimmed()) {
+            // Any key at all, the page's own or not, brings the dimmed screen back, and does nothing else.
+            event.preventDefault();
+            wakeMusicView();
+            return;
+        }
         if (!handled) { return; }
         if (!isBack(code)) { fullScreen(); }
         // Back must never leave the page: at the top of the library it does nothing.
