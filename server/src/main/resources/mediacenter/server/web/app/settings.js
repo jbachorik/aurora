@@ -80,7 +80,8 @@ const FIELDS = {
         jevApiKey: { label: 'Jev API key', help: 'A second opinion, asked only when a title cannot be settled otherwise.' },
         jevModel: { label: 'Jev model' },
         jevEndpoint: { label: 'Jev address' },
-        jevPricePerMillionTokens: { label: 'Jev price per million tokens ($)' }
+        jevPricePerMillionTokens: { label: 'Jev price per million tokens ($)' },
+        pickSearchUrl: { label: 'Look up today\'s pick at', help: 'An address with {title} where the title goes, e.g. https://example.com/search/{title}; {year} is the year. Empty for no Look it up.' }
     },
     server: {
         bindAddress: { label: 'Listen on', help: '0.0.0.0 is every network.' },

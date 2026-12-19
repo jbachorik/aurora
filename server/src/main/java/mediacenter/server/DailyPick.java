@@ -1,6 +1,7 @@
 package mediacenter.server;
 
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -462,6 +463,24 @@ final class DailyPick {
         } catch (IOException e) {
             LOG.log(Level.WARNING, e, () -> "Today's pick could not be kept in " + file);
         }
+    }
+
+    /**
+     * Where a title is looked up: {@code {title}} in the template is replaced
+     * by the title and {@code {year}} by its year (or nothing), URL-encoded.
+     * Nothing when no template is set.
+     */
+    static Optional<String> searchLink(String template, Recommendation title) {
+        if (template == null || template.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.of(template.strip()
+                .replace("{title}", encoded(title.title()))
+                .replace("{year}", title.year().map(String::valueOf).orElse("")));
+    }
+
+    private static String encoded(String text) {
+        return URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     /** A pick as the pages and the file have it. */

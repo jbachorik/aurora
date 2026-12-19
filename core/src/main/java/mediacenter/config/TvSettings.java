@@ -206,6 +206,9 @@ public record TvSettings(
      * @param ollamaPriceOnDefapiPerMillionTokens what a million of Ollama's
      *                    tokens would cost on DefAPI, for comparing; nothing
      *                    leaves the comparison out
+     * @param pickSearchUrl where a title of today's pick is looked up when
+     *                    asked to, with {@code {title}} (and {@code {year}})
+     *                    replaced by the title, URL-encoded; empty for none
      */
     public record Scraping(
             boolean enabled,
@@ -216,7 +219,12 @@ public record TvSettings(
             String ollamaVisionModel,
             double ollamaPricePerMillionTokens,
             double jevPricePerMillionTokens,
-            double ollamaPriceOnDefapiPerMillionTokens) {
+            double ollamaPriceOnDefapiPerMillionTokens,
+            String pickSearchUrl) {
+
+        public Scraping {
+            pickSearchUrl = pickSearchUrl == null ? "" : pickSearchUrl.strip();
+        }
 
         /** DefAPI's price for the decision model, in US dollars. */
         public static final double DEFAULT_JEV_PRICE_PER_MILLION_TOKENS = 0.084;
@@ -501,7 +509,8 @@ public record TvSettings(
                 number(scraperSection, "ollamaPricePerMillionTokens").filter(value -> value >= 0).orElse(0.0),
                 number(scraperSection, "jevPricePerMillionTokens").filter(value -> value >= 0)
                         .orElse(Scraping.DEFAULT_JEV_PRICE_PER_MILLION_TOKENS),
-                number(scraperSection, "ollamaPriceOnDefapiPerMillionTokens").filter(value -> value >= 0).orElse(0.0));
+                number(scraperSection, "ollamaPriceOnDefapiPerMillionTokens").filter(value -> value >= 0).orElse(0.0),
+                scraperSection.nonBlankString("pickSearchUrl").orElse(""));
         return new TvSettings(
                 roots,
                 new LinkedHashSet<>(strings(document, "hiddenFolderNames")),
@@ -614,6 +623,7 @@ public record TvSettings(
         scraperMembers.put("jevPricePerMillionTokens", new JsonNumber(scraping.jevPricePerMillionTokens()));
         scraperMembers.put("ollamaPriceOnDefapiPerMillionTokens",
                 new JsonNumber(scraping.ollamaPriceOnDefapiPerMillionTokens()));
+        scraperMembers.put("pickSearchUrl", new JsonString(scraping.pickSearchUrl()));
         document.put("scraper", new JsonObject(scraperMembers));
 
         Map<String, JsonValue> conversionMembers = new LinkedHashMap<>();

@@ -1230,6 +1230,27 @@
     }
 
     /**
+     * Opens a page in the television's own browser, Aurora staying where it
+     * was behind it; in an ordinary browser, in a new tab. The Aurora app
+     * needs the application.launch privilege for the first.
+     */
+    function openOutside(url) {
+        if (window.tizen && tizen.application && window.tizen.ApplicationControl) {
+            var control = new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/view', url);
+            var failed = function () { toast('The television\'s browser would not open'); };
+            try {
+                tizen.application.launchAppControl(control, 'org.tizen.browser', null, function () {
+                    try { tizen.application.launchAppControl(control, null, null, failed); } catch (e) { failed(); }
+                });
+            } catch (error) {
+                toast('Aurora may not open the browser: install the newest Aurora app on the television');
+            }
+            return;
+        }
+        if (!window.open(url, '_blank')) { toast('The browser would not open a new window'); }
+    }
+
+    /**
      * Turns a pick down for good: another takes its place, and what led to
      * it counts for less in the days' picks to come.
      */
@@ -1306,6 +1327,9 @@
             return;
         }
         if (entry.type === 'pick') {
+            if (entry.search) {
+                options.push({ label: 'Look it up', run: function () { openOutside(entry.search); } });
+            }
             options.push({ label: 'Not for me', run: function () { turnDown(entry); } });
             ask(shownName(entry), options);
             return;

@@ -5,7 +5,7 @@
   OK, Back and media keys all reach the page. Built by build.ps1 beside it.
 -->
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-        id="http://aurora.local/tv" version="1.0.0" viewmodes="maximized">
+        id="http://aurora.local/tv" version="1.1.0" viewmodes="maximized">
     <tizen:application id="AurTvApp01.Aurora" package="AurTvApp01" required_version="6.0"/>
     <tizen:profile name="tv"/>
     <name>Aurora</name>
@@ -18,6 +18,9 @@
     <tizen:content-security-policy>default-src 'self' http: https:; script-src 'self' http: https:; style-src 'self' 'unsafe-inline' http: https:; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; connect-src 'self' http: https:; frame-src http: https:</tizen:content-security-policy>
     <tizen:privilege name="http://tizen.org/privilege/internet"/>
     <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <!-- Opening a page, such as a search for one of today's pick, in the
+         television's own browser. -->
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
     <!-- The television's own address, to look for the server on its network. -->
     <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
     <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable"
