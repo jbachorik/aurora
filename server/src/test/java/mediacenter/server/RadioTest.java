@@ -125,9 +125,10 @@ class RadioTest {
         assertEquals(new JsonString("Music/:radio"), first.get("path").orElseThrow());
         JsonObject radio = list("Music/:radio");
         assertEquals(List.of(), ids(radio));
-        assertEquals(List.of("Music/:radio/:popular"), radio.objectArray("entries").stream()
+        assertEquals(List.of("Music/:radio/:favorites", "Music/:radio/:popular"), radio.objectArray("entries").stream()
                 .map(entry -> entry.string("path").orElseThrow()).toList(),
-                "with no albums labelled, only the popular stations are listed ready-made");
+                "Favorites, empty, and with no albums labelled only the popular stations ready-made");
+        assertEquals(List.of(), ids(list("Music/:radio/:favorites")));
         assertEquals(List.of("jazz-1", "jazz-pls"), ids(list("Music/:radio/:popular")));
 
         JsonObject found = list("Music/:radio/:find:jazz");
@@ -139,11 +140,13 @@ class RadioTest {
         assertEquals(200, post("/api/radio", "{\"keep\": \"jazz-pls\"}").statusCode());
         assertEquals(200, post("/api/radio", "{\"keep\": \"jazz-1\"}").statusCode());
         assertEquals(404, post("/api/radio", "{\"keep\": \"never-found\"}").statusCode());
-        assertEquals(List.of("jazz-pls", "jazz-1"), ids(list("Music/:radio")), "in the order they were kept");
-        assertTrue(list("Music/:radio").objectArray("entries").getFirst().booleanValue("kept", false));
+        assertEquals(List.of("jazz-pls", "jazz-1"), ids(list("Music/:radio/:favorites")), "in the order they were kept");
+        assertTrue(list("Music/:radio/:favorites").objectArray("entries").getFirst().booleanValue("kept", false));
+        assertEquals(List.of(), ids(list("Music/:radio")), "kept in Favorites, not loose in Radio");
+        assertEquals(new JsonString("Music/:radio"), list("Music/:radio/:favorites").get("parent").orElseThrow());
 
         assertEquals(200, post("/api/radio", "{\"drop\": \"jazz-pls\"}").statusCode());
-        assertEquals(List.of("jazz-1"), ids(list("Music/:radio")));
+        assertEquals(List.of("jazz-1"), ids(list("Music/:radio/:favorites")));
         assertEquals(1, Json.parseObject(Files.readString(temp.resolve("state").resolve(RadioStations.FILE)))
                 .objectArray("stations").size(), "kept in the state folder");
     }

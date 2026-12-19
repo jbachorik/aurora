@@ -1503,6 +1503,8 @@ public final class TvServer implements AutoCloseable {
     static final String RADIO = ":radio";
     /** Inside it, the folder of the stations found for some words: ":find:" and the words. */
     static final String FIND = ":find:";
+    /** Inside it, the folder of the stations kept, always there and first. */
+    static final String FAVORITES = ":favorites";
     /** Inside it, the ready-made lists: the stations listened to most, and those of a genre or a language. */
     static final String POPULAR = ":popular";
     static final String GENRE = ":genre:";
@@ -1523,7 +1525,8 @@ public final class TvServer implements AutoCloseable {
     }
 
     /**
-     * The radio stations kept and the ready-made lists; past {@link #FIND},
+     * The folder of the stations kept and the ready-made lists; past
+     * {@link #FAVORITES}, the stations kept, in the order they were; past {@link #FIND},
      * those the directory finds for the words; past {@link #POPULAR},
      * {@link #GENRE} or {@link #LANGUAGE}, the stations of that list. A root
      * that is not of music has none.
@@ -1544,7 +1547,11 @@ public final class TvServer implements AutoCloseable {
             body.put("path", new JsonString(radioPath));
             body.put("name", new JsonString("Radio"));
             body.put("parent", new JsonString(root.relative()));
-            List<JsonValue> entries = new ArrayList<>(stations.kept().stream().<JsonValue>map(this::stationRow).toList());
+            List<JsonValue> entries = new ArrayList<>();
+            int kept = stations.kept().size();
+            entries.add(shelfRow(radioPath, FAVORITES, "Favorites", kept == 0
+                    ? "The stations you keep: Down in Now playing, or a station's menu"
+                    : kept + (kept == 1 ? " station" : " stations") + " you kept"));
             entries.add(shelfRow(radioPath, POPULAR, "Popular", "The stations listened to most"));
             for (RadioShelves.Shelf shelf : radioShelves()) {
                 boolean genre = shelf.kind().equals(RadioShelves.GENRE);
@@ -1556,6 +1563,13 @@ public final class TvServer implements AutoCloseable {
             return Optional.of(new JsonObject(body));
         }
         String list = rest.substring(1);
+        if (list.equals(FAVORITES)) {
+            body.put("name", new JsonString("Favorites"));
+            body.put("path", new JsonString(radioPath + "/" + FAVORITES));
+            body.put("parent", new JsonString(radioPath));
+            body.put("entries", new JsonArray(stations.kept().stream().<JsonValue>map(this::stationRow).toList()));
+            return Optional.of(new JsonObject(body));
+        }
         Optional<List<RadioStation>> found;
         // Found words that start with "like" are music to be like.
         if (list.startsWith(FIND) && list.substring(FIND.length()).strip().toLowerCase(Locale.ROOT).startsWith("like ")) {
