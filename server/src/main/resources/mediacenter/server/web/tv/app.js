@@ -24,7 +24,7 @@
 
     var el = {};
     ['title', 'crumbs', 'gear', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
-        'dialog-title', 'dialog-options', 'player', 'video', 'widened', 'widened-subtitles', 'overlay', 'overlay-title',
+        'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
         'bar-fill', 'overlay-time', 'controls', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
         'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
@@ -2994,7 +2994,6 @@
         state.lastEntry = state.playing;
         state.playing = null;
         freshRecovery(0);
-        if (widen.on) { stopWidening(); }
         el.overlay.classList.remove('paused');
         video.pause();
         video.removeAttribute('src');
@@ -3039,7 +3038,7 @@
     function shownSubtitle() {
         var tracks = video.textTracks;
         for (var i = 0; tracks && i < tracks.length; i++) {
-            if (tracks[i].mode !== 'disabled') { return i; }
+            if (tracks[i].mode === 'showing') { return i; }
         }
         return -1;
     }
@@ -3251,225 +3250,6 @@
         toast('The television could not play "' + title + '"');
     });
 
-    // -- widening a narrow picture ---------------------------------------------------
-    //
-    // A 4:3 picture can fill a 16:9 screen without fat faces: the middle keeps
-    // nearly its shape and the sides stretch more the further out they are.
-    // Across the screen from −1 to 1, the picture is read at k·x + (1 − k)·x³:
-    // k = (screen's width over the picture's) / CENTRE_STRETCH sets the middle,
-    // and the cube gives the edges what the middle does not take. Kept exactly
-    // 1:1, the middle would leave the edges stretched fourfold.
-    // WebGL draws each frame so. Where the television has no WebGL, or will not
-    // hand it the video, the picture stays as made. The choice is kept, and
-    // every narrow picture after it is widened too.
-    //
-    // A television may play a video on a plane of its own, outside the page:
-    // the drawing then gets black frames, or none. So the drawing covers the
-    // video only once a frame it drew shows something; a frame callback that
-    // never comes gives way to drawing with the screen; and frames that stay
-    // black leave the picture as made.
-
-    var WIDEN_KEY = 'aurora.widen';
-    var NARROWER_THAN_THE_SCREEN = 0.9;
-    var CENTRE_STRETCH = 1.1;
-    var STEEPEST_CENTRE = 1.45;  // past 1.5 the edges would fold back
-    var WIDEST_DRAWING = 1920;
-    var WIDEN_LOG_EVERY_MILLIS = 60000;
-    var FRAME_CALLBACK_GRACE_MILLIS = 1000;
-    var BLACK_FOR_LONGEST_MILLIS = 10000;
-    var widen = { wanted: readWidenChoice(), on: false, failed: false, waiting: false, gl: null, k: null, frames: 0, since: 0,
-        shown: false, started: 0, blackFor: 0, ticket: 0, noFrameCallback: false };
-
-    function readWidenChoice() {
-        try { return localStorage.getItem(WIDEN_KEY) === '1'; } catch (ignored) { return false; }
-    }
-
-    function screenAspect() {
-        var box = el.player.getBoundingClientRect();
-        return box.width > 0 && box.height > 0 ? box.width / box.height : 16 / 9;
-    }
-
-    function pictureAspect() {
-        return video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : 0;
-    }
-
-    function widenable() {
-        var picture = pictureAspect();
-        return !widen.failed && picture > 0 && picture < screenAspect() * NARROWER_THAN_THE_SCREEN;
-    }
-
-    function toggleWiden() {
-        widen.wanted = !widen.wanted;
-        try { localStorage.setItem(WIDEN_KEY, widen.wanted ? '1' : '0'); } catch (ignored) { }
-        applyWiden();
-        renderControls();
-    }
-
-    /** Widens the picture or puts it back, as chosen and as the picture allows. */
-    function applyWiden() {
-        var should = !!state.playing && widen.wanted && widenable();
-        if (should && !widen.on) { startWidening(); } else if (!should && widen.on) { stopWidening(); }
-    }
-
-    function cannotWiden(why) {
-        widen.failed = true;
-        if (widen.on) { stopWidening(); }
-        toast('This television cannot widen the picture');
-        tvLog('widen: ' + why);
-    }
-
-    function startWidening() {
-        if (!widen.gl && !setUpWidening()) { cannotWiden('no WebGL'); return; }
-        widen.on = true;
-        // Laid out to be drawn on, and unseen until a frame it drew shows something.
-        widen.shown = false;
-        el.widened.style.visibility = 'hidden';
-        el.widened.hidden = false;
-        widen.blackFor = 0;
-        widen.frames = 0;
-        widen.since = widen.started = Date.now();
-        tvLog('widen: on, ' + video.videoWidth + 'x' + video.videoHeight + ', frame callbacks: '
-            + (video.requestVideoFrameCallback && !widen.noFrameCallback ? 'yes' : 'no'));
-        drawWidened();
-    }
-
-    function stopWidening() {
-        widen.on = false;
-        widen.waiting = false;
-        widen.ticket++;
-        el.widened.hidden = true;
-        el.widened.style.visibility = '';
-        widen.shown = false;
-        showSubtitles(shownSubtitle());
-    }
-
-    function setUpWidening() {
-        var gl = null;
-        var opaque = { alpha: false };
-        try { gl = el.widened.getContext('webgl', opaque) || el.widened.getContext('experimental-webgl', opaque); } catch (ignored) { }
-        if (!gl) { return false; }
-        var program = gl.createProgram();
-        [[gl.VERTEX_SHADER,
-            'attribute vec2 corner; varying vec2 at;'
-            + 'void main() { at = corner; gl_Position = vec4(corner, 0.0, 1.0); }'],
-         [gl.FRAGMENT_SHADER,
-            'precision mediump float; uniform sampler2D picture; uniform float k; varying vec2 at;'
-            + 'void main() { float x = k * at.x + (1.0 - k) * at.x * at.x * at.x;'
-            + ' gl_FragColor = texture2D(picture, vec2(0.5 + 0.5 * x, 0.5 - 0.5 * at.y)); }']].forEach(function (part) {
-            var shader = gl.createShader(part[0]);
-            gl.shaderSource(shader, part[1]);
-            gl.compileShader(shader);
-            gl.attachShader(program, shader);
-        });
-        gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { return false; }
-        gl.useProgram(program);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-        var corner = gl.getAttribLocation(program, 'corner');
-        gl.enableVertexAttribArray(corner);
-        gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
-        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-        // A video's sides are no powers of two: no mipmaps, no repeating.
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        widen.gl = gl;
-        widen.k = gl.getUniformLocation(program, 'k');
-        return true;
-    }
-
-    /** Draws the frame shown now, and keeps drawing while the video plays. */
-    function drawWidened() {
-        if (!widen.on) { return; }
-        drawWidenedFrame();
-        var now = Date.now();
-        if (now - widen.since >= WIDEN_LOG_EVERY_MILLIS) {
-            tvLog('widen: ' + Math.round(widen.frames * 1000 / (now - widen.since)) + ' frames a second');
-            widen.frames = 0;
-            widen.since = now;
-        }
-        if (widen.on && !widen.waiting) {
-            widen.waiting = true;
-            var ticket = ++widen.ticket;
-            var again = function () {
-                if (ticket !== widen.ticket) { return; }   // given up on, or stopped
-                widen.waiting = false;
-                drawWidened();
-            };
-            if (video.requestVideoFrameCallback && !widen.noFrameCallback) {
-                video.requestVideoFrameCallback(again);
-                // A video the page never sees has no frames to tell of: the screen's own pace takes over.
-                setTimeout(function () {
-                    if (ticket === widen.ticket && widen.waiting && !video.paused && video.readyState >= 2) {
-                        widen.noFrameCallback = true;
-                        tvLog('widen: no frame callbacks while playing; drawing with the screen');
-                        widen.ticket++;
-                        widen.waiting = false;
-                        drawWidened();
-                    }
-                }, FRAME_CALLBACK_GRACE_MILLIS);
-            } else {
-                requestAnimationFrame(again);
-            }
-        }
-    }
-
-    /**
-     * Whether the frame just drawn shows anything: a few points across its
-     * middle, read while the drawing is still there.
-     */
-    function drawnSomething(gl, width, height) {
-        var pixel = new Uint8Array(4);
-        for (var i = 1; i <= 5; i++) {
-            gl.readPixels(Math.floor(width * i / 6), Math.floor(height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-            if (pixel[0] + pixel[1] + pixel[2] > 24) { return true; }
-        }
-        return false;
-    }
-
-    /** Covers the video with the drawing once it shows something; gives up on frames that stay black. */
-    function revealWhenDrawn(gl, width, height) {
-        if (widen.shown) { return; }
-        if (drawnSomething(gl, width, height)) {
-            widen.shown = true;
-            el.widened.style.visibility = '';
-            showSubtitles(shownSubtitle());
-            tvLog('widen: drawing shown after ' + (Date.now() - widen.started) + ' ms');
-            return;
-        }
-        if (!video.paused) { widen.blackFor = Date.now() - widen.started; }
-        if (widen.blackFor >= BLACK_FOR_LONGEST_MILLIS) {
-            cannotWiden('the frames it is handed are black, ' + (gl.getParameter(gl.RENDERER) || 'unknown renderer'));
-        }
-    }
-
-    function drawWidenedFrame() {
-        var gl = widen.gl;
-        var canvas = el.widened;
-        var width = Math.min(WIDEST_DRAWING, Math.round(canvas.clientWidth * (window.devicePixelRatio || 1)));
-        var height = Math.round(width * canvas.clientHeight / Math.max(1, canvas.clientWidth));
-        if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-        if (video.readyState >= 2 && width > 0 && height > 0) {
-            try {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
-            } catch (e) {
-                cannotWiden(String(e));
-                return;
-            }
-            gl.viewport(0, 0, width, height);
-            gl.uniform1f(widen.k, Math.max(1, Math.min(STEEPEST_CENTRE, (width / height) / pictureAspect() / CENTRE_STRETCH)));
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-            widen.frames++;
-            revealWhenDrawn(gl, width, height);
-        }
-    }
-
-    video.addEventListener('loadedmetadata', applyWiden);
-    // Paused, a video has no new frames to tell of: what a seek shows is drawn here.
-    video.addEventListener('seeked', function () { if (widen.on) { drawWidenedFrame(); } });
-
     // -- the paused player's controls ------------------------------------------------
 
     var CONTROL_RESUME = 2;
@@ -3494,9 +3274,6 @@
             var current = subtitles.filter(function (choice) { return choice.showing; })[0];
             controls.push({ label: 'Subtitles: ' + (current ? current.label : 'Off'), run: askSubtitles });
         }
-        if (widenable()) {
-            controls.push({ label: widen.on ? 'Picture: widened' : 'Picture: as made', run: toggleWiden });
-        }
         return controls;
     }
 
@@ -3509,7 +3286,6 @@
     /** Paused, the subtitles stand above the controls rather than under them. */
     var LIFTED_SUBTITLE_LINE = -6;
     function liftSubtitles(lifted) {
-        el['widened-subtitles'].classList.toggle('lifted', lifted);
         var tracks = video.textTracks;
         for (var i = 0; tracks && i < tracks.length; i++) {
             var cues = tracks[i].cues;
@@ -3627,35 +3403,16 @@
         return sources.length ? 0 : -1;
     }
 
-    /** The chosen track, drawn by the video, or by the page over a widened picture. */
     function showSubtitles(index) {
         var tracks = video.textTracks;
-        for (var i = 0; i < tracks.length; i++) {
-            tracks[i].mode = i === index ? (widen.on ? 'hidden' : 'showing') : 'disabled';
-            tracks[i].oncuechange = i === index ? showWidenedCues : null;
-        }
-        showWidenedCues();
-    }
-
-    function showWidenedCues() {
-        var box = el['widened-subtitles'];
-        while (box.firstChild) { box.removeChild(box.firstChild); }
-        var index = widen.on ? shownSubtitle() : -1;
-        var cues = index >= 0 ? video.textTracks[index].activeCues : null;
-        for (var i = 0; cues && i < cues.length; i++) {
-            var line = document.createElement('div');
-            line.className = 'cue';
-            if (cues[i].getCueAsHTML) { line.appendChild(cues[i].getCueAsHTML()); } else { line.textContent = cues[i].text; }
-            box.appendChild(line);
-        }
-        box.hidden = !box.firstChild;
+        for (var i = 0; i < tracks.length; i++) { tracks[i].mode = i === index ? 'showing' : 'disabled'; }
     }
 
     function subtitleChoices() {
         var tracks = video.textTracks;
         var choices = [];
         for (var i = 0; tracks && i < tracks.length; i++) {
-            choices.push({ label: tracks[i].label || 'Subtitles ' + (i + 1), index: i, showing: tracks[i].mode !== 'disabled' });
+            choices.push({ label: tracks[i].label || 'Subtitles ' + (i + 1), index: i, showing: tracks[i].mode === 'showing' });
         }
         return choices;
     }
