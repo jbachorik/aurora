@@ -515,7 +515,7 @@ function entryRow(entry, folder) {
 /** A step of a path inside the radio's folder, as it is called; any other step as it is. */
 function radioCrumb(part) {
     const named = (words) => words.charAt(0).toUpperCase() + words.slice(1);
-    return part === ':radio' ? 'Radio' : part === ':popular' ? 'Popular'
+    return part === ':radio' ? 'Radio' : part === ':favorites' ? 'Favorites' : part === ':popular' ? 'Popular'
         : part.startsWith(':find:') ? 'Found: ' + part.slice(':find:'.length)
         : part.startsWith(':like:') ? 'Like ' + part.slice(':like:'.length)
         : part.startsWith(':genre:') ? named(part.slice(':genre:'.length))

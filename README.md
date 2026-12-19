@@ -1115,7 +1115,7 @@ a page.
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 | `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
 | `GET /api/status` | what runs in the background: labelling, the music's passes, conversions, ffmpeg |
-| `GET /api/ls?path=<music root>/:radio` | the radio stations kept, then the ready-made lists; `…/:radio/:find:<words>` those the directory finds; `…/:radio/:popular`, `…/:radio/:genre:<genre>`, `…/:radio/:language:<language>` a list's stations; `…/:radio/:like:<names>` stations like artists or albums |
+| `GET /api/ls?path=<music root>/:radio` | Favorites, then the ready-made lists; `…/:radio/:favorites` the stations kept; `…/:radio/:find:<words>` those the directory finds; `…/:radio/:popular`, `…/:radio/:genre:<genre>`, `…/:radio/:language:<language>` a list's stations; `…/:radio/:like:<names>` stations like artists or albums |
 | `POST /api/radio` `{keep: id}` / `{drop: id}`, `GET /api/radio?playing=<id>` | keeps a station found or lets one go; what a station says it is playing |
 | `GET /radio/stream?id=…` | a station's sound, passed on as it comes, what it says it plays taken out |
 
@@ -1365,10 +1365,11 @@ A music root's top also has **Radio**: internet stations, found in
 can play are offered: MP3 or AAC, working when the directory last looked, not
 HLS. OK plays one and opens Now playing, where Down keeps it among your
 stations, or lets it go, as its menu does (`radio-stations.json` in the state
-folder); the arrows do nothing on a station. In the web app, Radio has a
+folder); the arrows do nothing on a station. The stations kept are in
+**Favorites**, always first in Radio, in the order they were kept. In the web app, Radio has a
 search box, and each station a ★ Keep or Remove.
 
-Nothing has to be kept or looked for: under your stations, Radio has
+Nothing has to be kept or looked for: after Favorites, Radio has
 ready-made lists. **Popular** is the stations listened to most. Then come
 the genres most of the music is in, up to twelve, and the languages it is
 sung in, up to six (not English, which nearly every station is in), each
