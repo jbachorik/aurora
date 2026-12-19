@@ -873,15 +873,6 @@ fails after it has played, the page says so and opens the video again where
 it had got to, after 1, 3, 5, 10, 20 and 30 seconds if need be, before it
 gives up. A video still converting is left to wait for its next part.
 
-An old 4:3 picture can fill the screen: paused, the player's row offers
-**Picture: as made** or **Picture: widened**. Widened, the middle of the
-picture keeps nearly its shape and the sides stretch more the further out
-they are, so faces stay faces. The choice is kept for every narrow video
-after it. The television draws this with WebGL; one that cannot says so and
-shows the picture as made. The widened picture covers the video only once it
-is seen to show something; a television that hands the drawing only black
-frames keeps the picture as made after ten seconds, and never goes dark.
-
 The same address on a tablet, a phone or a computer opens the **web app**,
 made for touch and a mouse: the library as posters or a list, a video's page
 with Resume, Play and Mark as watched, playing in the browser with the next
@@ -908,7 +899,8 @@ of films below a `movies` root, a trilogy's say, the films (and, apart from
 them, the folders) are in the order they came out where every one has its year
 from TMDB; a root's own list stays by name. In a folder of episodes, and
 anywhere in a root of the kind `tv`, the next video follows the one that ends:
-"Up next" counts ten seconds, OK starts it at once and Back stops. When a
+in its last five seconds a small "Up next" in a corner names it, and Back
+then stops instead. When a
 season's folder is done, the next folder beside it carries on from its first
 episode, where its name reads as a season ("Season 2", `S02`, "2. řada",
 "Staffel 3", or just "2"), and "Up next" names it; a folder of extras after the
