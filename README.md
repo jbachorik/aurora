@@ -955,6 +955,9 @@ plays on from where it stopped; finished, the first episode after it not yet
 watched plays, and the rest of the series follows. A series seen long ago,
 gone from the history of the last 60 viewings, goes on after its last episode
 marked watched. A series not begun, or watched to its end, offers none.
+A series is the folder that holds its episodes, or the folder above when that
+one is a season among seasons, however deep: in a folder of cartoons, "The
+Simpsons" is the series, not the folder of cartoons, which offers no Continue.
 
 The top of the library starts with **Continue watching**, on the television
 and in the web app: those same series from every root of the kind `tv`, and

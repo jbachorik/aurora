@@ -34,6 +34,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -1661,10 +1662,66 @@ public final class TvServer implements AutoCloseable {
             }
             return;
         }
-        String[] names = location.relative().split("/");
-        library.resolve(names[0] + "/" + names[1])
+        Optional<MediaRoot> root = library.rootOf(location.relative());
+        if (root.isEmpty()) {
+            return;
+        }
+        // In a series, or a season of one, the series' own row; none in a folder that only gathers series.
+        seriesOf(location.path(), root.get().path(), true).series()
+                .filter(series -> isSeriesOfSeen(series, root.get().path(), seen))
+                .flatMap(series -> folderAt(location, root.get(), series))
                 .flatMap(series -> episodesOf(series, true).flatMap(found -> continueRow(series, found, seen)))
                 .ifPresent(row -> body.put("continue", row));
+    }
+
+    /** The series a folder of videos is part of, if found; not complete while a folder it needs is being read. */
+    private record SeriesFolder(Optional<Path> series, boolean complete) {
+    }
+
+    /**
+     * The series a folder of videos is part of: the folder itself, or, where
+     * it is a season among the seasons of its folder, that folder. A folder
+     * named like a season among folders that are not ("Nu.pogodi.S01-16" in a
+     * folder of cartoons) is a series of its own. None for the root itself.
+     *
+     * @param wait whether to wait for folders still being read, or start
+     *             reading them and answer not complete
+     */
+    private SeriesFolder seriesOf(Path folder, Path root, boolean wait) {
+        Path series = folder;
+        while (!series.equals(root) && series.getParent() != null && !series.getParent().equals(root)
+                && Seasons.isSeason(series.getFileName().toString())) {
+            Path parent = series.getParent();
+            Optional<Listing> listing = wait ? listings.list(parent) : listings.known(parent);
+            if (listing.isEmpty()) {
+                return new SeriesFolder(Optional.empty(), false);
+            }
+            List<String> folders = listing.get().entries().stream().filter(Entry::directory).map(Entry::name).toList();
+            long seasons = folders.stream().filter(Seasons::isSeason).count();
+            if (seasons * 2 <= folders.size()) {
+                break;
+            }
+            series = parent;
+        }
+        return new SeriesFolder(series.equals(root) || !series.startsWith(root) ? Optional.empty() : Optional.of(series),
+                true);
+    }
+
+    /** Whether a video seen or marked watched is an episode of this series, and not of one inside it. */
+    private boolean isSeriesOfSeen(Path series, Path root, ViewingState.Seen seen) {
+        return Stream.concat(seen.played().keySet().stream(), seen.watched().stream())
+                .filter(path -> path.startsWith(series) && !path.equals(series))
+                .map(Path::getParent).distinct()
+                .anyMatch(folder -> seriesOf(folder, root, true).series().filter(series::equals).isPresent());
+    }
+
+    /** A folder of the root, found by where it is on disk, as a {@link Location}. */
+    private Optional<Location> folderAt(Location within, MediaRoot root, Path folder) {
+        String relative = within.relative().split("/")[0];
+        for (Path name : root.path().relativize(folder)) {
+            relative = Library.child(relative, name.toString());
+        }
+        return library.resolve(relative);
     }
 
     /** A row to go on watching, and when what it goes on with was last seen. */
@@ -1681,27 +1738,29 @@ public final class TvServer implements AutoCloseable {
      * yet starts being read, and the answer says it is not complete.
      */
     private Continuing seriesToContinue(Location location, MediaRoot root, ViewingState.Seen seen) {
-        Map<String, Instant> series = new LinkedHashMap<>();
+        Map<Path, Instant> series = new LinkedHashMap<>();
+        boolean complete = true;
         for (Map.Entry<Path, Instant> played : seen.played().entrySet()) {
             Path path = played.getKey();
-            if (path.startsWith(root.path()) && !path.equals(root.path())) {
-                Path within = root.path().relativize(path);
-                if (within.getNameCount() >= 2 && series.size() < MOST_CONTINUED) {
-                    series.putIfAbsent(within.getName(0).toString(), played.getValue());
-                }
+            if (series.size() >= MOST_CONTINUED) {
+                break;
+            }
+            if (path.startsWith(root.path()) && root.path().relativize(path).getNameCount() >= 2) {
+                SeriesFolder found = seriesOf(path.getParent(), root.path(), false);
+                complete &= found.complete();
+                found.series().ifPresent(folder -> series.putIfAbsent(folder, played.getValue()));
             }
         }
         List<Continued> rows = new ArrayList<>();
-        boolean complete = true;
-        for (Map.Entry<String, Instant> name : series.entrySet()) {
-            Optional<Location> folder = library.resolve(Library.child(location.relative(), name.getKey()));
+        for (Map.Entry<Path, Instant> each : series.entrySet()) {
+            Optional<Location> folder = folderAt(location, root, each.getKey());
             if (folder.isEmpty()) {
                 continue;
             }
             Optional<List<Episode>> episodes = episodesOf(folder.get(), false);
             complete &= episodes.isPresent();
             episodes.flatMap(found -> continueRow(folder.get(), found, seen))
-                    .ifPresent(row -> rows.add(new Continued(row, name.getValue())));
+                    .ifPresent(row -> rows.add(new Continued(row, each.getValue())));
         }
         return new Continuing(rows, complete);
     }

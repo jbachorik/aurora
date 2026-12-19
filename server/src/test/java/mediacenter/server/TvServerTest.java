@@ -776,6 +776,46 @@ class TvServerTest {
         return answer.objectArray("entries");
     }
 
+    @Test
+    @DisplayName("a series inside a folder of series is continued as itself, and a pack named like a season is one")
+    void continuesASeriesInsideAFolderOfSeries() throws Exception {
+        server.close();
+        Path cartoons = library.resolve("Series").resolve("Cartoons");
+        Path toons = cartoons.resolve("Toons");
+        for (String season : List.of("Season 01", "Season 02")) {
+            Files.createDirectories(toons.resolve(season));
+        }
+        Files.write(toons.resolve("Season 01").resolve("Toons.S01E01.mp4"), episode);
+        Files.write(toons.resolve("Season 02").resolve("Toons.S02E01.mp4"), episode);
+        Files.write(toons.resolve("Season 02").resolve("Toons.S02E02.mp4"), episode);
+        Path pack = cartoons.resolve("Wolf.S01-16.Pack");
+        Files.createDirectories(pack);
+        Files.write(pack.resolve("Wolf.S01.mp4"), episode);
+        Files.write(pack.resolve("Wolf.S02.mp4"), episode);
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Shows", "path": %s, "type": "tv"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0}
+                }
+                """.formatted(quoted(library.resolve("Series")), quoted(state));
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+
+        progress("Shows/Cartoons/Wolf.S01-16.Pack/Wolf.S01.mp4", 600, 1320);
+        Thread.sleep(5);
+        progress("Shows/Cartoons/Toons/Season 02/Toons.S02E01.mp4", 1300, 1320);
+
+        List<JsonObject> top = continuesAtTheTop();
+        assertEquals(List.of(new JsonString("Shows/Cartoons/Toons"), new JsonString("Shows/Cartoons/Wolf.S01-16.Pack")),
+                top.stream().map(row -> row.get("series").orElseThrow()).toList());
+        assertEquals(new JsonString("Toons"), top.getFirst().get("title").orElseThrow());
+        assertEquals(new JsonString("Toons.S02E02.mp4"), member(top.getFirst(), "next").get("name").orElseThrow());
+        assertEquals(nextOf(top.getFirst()), nextOf(member(list("Shows/Cartoons/Toons/Season 01"), "continue")));
+        assertEquals(nextOf(top.get(1)), nextOf(member(list("Shows/Cartoons/Wolf.S01-16.Pack"), "continue")));
+        assertTrue(list("Shows/Cartoons").get("continue").isEmpty(), "a folder of series is not a series");
+    }
+
     private static JsonValue nextOf(JsonObject continuing) {
         return member(continuing, "next").get("path").orElseThrow();
     }
