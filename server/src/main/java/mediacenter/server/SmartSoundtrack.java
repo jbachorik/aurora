@@ -342,6 +342,11 @@ final class SmartSoundtrack {
         return labels.size();
     }
 
+    /** What every album labelled was labelled with. */
+    synchronized List<Mood> labelsKnown() {
+        return List.copyOf(labels.values());
+    }
+
     // -- a slideshow --------------------------------------------------------------------
 
     /**
@@ -488,19 +493,33 @@ final class SmartSoundtrack {
     }
 
     private void read() {
+        labels.putAll(read(file));
+    }
+
+    /**
+     * The albums' labels kept in the state folder, read without labelling
+     * more: what was labelled while the model was set up still counts.
+     */
+    static List<Mood> labelsIn(Path stateDirectory) {
+        return List.copyOf(read(stateDirectory.resolve(FILE)).values());
+    }
+
+    private static Map<String, Mood> read(Path file) {
+        Map<String, Mood> read = new TreeMap<>();
         if (!Files.isRegularFile(file)) {
-            return;
+            return read;
         }
         try {
             JsonObject document = Json.parseObject(Files.readString(file, StandardCharsets.UTF_8));
             for (Map.Entry<String, JsonValue> entry : document.members().entrySet()) {
                 if (entry.getValue() instanceof JsonObject label) {
-                    mood(label).ifPresent(mood -> labels.put(entry.getKey(), mood));
+                    mood(label).ifPresent(mood -> read.put(entry.getKey(), mood));
                 }
             }
         } catch (IOException | JsonException | RuntimeException e) {
             LOG.log(Level.WARNING, "Could not read the music's labels in " + file, e);
         }
+        return read;
     }
 
     private void save() {

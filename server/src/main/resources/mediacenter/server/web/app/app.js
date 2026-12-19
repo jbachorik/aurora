@@ -321,8 +321,7 @@ function crumbs(path, folder) {
     const parts = path ? path.split('/') : [];
     parts.forEach((part, index) => {
         trail.appendChild(element('span', 'sep', '›'));
-        const link = element('a', null, known[index] || (part === ':radio' ? 'Radio'
-            : part.startsWith(':find:') ? 'Found: ' + part.slice(':find:'.length) : part));
+        const link = element('a', null, known[index] || radioCrumb(part));
         link.href = browseHref(parts.slice(0, index + 1).join('/'));
         trail.appendChild(link);
     });
@@ -412,7 +411,7 @@ function entryRow(entry, folder) {
     const main = element('div', 'main');
     main.appendChild(element('div', 'name', shownName(entry)));
     const meta = entry.type === 'video' ? videoSub(entry)
-        : entry.type === 'radio' ? 'Internet radio · ' + (entry.count ? entry.count + ' kept' : 'find stations to keep')
+        : entry.type === 'radio' ? 'Internet radio · ' + (entry.count ? entry.count + ' kept' : 'stations like your music')
         : 'Folder';
     if (meta) { main.appendChild(element('div', 'meta', meta)); }
     row.append(thumb, main);
@@ -425,9 +424,18 @@ function entryRow(entry, folder) {
 
 // -- radio ---------------------------------------------------------------------------------------------
 
+/** A step of a path inside the radio's folder, as it is called; any other step as it is. */
+function radioCrumb(part) {
+    const named = (words) => words.charAt(0).toUpperCase() + words.slice(1);
+    return part === ':radio' ? 'Radio' : part === ':popular' ? 'Popular'
+        : part.startsWith(':find:') ? 'Found: ' + part.slice(':find:'.length)
+        : part.startsWith(':genre:') ? named(part.slice(':genre:'.length))
+        : part.startsWith(':language:') ? 'In ' + named(part.slice(':language:'.length)) : part;
+}
+
 /** The stations kept, or found: finding more first, then a row for each, played by a tap. */
 function drawRadio(folder) {
-    const radio = folder.finding ? folder.parent : folder.path;
+    const radio = folder.radioHome || (folder.finding ? folder.parent : folder.path);
     const form = element('form', 'radio-find');
     const words = element('input');
     words.type = 'search';
@@ -445,14 +453,30 @@ function drawRadio(folder) {
     view.appendChild(form);
     if (folder.error) { view.appendChild(element('p', 'error-text', folder.error)); }
     const stations = folder.entries.filter((entry) => entry.type === 'station');
-    if (!stations.length) {
-        view.appendChild(element('p', 'empty', folder.finding ? 'No station the television can play was found.'
-            : 'No stations kept yet: find some, and keep those you like.'));
+    const lists = folder.entries.filter((entry) => entry.type === 'stations');
+    if (!stations.length && !lists.length) {
+        view.appendChild(element('p', 'empty', 'No station the television can play was found.'));
         return;
     }
-    const rows = element('div', 'rows');
-    stations.forEach((station, index) => rows.appendChild(stationRow(station, folder, stations, index)));
-    view.appendChild(rows);
+    if (stations.length) {
+        if (lists.length) { view.appendChild(element('h2', null, 'Your stations')); }
+        const rows = element('div', 'rows');
+        stations.forEach((station, index) => rows.appendChild(stationRow(station, folder, stations, index)));
+        view.appendChild(rows);
+    }
+    if (lists.length) {
+        if (stations.length) { view.appendChild(element('h2', null, 'Lists')); }
+        const rows = element('div', 'rows');
+        lists.forEach((list) => {
+            const row = element('a', 'row');
+            row.href = browseHref(list.path);
+            const main = element('div', 'main');
+            main.append(element('div', 'name', list.title), element('div', 'meta', list.line || ''));
+            row.append(element('div', 'thumb', '◉'), main);
+            rows.appendChild(row);
+        });
+        view.appendChild(rows);
+    }
 }
 
 function stationRow(station, folder, stations, index) {

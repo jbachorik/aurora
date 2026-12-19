@@ -21,8 +21,14 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,7 +77,7 @@ class RadioTest {
                     ? "[" + station("jazz-1", "Jazz One", stationAddress, "MP3", 0, 1) + ","
                             + station("jazz-hls", "Jazz in parts", stationAddress, "AAC", 1, 1) + ","
                             + station("jazz-broken", "Jazz broken", stationAddress, "MP3", 0, 0) + "]"
-                    : query.contains("tag=jazz")
+                    : query.contains("tag=jazz") || !query.contains("name=") && !query.contains("tag=")
                             ? "[" + station("jazz-1", "Jazz One", stationAddress, "MP3", 0, 1) + ","
                                     + station("jazz-pls", "Jazz Two", "http://127.0.0.1:" + port + "/two.pls", "AAC",
                                             0, 1) + ","
@@ -115,7 +121,12 @@ class RadioTest {
         JsonObject first = root.objectArray("entries").getFirst();
         assertEquals(new JsonString("radio"), first.get("type").orElseThrow());
         assertEquals(new JsonString("Music/:radio"), first.get("path").orElseThrow());
-        assertEquals(List.of(), list("Music/:radio").objectArray("entries"));
+        JsonObject radio = list("Music/:radio");
+        assertEquals(List.of(), ids(radio));
+        assertEquals(List.of("Music/:radio/:popular"), radio.objectArray("entries").stream()
+                .map(entry -> entry.string("path").orElseThrow()).toList(),
+                "with no albums labelled, only the popular stations are listed ready-made");
+        assertEquals(List.of("jazz-1", "jazz-pls"), ids(list("Music/:radio/:popular")));
 
         JsonObject found = list("Music/:radio/:find:jazz");
         assertEquals(List.of("jazz-1", "jazz-pls"), ids(found),
@@ -193,6 +204,60 @@ class RadioTest {
         }
     }
 
+    @Test
+    @DisplayName("lists are made for the genres and languages most of the music is in")
+    void listsForTheMusic() {
+        List<SmartSoundtrack.Mood> labels = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            labels.add(album(List.of("hard rock", "Rock"), "english"));
+        }
+        for (int i = 0; i < 3; i++) {
+            labels.add(album(List.of("irish folk"), "czech"));
+        }
+        labels.add(album(List.of("polka"), "german"));
+        labels.add(album(List.of("instrumental music"), "instrumental"));
+        assertEquals(List.of(new RadioShelves.Shelf("genre", "hard rock", 5), new RadioShelves.Shelf("genre", "rock", 5),
+                new RadioShelves.Shelf("genre", "irish folk", 3), new RadioShelves.Shelf("language", "czech", 3)),
+                RadioShelves.of(labels), "the most albums first; too few albums, English, or no words, no list");
+        assertEquals("In Czech", RadioShelves.of(labels).getLast().title());
+    }
+
+    @Test
+    @DisplayName("a genre of few stations takes in the broader one's, and a list is asked once a day")
+    void broadensAndKeepsLists() {
+        List<String> asked = new ArrayList<>();
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-19T10:00:00Z"));
+        Clock clock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return now.get(); }
+        };
+        RadioDirectory directory = new RadioDirectory(path -> {
+            asked.add(path);
+            if (path.contains("tag=irish%20folk&")) {
+                return Optional.of("[" + station("irish", "Irish", "http://irish/", "MP3", 0, 1) + "]");
+            }
+            if (path.contains("tag=folk&")) {
+                return Optional.of("[" + station("folk", "Folk", "http://folk/", "MP3", 0, 1) + ","
+                        + station("irish", "Irish", "http://irish/", "MP3", 0, 1) + "]");
+            }
+            return Optional.empty();
+        }, clock);
+        assertEquals(List.of("irish", "folk"), directory.genre("Irish folk").orElseThrow().stream()
+                .map(RadioStation::id).toList(), "its own first, then the broader genre's, each once");
+        assertEquals(2, asked.size());
+        directory.genre("irish folk");
+        assertEquals(2, asked.size(), "kept for a day");
+        now.set(now.get().plus(RadioDirectory.LIST_KEPT).plus(Duration.ofMinutes(1)));
+        directory.genre("irish folk");
+        assertEquals(4, asked.size(), "asked again after a day");
+        assertTrue(directory.language("czech").isEmpty(), "nothing where the directory does not answer");
+    }
+
+    private static SmartSoundtrack.Mood album(List<String> genres, String language) {
+        return new SmartSoundtrack.Mood(List.of("calm"), 2, genres, "1990s", language, List.of());
+    }
+
     private static String station(String id, String name, String url, String codec, int hls, int working) {
         return """
                 {"stationuuid": "%s", "name": "%s", "url": "%s", "url_resolved": "%s", "homepage": "",
@@ -215,7 +280,8 @@ class RadioTest {
     }
 
     private static List<String> ids(JsonObject folder) {
-        return folder.objectArray("entries").stream().map(entry -> entry.string("id").orElseThrow()).toList();
+        return folder.objectArray("entries").stream().filter(entry -> entry.string("type").orElse("").equals("station"))
+                .map(entry -> entry.string("id").orElseThrow()).toList();
     }
 
     private JsonObject list(String path) throws Exception {

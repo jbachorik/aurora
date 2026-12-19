@@ -197,6 +197,7 @@ public final class TvServer implements AutoCloseable {
     private final boolean radioOn;
     private final RadioStations stations;
     private final RadioDirectory radioDirectory;
+    private final Path stateDirectory;
     private final RadioRelay radioRelay;
     private final Optional<ArtistInfo> artists;
     /** Kept to be closed with the server; tests hand in their own and have none. */
@@ -295,6 +296,7 @@ public final class TvServer implements AutoCloseable {
         this.radioOn = settings.music().radio();
         this.stations = new RadioStations(settings.stateDirectory());
         this.radioDirectory = RadioDirectory.online(URI.create(settings.music().radioDirectoryUrl()));
+        this.stateDirectory = settings.stateDirectory();
         this.radioRelay = new RadioRelay(Clock.systemUTC());
         this.artists = settings.music().artistInfo()
                 ? Optional.of(ArtistInfo.online(settings.stateDirectory().resolve(ARTISTS_FOLDER),
@@ -1480,6 +1482,10 @@ public final class TvServer implements AutoCloseable {
     static final String RADIO = ":radio";
     /** Inside it, the folder of the stations found for some words: ":find:" and the words. */
     static final String FIND = ":find:";
+    /** Inside it, the ready-made lists: the stations listened to most, and those of a genre or a language. */
+    static final String POPULAR = ":popular";
+    static final String GENRE = ":genre:";
+    static final String LANGUAGE = ":language:";
 
     /** The row that opens the radio stations. */
     private JsonObject radioRow(Location root) {
@@ -1494,10 +1500,12 @@ public final class TvServer implements AutoCloseable {
     }
 
     /**
-     * The radio stations kept, or, past {@link #FIND}, those the directory
-     * finds for the words; a root that is not of music has none.
+     * The radio stations kept and the ready-made lists; past {@link #FIND},
+     * those the directory finds for the words; past {@link #POPULAR},
+     * {@link #GENRE} or {@link #LANGUAGE}, the stations of that list. A root
+     * that is not of music has none.
      *
-     * @param rest what follows the radio folder's name in the path: nothing, or "/:find:" and the words
+     * @param rest what follows the radio folder's name in the path: nothing, or "/" and one of those
      */
     private Optional<JsonObject> listRadio(Location root, String rest) {
         if (!root.root() || library.rootOf(root.relative()).map(MediaRoot::type).orElse(null) != MediaRootType.MUSIC) {
@@ -1508,29 +1516,68 @@ public final class TvServer implements AutoCloseable {
         body.put("rootType", new JsonString("music"));
         body.put("loading", new JsonBoolean(false));
         body.put("radio", new JsonBoolean(true));
-        List<RadioStation> shown;
+        body.put("radioHome", new JsonString(radioPath));
         if (rest.isEmpty()) {
             body.put("path", new JsonString(radioPath));
             body.put("name", new JsonString("Radio"));
             body.put("parent", new JsonString(root.relative()));
-            shown = stations.kept();
-        } else if (rest.startsWith("/" + FIND) && !rest.substring(1 + FIND.length()).isBlank()) {
-            String words = rest.substring(1 + FIND.length()).strip();
-            body.put("path", new JsonString(radioPath + "/" + FIND + words));
-            body.put("name", new JsonString("Stations for \u201c" + words + "\u201d"));
-            body.put("parent", new JsonString(radioPath));
-            body.put("finding", new JsonString(words));
-            Optional<List<RadioStation>> found = radioDirectory.search(words);
-            found.ifPresent(stations::found);
-            if (found.isEmpty()) {
-                body.put("error", new JsonString("The station directory is not answering; try again in a while"));
+            List<JsonValue> entries = new ArrayList<>(stations.kept().stream().<JsonValue>map(this::stationRow).toList());
+            entries.add(shelfRow(radioPath, POPULAR, "Popular", "The stations listened to most"));
+            for (RadioShelves.Shelf shelf : radioShelves()) {
+                boolean genre = shelf.kind().equals(RadioShelves.GENRE);
+                entries.add(shelfRow(radioPath, (genre ? GENRE : LANGUAGE) + shelf.value(), shelf.title(),
+                        (genre ? "Stations playing " + shelf.value() : "Stations in " + RadioShelves.named(shelf.value()))
+                                + " \u00b7 " + shelf.albums() + " of your albums"));
             }
-            shown = found.orElse(List.of());
+            body.put("entries", new JsonArray(entries));
+            return Optional.of(new JsonObject(body));
+        }
+        String list = rest.substring(1);
+        Optional<List<RadioStation>> found;
+        if (list.startsWith(FIND) && !list.substring(FIND.length()).isBlank()) {
+            String words = list.substring(FIND.length()).strip();
+            body.put("name", new JsonString("Stations for \u201c" + words + "\u201d"));
+            body.put("finding", new JsonString(words));
+            found = radioDirectory.search(words);
+        } else if (list.equals(POPULAR)) {
+            body.put("name", new JsonString("Popular radio"));
+            found = radioDirectory.popular();
+        } else if (list.startsWith(GENRE) && !list.substring(GENRE.length()).isBlank()) {
+            String genre = list.substring(GENRE.length()).strip();
+            body.put("name", new JsonString(RadioShelves.named(genre) + " radio"));
+            found = radioDirectory.genre(genre);
+        } else if (list.startsWith(LANGUAGE) && !list.substring(LANGUAGE.length()).isBlank()) {
+            String language = list.substring(LANGUAGE.length()).strip();
+            body.put("name", new JsonString("Radio in " + RadioShelves.named(language)));
+            found = radioDirectory.language(language);
         } else {
             return Optional.empty();
         }
-        body.put("entries", new JsonArray(shown.stream().<JsonValue>map(this::stationRow).toList()));
+        body.put("path", new JsonString(radioPath + "/" + list.strip()));
+        body.put("parent", new JsonString(radioPath));
+        found.ifPresent(stations::found);
+        if (found.isEmpty()) {
+            body.put("error", new JsonString("The station directory is not answering; try again in a while"));
+        }
+        body.put("entries", new JsonArray(found.orElse(List.of()).stream().<JsonValue>map(this::stationRow).toList()));
         return Optional.of(new JsonObject(body));
+    }
+
+    /** The ready-made lists for the music in the library, from what its albums were labelled with. */
+    private List<RadioShelves.Shelf> radioShelves() {
+        return RadioShelves.of(smartSoundtrack.map(SmartSoundtrack::labelsKnown)
+                .orElseGet(() -> SmartSoundtrack.labelsIn(stateDirectory)));
+    }
+
+    /** A row opening a ready-made list of stations. */
+    private static JsonObject shelfRow(String radioPath, String name, String title, String line) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("stations"));
+        members.put("name", new JsonString(name));
+        members.put("title", new JsonString(title));
+        members.put("path", new JsonString(radioPath + "/" + name));
+        members.put("line", new JsonString(line));
+        return new JsonObject(members);
     }
 
     private JsonObject stationRow(RadioStation station) {

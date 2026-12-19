@@ -7,7 +7,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 import mediacenter.json.Json;
@@ -37,14 +40,30 @@ final class RadioDirectory {
 
     private static final Set<String> PLAYABLE = Set.of("MP3", "AAC", "AAC+");
 
+    /** A list with fewer stations than this takes in those of the broader genre too. */
+    static final int FEW = 8;
+
+    /** How long a ready-made list is kept before the directory is asked again. */
+    static final Duration LIST_KEPT = Duration.ofDays(1);
+
+    private record Listed(List<RadioStation> stations, Instant at) {
+    }
+
     private final Function<String, Optional<String>> fetch;
+    private final Clock clock;
+    private final Map<String, Listed> lists = new ConcurrentHashMap<>();
 
     /**
      * @param fetch reads a path of the directory's API, as "/json/stations/search?…",
      *              and gives its answer; empty where it could not
      */
     RadioDirectory(Function<String, Optional<String>> fetch) {
+        this(fetch, Clock.systemUTC());
+    }
+
+    RadioDirectory(Function<String, Optional<String>> fetch, Clock clock) {
         this.fetch = fetch;
+        this.clock = clock;
     }
 
     static RadioDirectory online(URI base) {
@@ -86,6 +105,60 @@ final class RadioDirectory {
             answer.ifPresent(text -> stations(text).forEach(station -> found.putIfAbsent(station.id(), station)));
         }
         return Optional.of(found.values().stream().limit(MOST_FOUND).toList());
+    }
+
+    /** The stations listened to most. */
+    Optional<List<RadioStation>> popular() {
+        return list("/json/stations/search?" + LISTED);
+    }
+
+    /**
+     * The stations most listened to of those tagged with the genre; where
+     * that is only a few, those of the broader genre after them, "irish
+     * folk" taking in "folk".
+     */
+    Optional<List<RadioStation>> genre(String genre) {
+        String tag = genre.strip().toLowerCase(Locale.ROOT);
+        Optional<List<RadioStation>> exact = list("/json/stations/search?tag=" + encoded(tag) + "&tagExact=true&" + LISTED);
+        int space = Math.max(tag.lastIndexOf(' '), tag.lastIndexOf('-'));
+        if (space < 0 || exact.map(List::size).orElse(0) >= FEW) {
+            return exact;
+        }
+        Optional<List<RadioStation>> broader = genre(tag.substring(space + 1));
+        if (exact.isEmpty() && broader.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<String, RadioStation> both = new LinkedHashMap<>();
+        for (Optional<List<RadioStation>> part : List.of(exact, broader)) {
+            part.ifPresent(stations -> stations.forEach(station -> both.putIfAbsent(station.id(), station)));
+        }
+        return Optional.of(both.values().stream().limit(MOST_FOUND).toList());
+    }
+
+    /** The stations most listened to of those speaking or singing in the language, named in English. */
+    Optional<List<RadioStation>> language(String language) {
+        return list("/json/stations/search?language=" + encoded(language.strip().toLowerCase(Locale.ROOT))
+                + "&languageExact=true&" + LISTED);
+    }
+
+    private static final String LISTED = "hidebroken=true&order=clickcount&reverse=true&limit=" + (MOST_FOUND * 2);
+
+    private static String encoded(String words) {
+        return URLEncoder.encode(words, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    /** A ready-made list, asked of the directory at most once a day; a failure is asked again next time. */
+    private Optional<List<RadioStation>> list(String path) {
+        Instant now = clock.instant();
+        Listed known = lists.get(path);
+        if (known != null && known.at().plus(LIST_KEPT).isAfter(now)) {
+            return Optional.of(known.stations());
+        }
+        Optional<List<RadioStation>> asked = fetch.apply(path)
+                .map(answer -> stations(answer).stream().limit(MOST_FOUND).toList());
+        asked.ifPresent(stations -> lists.put(path, new Listed(stations, now)));
+        // Where the directory does not answer, yesterday's list is better than none.
+        return asked.or(() -> Optional.ofNullable(known).map(Listed::stations));
     }
 
     /** The playable stations of one answer. */
