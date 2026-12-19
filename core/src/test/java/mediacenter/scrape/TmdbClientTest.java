@@ -156,4 +156,36 @@ class TmdbClientTest {
                         new EpisodeDetails(2, 2, "The Exam", Optional.of("English story"))),
                 TmdbClient.withOriginalNames(english, russian));
     }
+
+    @Test
+    @DisplayName("recommendations are read with their rating, votes and language; adult ones are left out")
+    void parsesRecommendations() throws JsonException {
+        List<Recommendation> films = TmdbClient.parseMovieRecommendations(Json.parseObject("""
+                {"page": 1, "results": [
+                  {"id": 27205, "title": "Inception", "original_title": "Inception",
+                   "release_date": "2010-07-15", "overview": "A thief in dreams.",
+                   "poster_path": "/x.jpg", "vote_average": 8.4, "vote_count": 37000,
+                   "original_language": "en"},
+                  {"id": 1, "title": "Not shown", "adult": true},
+                  {"id": 2, "title": "Unrated"}
+                ]}
+                """));
+        List<Recommendation> series = TmdbClient.parseSeriesRecommendations(Json.parseObject("""
+                {"results": [{"id": 61662, "name": "The Bridge", "original_name": "Bron/Broen",
+                  "first_air_date": "2011-09-21", "vote_average": 7.9, "vote_count": 700,
+                  "original_language": "sv"}]}
+                """));
+
+        assertEquals(2, films.size());
+        Recommendation inception = films.getFirst();
+        assertEquals(27205, inception.id());
+        assertEquals(Optional.of(2010), inception.year());
+        assertEquals(8.4, inception.rating());
+        assertEquals(37000, inception.votes());
+        assertEquals(Optional.empty(), inception.originalTitle());
+        assertEquals(Optional.of(TmdbClient.IMAGE_BASE_URL + "/x.jpg"), inception.posterUrl());
+        assertEquals(0, films.get(1).votes());
+        assertEquals(Optional.of("Bron/Broen"), series.getFirst().originalTitle());
+        assertEquals(Optional.of("sv"), series.getFirst().language());
+    }
 }

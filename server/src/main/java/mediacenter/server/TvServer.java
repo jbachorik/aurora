@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
@@ -75,6 +76,8 @@ import mediacenter.media.VideoFiles;
 import mediacenter.scrape.EpisodeDetails;
 import mediacenter.scrape.EpisodeTags;
 import mediacenter.scrape.ScrapedMetadata;
+import mediacenter.scrape.ScrapedMetadataStore;
+import mediacenter.scrape.TmdbClient;
 import mediacenter.scrape.OllamaTitleService;
 import mediacenter.scrape.VisionPhotoDescriber;
 import mediacenter.server.ByteRange.Request;
@@ -90,6 +93,7 @@ import mediacenter.server.MediaFacts.Fact;
  *   <li>{@code GET  /}                 — the ten-foot web page</li>
  *   <li>{@code GET  /api/ls?path=}     — one folder: its sub-folders and videos</li>
  *   <li>{@code GET  /api/continue}     — Continue watching: series to go on with, films stopped part-way</li>
+ *   <li>{@code GET  /api/picks}        — Today's pick: films and series the library lacks, chosen for its taste; POST turns one down</li>
  *   <li>{@code GET  /media?path=}      — a file, with Range support</li>
  *   <li>{@code GET  /art?path=}        — the artwork of a folder or a video</li>
  *   <li>{@code POST /api/progress}     — {@code {"path", "position", "duration"}}</li>
@@ -199,6 +203,8 @@ public final class TvServer implements AutoCloseable {
     private final RadioDirectory radioDirectory;
     private final Path stateDirectory;
     private final RadioLikeness radioLikeness;
+    /** Today's pick of films and series, where TMDB can be asked for recommendations. */
+    private final Optional<DailyPick> dailyPick;
     private final RadioRelay radioRelay;
     private final Optional<ArtistInfo> artists;
     /** Kept to be closed with the server; tests hand in their own and have none. */
@@ -302,6 +308,12 @@ public final class TvServer implements AutoCloseable {
                 .orElseGet(() -> SmartSoundtrack.labelsByAlbumIn(stateDirectory)),
                 textModel(settings).map(model -> (prompt, subject) -> model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)));
         this.radioRelay = new RadioRelay(Clock.systemUTC());
+        this.dailyPick = settings.scraping().services().tmdbApiKey().map(TmdbClient::new).map(tmdb ->
+                new DailyPick(settings.stateDirectory(), this::ownedTitles,
+                        (kind, id) -> kind == DailyPick.Kind.FILM ? tmdb.recommendedMovies(id) : tmdb.recommendedSeries(id),
+                        textModel(settings).map(model -> (prompt, subject) ->
+                                model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)),
+                        Clock.systemDefaultZone()));
         this.artists = settings.music().artistInfo()
                 ? Optional.of(ArtistInfo.online(settings.stateDirectory().resolve(ARTISTS_FOLDER),
                         URI.create(settings.music().artistInfoUrl()), textModel(settings).map(model -> (prompt, subject) ->
@@ -317,6 +329,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/", asked(this::handlePage));
         server.createContext("/api/ls", asked(this::handleList));
         server.createContext("/api/continue", asked(this::handleContinue));
+        server.createContext("/api/picks", asked(this::handlePicks));
         server.createContext("/api/progress", asked(this::handleProgress));
         server.createContext("/api/watched", asked(this::handleWatched));
         server.createContext("/api/labels", asked(this::handleLabels));
@@ -1446,6 +1459,10 @@ public final class TvServer implements AutoCloseable {
             respondJson(exchange, 200, listRoots());
             return;
         }
+        if (path.equals(PICKS) && dailyPick.isPresent()) {
+            respondJson(exchange, 200, listPicks(dailyPick.get().today()));
+            return;
+        }
         int radio = path.indexOf("/" + RADIO);
         if (radio > 0 && radioOn) {
             Optional<JsonObject> found = library.resolve(path.substring(0, radio))
@@ -1757,6 +1774,8 @@ public final class TvServer implements AutoCloseable {
 
     private JsonObject listRoots() {
         List<JsonValue> entries = new ArrayList<>();
+        dailyPick.map(DailyPick::today).filter(today -> !today.picks().isEmpty() || today.pending())
+                .ifPresent(today -> entries.add(picksRow(today)));
         for (MediaRoot root : library.roots()) {
             entries.add(folderEntry(root.displayName(), root.displayName(), root.displayName()));
         }
@@ -2115,6 +2134,143 @@ public final class TvServer implements AutoCloseable {
             rows.add(new Continued(new JsonObject(members), played.getValue()));
         }
         return new Continuing(rows, complete);
+    }
+
+    /** The folder, at the top of the library, of today's pick: a name no folder on disk can have. */
+    static final String PICKS = ":picks";
+
+    /** The row, at the top of the library, that opens today's pick. */
+    private static JsonObject picksRow(DailyPick.Today today) {
+        long films = today.picks().stream().filter(pick -> pick.kind() == DailyPick.Kind.FILM).count();
+        long series = today.picks().size() - films;
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("picks"));
+        members.put("name", new JsonString(PICKS));
+        members.put("title", new JsonString("Today's pick"));
+        members.put("path", new JsonString(PICKS));
+        members.put("line", new JsonString(today.picks().isEmpty() ? "Being chosen…"
+                : count(films, "film") + " and " + count(series, "series") + " you don't have, chosen for your taste"));
+        return new JsonObject(members);
+    }
+
+    private static String count(long number, String word) {
+        return number + " " + (number == 1 || word.endsWith("s") ? word : word + "s");
+    }
+
+    /** Today's pick as a folder: the films, then the series, each a row to read about and turn down. */
+    private static JsonObject listPicks(DailyPick.Today today) {
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("path", new JsonString(PICKS));
+        body.put("name", new JsonString("Today's pick"));
+        body.put("parent", new JsonString(""));
+        body.put("loading", new JsonBoolean(false));
+        body.put("picks", new JsonBoolean(true));
+        body.put("entries", new JsonArray(pickRows(today)));
+        if (today.pending()) {
+            body.put("pending", new JsonBoolean(true));
+        }
+        if (today.picks().isEmpty() && !today.pending()) {
+            body.put("error", new JsonString("Nothing to pick today: TMDB recommended nothing the library lacks"));
+        }
+        return new JsonObject(body);
+    }
+
+    private static List<JsonValue> pickRows(DailyPick.Today today) {
+        return today.picks().stream().<JsonValue>map(pick -> {
+            Map<String, JsonValue> members = new LinkedHashMap<>(DailyPick.toJson(pick).members());
+            members.put("type", new JsonString("pick"));
+            members.put("name", new JsonString(pick.kind().word + ":" + pick.title().id()));
+            pick.title().posterUrl().ifPresent(poster -> members.put("art", new JsonString(poster)));
+            return new JsonObject(members);
+        }).toList();
+    }
+
+    /**
+     * Today's pick: {@code GET} the films and series chosen, and whether a
+     * newer choice is still being made; {@code POST {"kind": "film", "id":
+     * …}} turns one down for good.
+     */
+    private void handlePicks(HttpExchange exchange) throws IOException {
+        if (dailyPick.isEmpty()) {
+            respondJson(exchange, 404, error("Today's pick needs a TMDB key in Settings"));
+            return;
+        }
+        if (exchange.getRequestMethod().equals("POST")) {
+            JsonObject request;
+            try {
+                byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES);
+                request = Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
+            } catch (JsonException e) {
+                respondJson(exchange, 400, error("Send {\"kind\": \"film\" or \"series\", \"id\": …}"));
+                return;
+            }
+            Optional<DailyPick.Kind> kind = request.string("kind").flatMap(DailyPick::kindOf);
+            Optional<Long> id = request.longValue("id");
+            if (kind.isEmpty() || id.isEmpty() || !dailyPick.get().turnDown(kind.get(), id.get())) {
+                respondJson(exchange, 404, error("That is not among today's pick"));
+                return;
+            }
+            respondJson(exchange, 200, listPicks(dailyPick.get().today()));
+            return;
+        }
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET, or POST to turn one down"));
+            return;
+        }
+        DailyPick.Today today = dailyPick.get().today();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("entries", new JsonArray(pickRows(today)));
+        if (today.pending()) {
+            body.put("pending", new JsonBoolean(true));
+        }
+        respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * The library's films and series as TMDB knows them, from what title
+     * scraping kept in the state folder, each weighed by how much of it was
+     * watched: the media's shares are not read.
+     */
+    private List<DailyPick.Owned> ownedTitles() {
+        Path scraped = stateDirectory.resolve(TitleScraping.FOLDER_NAME);
+        ViewingState.Seen seen = viewing.seen();
+        List<DailyPick.Owned> owned = new ArrayList<>();
+        try (DirectoryStream<Path> folders = Files.newDirectoryStream(scraped, Files::isDirectory)) {
+            for (Path folder : folders) {
+                ownedTitle(folder, ScrapedMetadataStore.MOVIE_FILE_NAME, DailyPick.Kind.FILM, seen)
+                        .or(() -> ownedTitle(folder, ScrapedMetadataStore.SERIES_FILE_NAME, DailyPick.Kind.SERIES, seen))
+                        .ifPresent(owned::add);
+            }
+        } catch (IOException e) {
+            LOG.log(Level.INFO, e, () -> "The titles identified could not be read from " + scraped);
+        }
+        return owned;
+    }
+
+    private static Optional<DailyPick.Owned> ownedTitle(Path folder, String fileName, DailyPick.Kind kind,
+            ViewingState.Seen seen) {
+        try {
+            Path file = folder.resolve(fileName);
+            if (!Files.isRegularFile(file)) {
+                return Optional.empty();
+            }
+            Optional<ScrapedMetadata> metadata = ScrapedMetadataStore.fromJson(
+                    Json.parseObject(Files.readString(file, StandardCharsets.UTF_8)));
+            if (metadata.isEmpty() || !metadata.get().provider().equalsIgnoreCase("TMDB")) {
+                return Optional.empty();
+            }
+            Path subjectFile = folder.resolve("subject.txt");
+            Optional<Path> subject = Files.isRegularFile(subjectFile)
+                    ? Optional.of(Path.of(Files.readString(subjectFile, StandardCharsets.UTF_8).strip()))
+                    : Optional.empty();
+            int weight = subject.map(path -> seen.watched().stream().anyMatch(each -> each.startsWith(path)) ? 3
+                    : seen.played().keySet().stream().anyMatch(each -> each.startsWith(path)) ? 2 : 1).orElse(1);
+            ScrapedMetadata known = metadata.get();
+            return Optional.of(new DailyPick.Owned(kind, known.providerId(),
+                    known.title() + known.year().map(year -> " (" + year + ")").orElse(""), weight));
+        } catch (IOException | JsonException | RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     /** How many rows Continue watching offers: few enough that the library is still a short way down. */

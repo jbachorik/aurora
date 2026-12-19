@@ -128,6 +128,14 @@ button:disabled { opacity: 0.5; cursor: default; }
     .set-aside { opacity: 0; transition: opacity 0.12s; }
     .continue-item:hover .set-aside, .set-aside:focus-visible { opacity: 1; }
 }
+/* Today's pick: why each fits under its name, its story a click away, and a way to turn it down. */
+.picks h3 { margin: 14px 0 8px; font-size: 13px; font-weight: 600; color: var(--dim);
+    text-transform: uppercase; letter-spacing: 0.05em; }
+.pick { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pick .why { font-size: 12px; line-height: 1.35; color: var(--text); }
+.pick-about { margin: 0; font-size: 12px; line-height: 1.45; color: var(--dim); }
+.pick .not-for-me { align-self: flex-start; margin-top: auto; font-size: 12px; padding: 4px 10px;
+    border: 1px solid var(--border); }
 .resume-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0, 0, 0, 0.5); }
 .resume-bar div { height: 100%; background: var(--accent); }
 

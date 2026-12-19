@@ -971,6 +971,29 @@ same in its menu. It stays out everywhere, there, at the top of its root and
 in its folder, until something of it is played again; what was watched, and
 where it stopped, are kept (`continue-set-aside.json`).
 
+Below it comes **Today's pick**: five films and five series the library does
+not have, chosen each day for the taste the library shows. Nothing is
+downloaded; each is its poster, its name and year, how well it is liked, its
+story, and a line on why it fits. It needs a TMDB key (Settings); the text
+model, where one is set up, does the choosing.
+
+Each day some of the library's titles that TMDB identified are taken as
+seeds, those watched to the end most often, and TMDB is asked what it
+recommends to those who liked each. Left out are what the library has, what
+was offered on an earlier day, and what few people voted for or liked (below
+6.8 of 10, or fewer than 300 votes for a film, 150 for a series), which is
+most of what is merely new; what several seeds lead to comes first. The text
+model is then told what was watched and what else is kept, and chooses among
+the best two dozen, saying why each fits; without a model they are taken as
+they rank.
+
+Not interested in one, say so: on the television, OK on a pick (or its menu)
+has **Not for me**; in the web app, the card's **Not for me** button. It goes
+for good, another takes its place, and it teaches the days to come: the
+library's titles that led to it count for less as seeds, and the model is told
+what was turned down so that it steers away from the like. The day's pick, what
+was offered and what was turned down are kept in `daily-pick.json`.
+
 #### Titles and posters
 
 In roots of the kind `tv` or `movies`, the server identifies folders the way
@@ -1063,6 +1086,9 @@ a page.
 | --- | --- |
 | `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork; in a `tv` root, the series to continue |
 | `GET /api/continue` | Continue watching: the series to go on with and the films stopped part-way, as `{title, series?, next}`; `pending` while a folder it needs is being read |
+| `GET /api/picks` | Today's pick: `{entries: [{kind: "film" or "series", id, title, originalTitle?, year?, overview, poster?, art?, rating, votes, language?, why, because}], pending?}`; `pending` while the day's is still being chosen, meanwhile the last day's |
+| `POST /api/picks` | `{"kind": …, "id": …}`: turns a pick down for good; answers with the day's picks, a spare in its place |
+| `GET /api/ls?path=:picks` | Today's pick as a folder of `pick` rows, as the television opens it from the top of the library |
 | `POST /api/continue` | `{"path": …}`, a row's `series` or film: takes it out of Continue watching, and a series' Continue out of its folder, until something of it is played again |
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
 | `GET /art?path=…` | the folder's or file's cover, found the way the application finds it; a folder without one borrows one (below), a folder of photographs redirects to its first photograph's small copy |

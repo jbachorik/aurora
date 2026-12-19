@@ -99,13 +99,19 @@ main { flex: 1; display: flex; min-height: 0; padding: 1.4vw 3vw; gap: 2.5vw; }
 .row .tag { display: inline-block; padding: 0.1vw 0.6vw; border: 1px solid var(--mc-border); border-radius: 0.4vw; }
 .row .tag.convertible { border-color: var(--mc-accent); color: var(--mc-accent); }
 /* The top of the library: Continue watching, labelled apart from the roots below it. */
-.row.continuing-first, .row.library-first { position: relative; margin-top: 2.4vw; }
-.row.continuing-first::before, .row.library-first::before {
+.row.continuing-first, .row.library-first, .row.picks-first, .row.films-first, .row.series-first {
+    position: relative; margin-top: 2.4vw;
+}
+.row.continuing-first::before, .row.library-first::before, .row.picks-first::before,
+.row.films-first::before, .row.series-first::before {
     position: absolute; left: 0.2vw; top: -2.2vw; font-size: 1.15vw; color: var(--mc-text-dim);
     letter-spacing: 0.05em; text-transform: uppercase;
 }
 .row.continuing-first::before { content: "Continue watching"; }
 .row.library-first::before { content: "Library"; }
+.row.picks-first::before { content: "Something new"; }
+.row.films-first::before { content: "Films"; }
+.row.series-first::before { content: "Series"; }
 .row .progress { height: 0.25vw; width: 7vw; background: var(--mc-border); border-radius: 0.2vw; margin-top: 0.3vw; margin-left: auto; }
 .row .progress div { height: 100%; background: var(--mc-accent); border-radius: 0.2vw; }
 .row .more {
