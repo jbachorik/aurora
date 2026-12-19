@@ -29,7 +29,7 @@
         'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
         'music-view', 'mv-art', 'mv-title', 'mv-where', 'mv-time', 'mv-bar-fill', 'mv-lyrics',
-        'mv-drift-title', 'mv-drift-where'].forEach(function (id) {
+        'mv-drift-title', 'mv-drift-where', 'mv-keys-step', 'now-keys-step'].forEach(function (id) {
         el[id] = document.getElementById(id);
     });
 
@@ -2186,6 +2186,8 @@
         el['now-playing'].hidden = false;
         el['now-playing'].classList.toggle('paused', music.audio.paused);
         el['now-title'].textContent = track.title;
+        // On a station the arrows go to the folder's next station, not to a track.
+        el['now-keys-step'].textContent = track.live ? 'Station' : 'Track';
         if (track.live) {
             el['now-where'].textContent = track.now ? '♪  ' + track.now : 'Radio';
             driftText(track);
@@ -2258,6 +2260,7 @@
         var track = music.tracks[music.index];
         showArt(el['mv-art'], track.art);
         el['mv-title'].textContent = track.title;
+        el['mv-keys-step'].textContent = track.live ? 'Station' : 'Track';
         driftText(track);
         if (track.live) {
             el['mv-where'].textContent = track.line || 'Radio';
