@@ -1001,7 +1001,8 @@
         }
         if (entry.type === 'continue') {
             return ['Next: ' + episodeName(entry.next),
-                entry.next.resume && !entry.next.watched ? 'from ' + clock(entry.next.resume.position) : ''
+                entry.next.resume && !entry.next.watched && entry.next.resume.position >= RESUME_WORTH_ASKING_SECONDS
+                    ? 'from ' + clock(entry.next.resume.position) : ''
             ].filter(Boolean).join('  ·  ');
         }
         if (entry.type === 'photosearch') {
