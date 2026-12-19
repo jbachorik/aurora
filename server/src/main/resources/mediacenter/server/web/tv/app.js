@@ -1726,7 +1726,7 @@
     function playStation(folder, entry) {
         var stations = folder.entries.filter(function (row) { return row.type === 'station'; }).map(function (row) {
             return { live: true, id: row.id, title: row.title, folder: 'Radio', art: row.art || '/tv/radio.svg',
-                line: stationLine(row) };
+                line: stationLine(row), kept: !!row.kept };
         });
         var index = stations.findIndex(function (station) { return station.id === entry.id; });
         playTracks(stations, Math.max(0, index));
@@ -1742,6 +1742,17 @@
     }
 
     /** Keeps a station found, or lets one kept go; the folder shown again. */
+    /**
+     * What the hints offer besides pausing: a track's arrows to the next or
+     * the one before, a station's Down to keep it among your stations or let it go.
+     */
+    function stepKeys(track) {
+        el['mv-keys-step'].innerHTML = track.live
+            ? '<b>&#9660;</b> ' + (track.kept ? 'Remove' : 'Keep')
+            : '<b>&#9664;&#9654;</b> Track';
+        el['now-keys-step'].innerHTML = track.live ? '' : '<b>&#9194;&#9193;</b> Track';
+    }
+
     function keepStation(entry, keep) {
         fetch('/api/radio', { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(keep ? { keep: entry.id } : { drop: entry.id }) })
@@ -1749,6 +1760,8 @@
             .then(function (answer) {
                 if (answer.error) { toast(answer.error); return; }
                 toast(keep ? 'Kept "' + entry.title + '" among your stations' : 'Let "' + entry.title + '" go');
+                entry.kept = keep;
+                if (music) { stepKeys(music.tracks[music.index]); }
                 load(state.folder.path, true);
             })
             .catch(function () { toast('The server is not answering'); });
@@ -2108,11 +2121,8 @@
         if (!music) { return; }
         if (music.timing && music.timing.mix) { mixStep(delta); return; }
         // A station goes round its folder's others.
-        if (music.live) {
-            music.index = (music.index + delta + music.tracks.length) % music.tracks.length;
-            playTrack();
-            return;
-        }
+        // A station has no next one: the arrows do nothing on it.
+        if (music.live) { return; }
         // Back to the start of this one first, as players do, unless it has only just begun.
         if (delta < 0 && trackTime(music.audio, music.timing) > 3) { playTrack(); return; }
         var next = music.index + delta;
@@ -2186,8 +2196,7 @@
         el['now-playing'].hidden = false;
         el['now-playing'].classList.toggle('paused', music.audio.paused);
         el['now-title'].textContent = track.title;
-        // On a station the arrows go to the folder's next station, not to a track.
-        el['now-keys-step'].textContent = track.live ? 'Station' : 'Track';
+        stepKeys(track);
         if (track.live) {
             el['now-where'].textContent = track.now ? '♪  ' + track.now : 'Radio';
             driftText(track);
@@ -2260,7 +2269,6 @@
         var track = music.tracks[music.index];
         showArt(el['mv-art'], track.art);
         el['mv-title'].textContent = track.title;
-        el['mv-keys-step'].textContent = track.live ? 'Station' : 'Track';
         driftText(track);
         if (track.live) {
             el['mv-where'].textContent = track.line || 'Radio';
@@ -2418,7 +2426,12 @@
             case KEY.LEFT: case KEY.REWIND: musicStep(-1, false); break;
             case KEY.UP: toggleDimmer(); break;
             case KEY.CHANNEL_UP: el['mv-lyrics'].scrollTop -= el['mv-lyrics'].clientHeight / 3; break;
-            case KEY.DOWN: case KEY.CHANNEL_DOWN: el['mv-lyrics'].scrollTop += el['mv-lyrics'].clientHeight / 3; break;
+            case KEY.DOWN:
+                // A station has no words to scroll: Down keeps it among your stations, or lets it go.
+                if (music && music.live) { keepStation(music.tracks[music.index], !music.tracks[music.index].kept); break; }
+                el['mv-lyrics'].scrollTop += el['mv-lyrics'].clientHeight / 3;
+                break;
+            case KEY.CHANNEL_DOWN: el['mv-lyrics'].scrollTop += el['mv-lyrics'].clientHeight / 3; break;
             case KEY.STOP: stopLibraryMusic(); break;
             default: if (isBack(code)) { closeMusicView(); }
         }
