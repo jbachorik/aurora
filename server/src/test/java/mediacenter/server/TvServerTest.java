@@ -725,7 +725,7 @@ class TvServerTest {
     }
 
     @Test
-    @DisplayName("Continue watching gathers the series to go on with and the films stopped part-way, the last seen first")
+    @DisplayName("Continue watching gathers series and films, the last seen first; one taken out comes back once played")
     void continueWatchingGathersSeriesAndFilms() throws Exception {
         server.close();
         Path films = library.resolve("Movies");
@@ -782,6 +782,10 @@ class TvServerTest {
         assertEquals(List.of(new JsonString(episodePath)),
                 continueWatching().stream().map(TvServerTest::nextOf).toList());
         assertEquals(new JsonString(episodePath), nextOf(member(list("Shows/The Lamplighters"), "continue")));
+        Thread.sleep(5);
+        progress("Films/Heat (1995)/Heat.1995.mp4", 700, 1320);
+        assertEquals(List.of(new JsonString("Films/Heat (1995)/Heat.1995.mp4"), new JsonString(episodePath)),
+                continueWatching().stream().map(TvServerTest::nextOf).toList(), "watched again, the film is back first");
     }
 
     /** Continue watching, once every folder it needs is read. */
