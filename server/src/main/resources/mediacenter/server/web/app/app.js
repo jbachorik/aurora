@@ -211,9 +211,11 @@ function drawFolder(folder, path) {
     const grid = button('▦ Posters', 'ghost' + (listMode ? '' : ' on'), () => { setMode(false); drawFolder(folder, path); });
     const list = button('☰ List', 'ghost' + (listMode ? ' on' : ''), () => { setMode(true); drawFolder(folder, path); });
     switcher.append(grid, list);
-    head.appendChild(switcher);
+    // Stations are a list, however the rest is shown.
+    if (!folder.radio) { head.appendChild(switcher); }
     view.appendChild(head);
     if (folder.overview) { view.appendChild(element('p', 'folder-about', folder.overview)); }
+    if (folder.radio) { drawRadio(folder); return; }
     if (folder.error) { view.appendChild(element('p', 'error-text', folder.error)); }
 
     // The television's ready-made topics are not offered here yet.
@@ -292,7 +294,8 @@ function crumbs(path) {
     const parts = path ? path.split('/') : [];
     parts.forEach((part, index) => {
         trail.appendChild(element('span', 'sep', '›'));
-        const link = element('a', null, part);
+        const link = element('a', null, part === ':radio' ? 'Radio'
+            : part.startsWith(':find:') ? 'Found: ' + part.slice(':find:'.length) : part);
         link.href = browseHref(parts.slice(0, index + 1).join('/'));
         trail.appendChild(link);
     });
@@ -300,7 +303,7 @@ function crumbs(path) {
 }
 
 function entryHref(entry) {
-    return entry.type === 'dir' ? browseHref(entry.path) : videoHref(entry.path);
+    return entry.type === 'dir' || entry.type === 'radio' ? browseHref(entry.path) : videoHref(entry.path);
 }
 
 function videoSub(entry) {
@@ -335,7 +338,7 @@ function entryCard(entry, folder) {
 function entryRow(entry, folder) {
     const row = element('a', 'row');
     row.href = entryHref(entry);
-    const thumb = element('div', 'thumb', entry.type === 'dir' ? '▤' : '▶');
+    const thumb = element('div', 'thumb', entry.type === 'dir' ? '▤' : entry.type === 'radio' ? '◉' : '▶');
     if (entry.art) {
         const image = element('img');
         image.loading = 'lazy';
@@ -347,7 +350,9 @@ function entryRow(entry, folder) {
     }
     const main = element('div', 'main');
     main.appendChild(element('div', 'name', shownName(entry)));
-    const meta = entry.type === 'video' ? videoSub(entry) : 'Folder';
+    const meta = entry.type === 'video' ? videoSub(entry)
+        : entry.type === 'radio' ? 'Internet radio · ' + (entry.count ? entry.count + ' kept' : 'find stations to keep')
+        : 'Folder';
     if (meta) { main.appendChild(element('div', 'meta', meta)); }
     row.append(thumb, main);
     if (entry.type === 'video') {
@@ -355,6 +360,103 @@ function entryRow(entry, folder) {
             : entry.resume ? 'at ' + clock(entry.resume.position) : ''));
     }
     return row;
+}
+
+// -- radio ---------------------------------------------------------------------------------------------
+
+/** The stations kept, or found: finding more first, then a row for each, played by a tap. */
+function drawRadio(folder) {
+    const radio = folder.finding ? folder.parent : folder.path;
+    const form = element('form', 'radio-find');
+    const words = element('input');
+    words.type = 'search';
+    words.value = folder.finding || '';
+    words.placeholder = 'Find stations by name, or by what they play: jazz, BBC, rock';
+    words.setAttribute('aria-label', 'Find stations');
+    const find = element('button', 'primary', 'Find');
+    find.type = 'submit';
+    form.append(words, find);
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const asked = words.value.trim().replace(/\//g, ' ');
+        if (asked) { location.hash = browseHref(radio + '/:find:' + asked); }
+    });
+    view.appendChild(form);
+    if (folder.error) { view.appendChild(element('p', 'error-text', folder.error)); }
+    const stations = folder.entries.filter((entry) => entry.type === 'station');
+    if (!stations.length) {
+        view.appendChild(element('p', 'empty', folder.finding ? 'No station the television can play was found.'
+            : 'No stations kept yet: find some, and keep those you like.'));
+        return;
+    }
+    const rows = element('div', 'rows');
+    stations.forEach((station, index) => rows.appendChild(stationRow(station, folder, stations, index)));
+    view.appendChild(rows);
+}
+
+function stationRow(station, folder, stations, index) {
+    const row = element('div', 'row station');
+    row.dataset.station = station.id;
+    if (music && music.live && music.tracks[music.index].id === station.id) { row.classList.add('playing'); }
+    const play = element('button', 'station-play');
+    play.type = 'button';
+    const thumb = element('div', 'thumb', '◉');
+    if (station.art) {
+        const image = element('img');
+        image.alt = '';
+        image.addEventListener('load', () => { thumb.firstChild.nodeType === 3 && thumb.firstChild.remove(); });
+        image.addEventListener('error', () => image.remove());
+        image.src = station.art;
+        thumb.appendChild(image);
+    }
+    const main = element('div', 'main');
+    main.appendChild(element('div', 'name', station.title));
+    const tags = (station.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 3).join(', ');
+    main.appendChild(element('div', 'meta', [station.country, tags,
+        station.codec ? station.codec + (station.bitrate ? ' ' + station.bitrate + ' kb/s' : '') : '']
+        .filter(Boolean).join(' · ')));
+    play.append(thumb, main);
+    play.addEventListener('click', () => playStations(folder, stations, index));
+    const keep = button(station.kept ? 'Remove' : '★ Keep', 'ghost', async () => {
+        keep.disabled = true;
+        try {
+            await postJson('/api/radio', station.kept ? { drop: station.id } : { keep: station.id });
+            toast(station.kept ? 'Let "' + station.title + '" go' : 'Kept "' + station.title + '"');
+            station.kept = !station.kept;
+            if (!folder.finding && !station.kept) { row.remove(); return; }
+            keep.textContent = station.kept ? 'Remove' : '★ Keep';
+        } catch (error) {
+            toast(error.message, true);
+        } finally {
+            keep.disabled = false;
+        }
+    });
+    keep.setAttribute('aria-label', (station.kept ? 'Remove ' : 'Keep ') + station.title);
+    row.append(play, keep);
+    return row;
+}
+
+function playStations(folder, stations, index) {
+    music = { folder, live: true, index, tracks: stations.map((station) => ({
+        live: true, id: station.id, title: station.title, path: '', art: station.art || '/tv/radio.svg'
+    })) };
+    document.body.classList.add('music-on');
+    $('music').hidden = false;
+    playTrack();
+}
+
+/** What the station says it plays, asked for while it plays. */
+async function followStation(playing) {
+    const station = playing.tracks[playing.index];
+    const answer = await getJson('/api/radio?playing=' + encodeURIComponent(station.id)).catch(() => ({}));
+    if (music !== playing || playing.tracks[playing.index] !== station) { return; }
+    $('music-where').textContent = answer.title ? '♪ ' + answer.title : 'Radio';
+    if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+            title: answer.title || station.title, artist: answer.title ? station.title : 'Radio',
+            artwork: [{ src: station.art }]
+        });
+    }
 }
 
 // -- a video's page ---------------------------------------------------------------------------------
@@ -667,6 +769,21 @@ function playTracks(folder, tracks, index) {
 
 function playTrack() {
     const track = music.tracks[music.index];
+    clearInterval(music.titles);
+    if (track.live) {
+        audio.src = '/radio/stream?id=' + encodeURIComponent(track.id);
+        audio.play().catch(() => { /* waits for a tap */ });
+        $('music-title').textContent = track.title;
+        $('music-where').textContent = 'Radio';
+        $('music-art').style.visibility = 'hidden';
+        $('music-art').src = track.art;
+        document.querySelectorAll('.row.playing').forEach((row) => row.classList.remove('playing'));
+        document.querySelector('.row[data-station="' + CSS.escape(track.id) + '"]')?.classList.add('playing');
+        const playing = music;
+        followStation(playing);
+        music.titles = setInterval(() => followStation(playing), 10000);
+        return;
+    }
     audio.src = '/media?path=' + encodeURIComponent(track.path);
     audio.play().catch(() => { /* waits for a tap */ });
     $('music-title').textContent = track.title || track.name;
@@ -685,6 +802,12 @@ function playTrack() {
 
 function stepTrack(step) {
     if (!music) { return; }
+    // A station goes round the others of its list.
+    if (music.live) {
+        music.index = (music.index + step + music.tracks.length) % music.tracks.length;
+        playTrack();
+        return;
+    }
     const index = music.index + step;
     if (index < 0 || index >= music.tracks.length) { return; }
     music.index = index;
@@ -692,6 +815,7 @@ function stepTrack(step) {
 }
 
 function stopMusic() {
+    if (music) { clearInterval(music.titles); }
     music = null;
     audio.pause();
     audio.removeAttribute('src');
@@ -700,12 +824,22 @@ function stopMusic() {
     document.querySelectorAll('.row.playing').forEach((row) => row.classList.remove('playing'));
 }
 
-audio.addEventListener('ended', () => stepTrack(1));
+audio.addEventListener('ended', () => {
+    if (music && music.live) { stopMusic(); toast('The station stopped sending', true); return; }
+    stepTrack(1);
+});
+audio.addEventListener('error', () => {
+    if (music && music.live) { stopMusic(); toast('The station is not answering', true); }
+});
 // An album without a cover leaves the place empty rather than showing a broken picture.
 $('music-art').addEventListener('load', () => { $('music-art').style.visibility = ''; });
 audio.addEventListener('play', () => { $('music-play').textContent = '⏸'; });
 audio.addEventListener('pause', () => { $('music-play').textContent = '▶'; });
-$('music-play').addEventListener('click', () => { if (audio.paused) { audio.play(); } else { audio.pause(); } });
+$('music-play').addEventListener('click', () => {
+    // A station paused goes on from what it plays now.
+    if (audio.paused && music && music.live) { playTrack(); return; }
+    if (audio.paused) { audio.play(); } else { audio.pause(); }
+});
 $('music-prev').addEventListener('click', () => stepTrack(-1));
 $('music-next').addEventListener('click', () => stepTrack(1));
 $('music-stop').addEventListener('click', stopMusic);

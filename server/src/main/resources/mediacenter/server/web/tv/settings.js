@@ -63,7 +63,9 @@
                 { key: 'slideshowSkip', type: 'list', label: 'Slideshow music: never play', item: 'artist or genre',
                   help: 'An artist\'s folder name, or part of a genre (metal also skips heavy metal).' },
                 { key: 'artistInfo', type: 'bool', label: 'Look up artists on Wikipedia',
-                  help: 'Shown beside an artist\'s folder, with facts Ollama\'s model picks out of the article.' }
+                  help: 'Shown beside an artist\'s folder, with facts Ollama\'s model picks out of the article.' },
+                { key: 'radio', type: 'bool', label: 'Internet radio',
+                  help: 'A music root starts with Radio: stations found in radio-browser\'s free directory, played through this computer.' }
             ] }
         ] },
         { id: 'converting', title: 'Converting', groups: [

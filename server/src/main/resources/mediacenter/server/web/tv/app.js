@@ -319,7 +319,7 @@
         folder.entries = folder.entries.filter(function (entry) {
             return entry.type !== 'slideshow' && entry.type !== 'nowplaying' && entry.type !== 'ffmpeg'
                 && entry.type !== 'topic' && entry.type !== 'photosearch' && entry.type !== 'playlist'
-                && entry.type !== 'continue';
+                && entry.type !== 'continue' && entry.type !== 'findstations';
         });
         // A series goes on where it stopped: in its folder, and at the top of the root for each seen lately.
         var continuing = (folder.continues || []).map(function (series, i) {
@@ -329,6 +329,11 @@
             continuing.push(continueRow(folder['continue'], '\u0000continue', 'Continue: ' + episodeName(folder['continue'].next)));
         }
         folder.entries = continuing.concat(folder.entries);
+        // The radio's folder, and the stations found, start with finding more.
+        if (folder.radio) {
+            folder.entries = [{ type: 'findstations', name: '\u0000findstations',
+                title: folder.finding ? 'Find other stations…' : 'Find stations…' }].concat(folder.entries);
+        }
         // A folder of photographs, or of folders of them, starts with its slideshow.
         if (folder.rootType === 'photos' && folder.entries.some(function (entry) {
             return entry.type === 'photo' || entry.type === 'dir';
@@ -366,7 +371,9 @@
         state.folder = folder;
         setTimeout(updateScrollers, 0);
         el.title.textContent = folder.name || 'Aurora';
-        el.crumbs.textContent = folder.path.split('/').slice(0, -1).join('  ›  ');
+        el.crumbs.textContent = folder.path.split('/').slice(0, -1).map(function (name) {
+            return name === ':radio' ? 'Radio' : name;
+        }).join('  ›  ');
         el.list.innerHTML = '';
         folder.entries.forEach(function (entry, index) { el.list.appendChild(row(entry, index)); });
         if (folder.error) {
@@ -472,6 +479,7 @@
         thumb.className = 'thumb';
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
             : entry.type === 'continue' ? '»' : entry.type === 'moods' ? '✦'
+            : entry.type === 'radio' || entry.type === 'station' ? '◉' : entry.type === 'findstations' ? '⌕'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -983,6 +991,12 @@
         }
         if (entry.type === 'photo') { return ['Photograph', day(entry.modified), onDisk].filter(Boolean).join('  ·  '); }
         if (entry.type === 'track') { return ['Track', megabytes(entry.size), onDisk].filter(Boolean).join('  ·  '); }
+        if (entry.type === 'radio') {
+            return 'Internet radio · ' + (entry.count ? entry.count + (entry.count === 1 ? ' station kept' : ' stations kept')
+                : 'find stations to keep');
+        }
+        if (entry.type === 'findstations') { return 'By name, or by what they play: jazz, BBC, rock, Czech'; }
+        if (entry.type === 'station') { return stationLine(entry); }
         if (entry.type === 'nowplaying') { return 'The music playing, its cover and its words'; }
         var parts = [megabytes(entry.size)];
         if (entry.episode) { parts.unshift('Season ' + entry.season + ', episode ' + entry.episode); }
@@ -1077,6 +1091,9 @@
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'photosearch') { openSearch('photos'); return; }
         if (entry.type === 'playlist') { openSearch('music'); return; }
+        if (entry.type === 'radio') { go(entry.path); return; }
+        if (entry.type === 'findstations') { openSearch('radio'); return; }
+        if (entry.type === 'station') { playStation(state.folder, entry); return; }
         if (entry.type === 'topic') {
             if (entry.kind === 'music') { playlist(entry.title, false, null, true); } else { topicSlideshow(entry.title); }
             return;
@@ -1115,7 +1132,7 @@
     /** Whether a row has a menu: videos, folders, and photographs and tracks, which can be labelled. */
     function hasMenu(entry) {
         return !!entry && (entry.type === 'video' || entry.type === 'dir' || entry.type === 'photo'
-            || entry.type === 'track');
+            || entry.type === 'track' || entry.type === 'station');
     }
 
     /** Asks for labels for a photograph, a track or a folder of either, showing those it has. */
@@ -1154,6 +1171,14 @@
         if (!hasMenu(entry)) { return; }
         var options = [];
         var labelled = state.folder.rootType === 'photos' || state.folder.rootType === 'music';
+        if (entry.type === 'station') {
+            options.push({ label: 'Play', run: activate });
+            options.push(entry.kept
+                ? { label: 'Remove from your stations', run: function () { keepStation(entry, false); } }
+                : { label: 'Keep among your stations', run: function () { keepStation(entry, true); } });
+            ask(entry.title, options);
+            return;
+        }
         if (entry.type === 'photo' || entry.type === 'track') {
             options.push({ label: entry.type === 'photo' ? 'Show' : 'Play', run: activate });
             options.push({ label: 'Labels…', run: function () { editLabels(entry); } });
@@ -1281,6 +1306,8 @@
             example: 'What to see, in any language: sea, Dominicana, no people' },
         music: { title: 'Make a playlist', hint: 'OK to play · Back to close',
             example: 'What to hear, in any language: calm music for a rainy evening' },
+        radio: { title: 'Find radio stations', hint: 'OK to find · Back to close',
+            example: 'A station\'s name, or what it plays: jazz, BBC, rock, Czech' },
         labels: { title: 'Labels', hint: 'OK to keep · Back to close',
             example: 'Words to find it by, with commas between: Grandma, sea, wedding' }
     };
@@ -1315,6 +1342,12 @@
         if (!words) { return; }
         state.lastSearch = state.lastSearch || {};
         state.lastSearch[kind] = words;
+        if (kind === 'radio') {
+            // Found stations are a folder inside the radio's; slashes would make more folders of it.
+            var radio = state.folder.finding ? state.folder.parent : state.folder.path;
+            go(radio + '/:find:' + words.replace(/\//g, ' '));
+            return;
+        }
         if (kind === 'music') { playlist(words); } else { searchSlideshow(words); }
     }
 
@@ -1458,6 +1491,58 @@
         playTracks(tracks, Math.max(0, index));
     }
 
+    /**
+     * A station, through the server, as it plays now; the folder's other
+     * stations are the next and the one before.
+     */
+    function playStation(folder, entry) {
+        var stations = folder.entries.filter(function (row) { return row.type === 'station'; }).map(function (row) {
+            return { live: true, id: row.id, title: row.title, folder: 'Radio', art: row.art || '/tv/radio.svg',
+                line: stationLine(row) };
+        });
+        var index = stations.findIndex(function (station) { return station.id === entry.id; });
+        playTracks(stations, Math.max(0, index));
+    }
+
+    /** What a station plays, from where, and how well. */
+    function stationLine(entry) {
+        var tags = (entry.tags || '').split(',').map(function (tag) { return tag.trim(); }).filter(Boolean).slice(0, 3);
+        return [entry.country, tags.join(', '),
+            entry.codec ? entry.codec + (entry.bitrate ? ' ' + entry.bitrate + ' kb/s' : '') : '',
+            entry.kept === false ? '' : 'kept'].filter(Boolean).join('  ·  ');
+    }
+
+    /** Keeps a station found, or lets one kept go; the folder shown again. */
+    function keepStation(entry, keep) {
+        fetch('/api/radio', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(keep ? { keep: entry.id } : { drop: entry.id }) })
+            .then(function (response) { return response.json(); })
+            .then(function (answer) {
+                if (answer.error) { toast(answer.error); return; }
+                toast(keep ? 'Kept "' + entry.title + '" among your stations' : 'Let "' + entry.title + '" go');
+                load(state.folder.path, true);
+            })
+            .catch(function () { toast('The server is not answering'); });
+    }
+
+    var STATION_TITLE_MS = 10000;
+
+    /** What the station says it is playing, asked for while it plays. */
+    function followStation(playing) {
+        var station = playing.tracks[playing.index];
+        fetch('/api/radio?playing=' + encodeURIComponent(station.id))
+            .then(function (response) { return response.ok ? response.json() : {}; })
+            .then(function (answer) {
+                if (music !== playing || playing.tracks[playing.index] !== station) { return; }
+                if ((answer.title || '') !== (station.now || '')) {
+                    station.now = answer.title || '';
+                    nowPlaying();
+                    if (state.musicView) { showMusicView(); }
+                }
+            })
+            .catch(function () { });
+    }
+
     /** Every track in a folder and the folders inside, in order or shuffled. */
     function playTracksBelow(entry, shuffled) {
         toast('Gathering the music in "' + shownName(entry) + '"…');
@@ -1511,7 +1596,8 @@
     /** Whether any music is playing, the library's or a slideshow's. */
     function anyMusic() {
         var viewing = state.viewing;
-        return musicPlaying() || !!(viewing && viewing.music && !viewing.music.audio.paused);
+        // A station's sound is not made into video, as tracks are: it keeps no screen on.
+        return musicPlaying() && !music.live || !!(viewing && viewing.music && !viewing.music.audio.paused);
     }
 
     /** The keep-awake video plays while the screen should stay on and no music does that already. */
@@ -1718,12 +1804,23 @@
             var audio = pageAudio();
             music = { audio: audio, tracks: [], index: 0, failures: 0 };
             audio.addEventListener('ended', function () {
+                if (music && music.audio === audio && music.live) {
+                    stopLibraryMusic();
+                    toast('The station stopped sending');
+                    return;
+                }
                 if (music && music.audio === audio && music.timing && !music.timing.done) {
                     music.timing.done = true;
                     musicStep(1, true);
                 }
             });
             audio.addEventListener('error', function () {
+                // A station that stops is not skipped for the next: what to hear instead is the listener's to say.
+                if (music && music.audio === audio && music.live) {
+                    stopLibraryMusic();
+                    toast('The station stopped sending');
+                    return;
+                }
                 // One that will not play is skipped; a run of them stops.
                 if (music && music.audio === audio && ++music.failures < 5) { musicStep(1, true); }
                 else { stopLibraryMusic(); toast('This music cannot be played'); }
@@ -1735,6 +1832,7 @@
             music.clock = setInterval(nowTime, 500);
         }
         var started = !music.tracks.length;
+        music.live = !!(tracks[index] && tracks[index].live);
         music.tracks = tracks;
         music.index = index;
         playTrack();
@@ -1743,6 +1841,22 @@
 
     function playTrack() {
         var track = music.tracks[music.index];
+        clearInterval(music.titles);
+        if (track.live) {
+            // As it plays now: no length, no clock of its own, nothing to prepare.
+            music.audio.src = '/radio/stream?id=' + encodeURIComponent(track.id);
+            music.timing = null;
+            var listening = music.audio.play();
+            if (listening && listening.catch) { listening.catch(function () { }); }
+            refreshAwake();
+            track.now = '';
+            var playing = music;
+            followStation(playing);
+            music.titles = setInterval(function () { followStation(playing); }, STATION_TITLE_MS);
+            nowPlaying();
+            if (state.musicView) { showMusicView(); }
+            return;
+        }
         music.audio.src = trackSource('path=' + encodeURIComponent(track.path), '/media?path=' + encodeURIComponent(track.path));
         var following = music.tracks[music.index + 1];
         if (following) { prepareTrack('path=' + encodeURIComponent(following.path)); }
@@ -1760,6 +1874,12 @@
     function musicStep(delta, byItself) {
         if (!music) { return; }
         if (music.timing && music.timing.mix) { mixStep(delta); return; }
+        // A station goes round its folder's others.
+        if (music.live) {
+            music.index = (music.index + delta + music.tracks.length) % music.tracks.length;
+            playTrack();
+            return;
+        }
         // Back to the start of this one first, as players do, unless it has only just begun.
         if (delta < 0 && trackTime(music.audio, music.timing) > 3) { playTrack(); return; }
         var next = music.index + delta;
@@ -1773,6 +1893,8 @@
 
     function musicToggle() {
         if (!music) { return; }
+        // A station paused goes on from what it plays now, not from where it was.
+        if (music.live && music.audio.paused) { playTrack(); return; }
         if (music.audio.paused) {
             var playing = music.audio.play();
             if (playing && playing.catch) { playing.catch(function () { }); }
@@ -1789,6 +1911,7 @@
         var audio = music.audio;
         clearInterval(music.clock);
         clearInterval(music.partsPoll);
+        clearInterval(music.titles);
         music = null;
         setTimeout(function () { dropAudio(audio); }, 0);
         refreshAwake();
@@ -1830,6 +1953,13 @@
         el['now-playing'].hidden = false;
         el['now-playing'].classList.toggle('paused', music.audio.paused);
         el['now-title'].textContent = track.title;
+        if (track.live) {
+            el['now-where'].textContent = track.now ? '♪  ' + track.now : 'Radio';
+            if (el['now-art'].dataset.art !== track.art) { showArt(el['now-art'], track.art); }
+            nowTime();
+            if (wasHidden) { setTimeout(updateScrollers, 0); }
+            return;
+        }
         el['now-where'].textContent = track.folder.split('/').slice(1).join('  ›  ')
             + ((music.total || music.tracks.length) > 1
                 ? '   ·   ' + (music.index + 1) + ' of ' + (music.total || music.tracks.length) : '');
@@ -1850,6 +1980,11 @@
                 nowPlaying();
                 if (state.musicView) { showMusicView(); }
             }
+        }
+        if (music.live) {
+            el['now-time'].textContent = audio.paused ? 'Paused' : 'Live';
+            if (state.musicView) { el['mv-time'].textContent = el['now-time'].textContent; el['mv-bar-fill'].style.width = '0'; }
+            return;
         }
         if (trackOver(audio, music.timing)) { musicStep(1, true); return; }
         var now = trackTime(audio, music.timing);
@@ -1886,6 +2021,14 @@
         var track = music.tracks[music.index];
         showArt(el['mv-art'], track.art);
         el['mv-title'].textContent = track.title;
+        if (track.live) {
+            el['mv-where'].textContent = track.line || 'Radio';
+            // No words to follow: what the station says it plays, large, in their place.
+            lyricsNote(track.now ? '♪  ' + track.now : 'Live radio');
+            keepAwake(!music.audio.paused);
+            nowTime();
+            return;
+        }
         el['mv-where'].textContent = track.folder.split('/').slice(1).join('  ›  ');
         // Words follow the music: the screen stays on while they do.
         keepAwake(!music.audio.paused);
@@ -2002,7 +2145,7 @@
         switch (code) {
             case KEY.PAUSE: case KEY.PLAY_PAUSE: musicToggle(); return true;
             case KEY.PLAY:
-                if (entry && entry.type === 'track') { return false; }
+                if (entry && (entry.type === 'track' || entry.type === 'station')) { return false; }
                 if (music.audio.paused) { musicToggle(); }
                 return true;
             case KEY.FAST_FORWARD: musicStep(1, false); return true;

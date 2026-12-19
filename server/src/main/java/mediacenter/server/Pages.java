@@ -66,6 +66,7 @@ final class Pages {
             Map.entry(TV + "keepawake.mp4", "tv/keepawake.mp4"),
             Map.entry(TV + "moods-photos.svg", "tv/moods-photos.svg"),
             Map.entry(TV + "moods-music.svg", "tv/moods-music.svg"),
+            Map.entry(TV + "radio.svg", "tv/radio.svg"),
             // Where the television's files were before they moved.
             Map.entry("/app.js", "tv/app.js"),
             Map.entry("/style.css", "tv/style.css"),

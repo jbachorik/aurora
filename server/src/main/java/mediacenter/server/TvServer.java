@@ -191,6 +191,10 @@ public final class TvServer implements AutoCloseable {
     private final Map<Path, Soundtrack> musicTracks = new ConcurrentHashMap<>();
     private final Optional<MusicCovers> covers;
     private final Optional<MusicLyrics> lyrics;
+    private final boolean radioOn;
+    private final RadioStations stations;
+    private final RadioDirectory radioDirectory;
+    private final RadioRelay radioRelay;
     private final Optional<ArtistInfo> artists;
     /** Kept to be closed with the server; tests hand in their own and have none. */
     private Optional<ConversionTools> tools = Optional.empty();
@@ -284,6 +288,10 @@ public final class TvServer implements AutoCloseable {
                 ? Optional.of(MusicLyrics.online(settings.stateDirectory().resolve(LYRICS_FOLDER),
                         URI.create(settings.music().lyricsUrl()), Clock.systemUTC()))
                 : Optional.empty();
+        this.radioOn = settings.music().radio();
+        this.stations = new RadioStations(settings.stateDirectory());
+        this.radioDirectory = RadioDirectory.online(URI.create(settings.music().radioDirectoryUrl()));
+        this.radioRelay = new RadioRelay(Clock.systemUTC());
         this.artists = settings.music().artistInfo()
                 ? Optional.of(ArtistInfo.online(settings.stateDirectory().resolve(ARTISTS_FOLDER),
                         URI.create(settings.music().artistInfoUrl()), textModel(settings).map(model -> (prompt, subject) ->
@@ -326,6 +334,8 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/soundtrack", asked(this::handleSoundtrackList));
         server.createContext("/api/tracks", asked(this::handleTracks));
         server.createContext("/api/lyrics", asked(this::handleLyrics));
+        server.createContext("/api/radio", asked(this::handleRadio));
+        server.createContext("/radio/stream", asked(this::handleRadioStream));
         server.createContext("/soundtrack", asked(this::handleSoundtrack));
     }
 
@@ -1425,6 +1435,17 @@ public final class TvServer implements AutoCloseable {
             respondJson(exchange, 200, listRoots());
             return;
         }
+        int radio = path.indexOf("/" + RADIO);
+        if (radio > 0 && radioOn) {
+            Optional<JsonObject> found = library.resolve(path.substring(0, radio))
+                    .flatMap(within -> listRadio(within, path.substring(radio + 1 + RADIO.length())));
+            if (found.isEmpty()) {
+                respondJson(exchange, 404, error("There is no such folder"));
+            } else {
+                respondJson(exchange, 200, found.get());
+            }
+            return;
+        }
         if (path.endsWith("/" + MOODS)) {
             Optional<JsonObject> moods = library.resolve(path.substring(0, path.length() - MOODS.length() - 1))
                     .flatMap(this::listMoods);
@@ -1449,6 +1470,166 @@ public final class TvServer implements AutoCloseable {
      * never hold a colon.
      */
     static final String MOODS = ":moods";
+
+    /** The folder, in a music root, of its radio stations: a name no folder on disk can have. */
+    static final String RADIO = ":radio";
+    /** Inside it, the folder of the stations found for some words: ":find:" and the words. */
+    static final String FIND = ":find:";
+
+    /** The row that opens the radio stations. */
+    private JsonObject radioRow(Location root) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("radio"));
+        members.put("name", new JsonString(RADIO));
+        members.put("title", new JsonString("Radio"));
+        members.put("path", new JsonString(Library.child(root.relative(), RADIO)));
+        members.put("count", new JsonNumber(stations.kept().size()));
+        members.put("art", new JsonString("/tv/radio.svg"));
+        return new JsonObject(members);
+    }
+
+    /**
+     * The radio stations kept, or, past {@link #FIND}, those the directory
+     * finds for the words; a root that is not of music has none.
+     *
+     * @param rest what follows the radio folder's name in the path: nothing, or "/:find:" and the words
+     */
+    private Optional<JsonObject> listRadio(Location root, String rest) {
+        if (!root.root() || library.rootOf(root.relative()).map(MediaRoot::type).orElse(null) != MediaRootType.MUSIC) {
+            return Optional.empty();
+        }
+        String radioPath = Library.child(root.relative(), RADIO);
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("rootType", new JsonString("music"));
+        body.put("loading", new JsonBoolean(false));
+        body.put("radio", new JsonBoolean(true));
+        List<RadioStation> shown;
+        if (rest.isEmpty()) {
+            body.put("path", new JsonString(radioPath));
+            body.put("name", new JsonString("Radio"));
+            body.put("parent", new JsonString(root.relative()));
+            shown = stations.kept();
+        } else if (rest.startsWith("/" + FIND) && !rest.substring(1 + FIND.length()).isBlank()) {
+            String words = rest.substring(1 + FIND.length()).strip();
+            body.put("path", new JsonString(radioPath + "/" + FIND + words));
+            body.put("name", new JsonString("Stations for \u201c" + words + "\u201d"));
+            body.put("parent", new JsonString(radioPath));
+            body.put("finding", new JsonString(words));
+            Optional<List<RadioStation>> found = radioDirectory.search(words);
+            found.ifPresent(stations::found);
+            if (found.isEmpty()) {
+                body.put("error", new JsonString("The station directory is not answering; try again in a while"));
+            }
+            shown = found.orElse(List.of());
+        } else {
+            return Optional.empty();
+        }
+        body.put("entries", new JsonArray(shown.stream().<JsonValue>map(this::stationRow).toList()));
+        return Optional.of(new JsonObject(body));
+    }
+
+    private JsonObject stationRow(RadioStation station) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("type", new JsonString("station"));
+        members.put("name", new JsonString(station.id()));
+        members.put("id", new JsonString(station.id()));
+        members.put("title", new JsonString(station.name()));
+        members.put("kept", new JsonBoolean(stations.isKept(station.id())));
+        members.put("country", new JsonString(station.country()));
+        members.put("tags", new JsonString(station.tags()));
+        members.put("codec", new JsonString(station.codec()));
+        members.put("bitrate", new JsonNumber(station.bitrate()));
+        members.put("homepage", new JsonString(station.homepage()));
+        // The station's own picture, from its own site; the page shows a symbol where it does not come.
+        if (station.favicon().startsWith("http://") || station.favicon().startsWith("https://")) {
+            members.put("art", new JsonString(station.favicon()));
+        }
+        return new JsonObject(members);
+    }
+
+    /**
+     * The radio stations: {@code GET ?playing=<id>} says what the station says
+     * is playing; {@code POST {"keep": id}} keeps one found, {@code {"drop": id}}
+     * lets one go.
+     */
+    private void handleRadio(HttpExchange exchange) throws IOException {
+        if (!radioOn) {
+            respondJson(exchange, 404, error("Radio is turned off in the settings"));
+            return;
+        }
+        if (isRead(exchange)) {
+            String id = query(exchange).getOrDefault("playing", "");
+            Map<String, JsonValue> body = new LinkedHashMap<>();
+            radioRelay.playing(id).ifPresent(title -> body.put("title", new JsonString(title)));
+            respondJson(exchange, 200, new JsonObject(body));
+            return;
+        }
+        if (!exchange.getRequestMethod().equals("POST")) {
+            respondJson(exchange, 405, error("Use GET or POST"));
+            return;
+        }
+        JsonObject request;
+        try {
+            request = Json.parseObject(new String(exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES),
+                    StandardCharsets.UTF_8));
+        } catch (JsonException e) {
+            respondJson(exchange, 400, error("Send {\"keep\": id} or {\"drop\": id}"));
+            return;
+        }
+        Optional<String> keep = request.nonBlankString("keep");
+        Optional<String> drop = request.nonBlankString("drop");
+        if (keep.isPresent()) {
+            if (!stations.keep(keep.get())) {
+                respondJson(exchange, 404, error("That station was not found lately; find it again"));
+                return;
+            }
+            respondJson(exchange, 200, new JsonObject(Map.of("kept", new JsonBoolean(true))));
+        } else if (drop.isPresent()) {
+            stations.drop(drop.get());
+            respondJson(exchange, 200, new JsonObject(Map.of("kept", new JsonBoolean(false))));
+        } else {
+            respondJson(exchange, 400, error("Send {\"keep\": id} or {\"drop\": id}"));
+        }
+    }
+
+    /**
+     * A station's sound, {@code ?id=}, passed on as it comes, for as long as
+     * the page listens; only stations kept or found lately.
+     */
+    private void handleRadioStream(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Optional<RadioStation> station = radioOn ? stations.station(query(exchange).getOrDefault("id", ""))
+                : Optional.empty();
+        if (station.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such station"));
+            return;
+        }
+        RadioRelay.Answer answer;
+        try {
+            answer = radioRelay.open(station.get().url());
+        } catch (IOException e) {
+            LOG.info(() -> "The station " + station.get().name() + " could not be played: " + e.getMessage());
+            respondJson(exchange, 502, error("The station is not answering"));
+            return;
+        }
+        try (answer) {
+            String type = answer.header("content-type").map(value -> value.split(";")[0].strip())
+                    .filter(value -> value.startsWith("audio/") || value.startsWith("application/ogg"))
+                    .map(value -> value.equals("audio/aacp") || value.equals("audio/x-aac") ? "audio/aac" : value)
+                    .orElse(station.get().codec().startsWith("AAC") ? "audio/aac" : "audio/mpeg");
+            exchange.getResponseHeaders().set("Content-Type", type);
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream page = exchange.getResponseBody()) {
+                radioRelay.relay(station.get().id(), answer, page);
+            } catch (IOException e) {
+                // The page stopped listening, or the station stopped sending: either ends it.
+            }
+        }
+    }
 
     /** The topics a folder offers to pick by mood: photographs' at a photo root's top, the slideshows' music. */
     private List<Map.Entry<String, String>> topicsOf(Location location) {
@@ -1573,6 +1754,11 @@ public final class TvServer implements AutoCloseable {
         // A run of episodes: one finished leads to the next, whatever the root.
         body.put("episodes", new JsonBoolean(listing.isPresent() && EpisodeOrder.isRun(listing.get().entries().stream()
                 .filter(entry -> !entry.directory()).map(Entry::name).toList())));
+        // A music root starts with its radio stations, a folder of their own.
+        if (radioOn && location.root()
+                && library.rootOf(location.relative()).map(MediaRoot::type).orElse(null) == MediaRootType.MUSIC) {
+            entries.addFirst(radioRow(location));
+        }
         // The ready-made topics are a folder of their own, first, apart from the folders on disk.
         List<Map.Entry<String, String>> offered = listing.isPresent() ? topicsOf(location) : List.of();
         if (!offered.isEmpty()) {
