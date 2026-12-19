@@ -2158,7 +2158,7 @@ public final class TvServer implements AutoCloseable {
     }
 
     /** Today's pick as a folder: the films, then the series, each a row to read about and turn down. */
-    private static JsonObject listPicks(DailyPick.Today today) {
+    private JsonObject listPicks(DailyPick.Today today) {
         Map<String, JsonValue> body = new LinkedHashMap<>();
         body.put("path", new JsonString(PICKS));
         body.put("name", new JsonString("Today's pick"));
@@ -2175,12 +2175,15 @@ public final class TvServer implements AutoCloseable {
         return new JsonObject(body);
     }
 
-    private static List<JsonValue> pickRows(DailyPick.Today today) {
+    private List<JsonValue> pickRows(DailyPick.Today today) {
+        String searchUrl = settings.scraping().pickSearchUrl();
         return today.picks().stream().<JsonValue>map(pick -> {
             Map<String, JsonValue> members = new LinkedHashMap<>(DailyPick.toJson(pick).members());
             members.put("type", new JsonString("pick"));
             members.put("name", new JsonString(pick.kind().word + ":" + pick.title().id()));
             pick.title().posterUrl().ifPresent(poster -> members.put("art", new JsonString(poster)));
+            DailyPick.searchLink(searchUrl, pick.title())
+                    .ifPresent(link -> members.put("search", new JsonString(link)));
             return new JsonObject(members);
         }).toList();
     }

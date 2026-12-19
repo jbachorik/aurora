@@ -242,12 +242,15 @@ class TvSettingsTest {
         assertEquals(0.0, own.scraping().ollamaPricePerMillionTokens(), "a subscription");
         assertEquals(TvSettings.Scraping.DEFAULT_JEV_PRICE_PER_MILLION_TOKENS, own.scraping().jevPricePerMillionTokens());
         assertEquals(0.0, own.scraping().ollamaPriceOnDefapiPerMillionTokens());
+        assertEquals("", own.scraping().pickSearchUrl(), "no Look it up unless an address is given");
 
         TvSettings priced = TvSettings.fromJson(Json.parseObject("""
                 {"mediaRoots": [{"path": "V"}],
                  "scraper": {"ollamaPricePerMillionTokens": 0.5, "jevPricePerMillionTokens": 0.1,
-                             "ollamaPriceOnDefapiPerMillionTokens": 0.2, "ollamaVisionModel": "eyes"}}
+                             "ollamaPriceOnDefapiPerMillionTokens": 0.2, "ollamaVisionModel": "eyes",
+                             "pickSearchUrl": " https://find.example/search/{title} "}}
                 """), STATE);
+        assertEquals("https://find.example/search/{title}", priced.scraping().pickSearchUrl());
         assertEquals(priced, TvSettings.fromJson(Json.parseObject(Json.write(priced.toJson())), STATE));
         assertEquals(0.2, priced.scraping().ollamaPriceOnDefapiPerMillionTokens());
         assertEquals("eyes", priced.scraping().ollamaVisionModel());

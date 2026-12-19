@@ -994,6 +994,15 @@ library's titles that led to it count for less as seeds, and the model is told
 what was turned down so that it steers away from the like. The day's pick, what
 was offered and what was turned down are kept in `daily-pick.json`.
 
+To read more about one, set **Look up today's pick at** in Settings
+(`scraper.pickSearchUrl`) to a search address with `{title}` where the title
+goes, for instance `https://www.google.com/search?q={title}%20{year}`;
+`{year}` is its year. Each pick then has **Look it up**: on the television in
+its menu, opening the address in the television's own browser while Aurora
+waits behind it; in the web app a button that opens it in a new tab. The
+television needs the Aurora app from version 1.1.0 for this, built and
+installed again as in the development guides.
+
 #### Titles and posters
 
 In roots of the kind `tv` or `movies`, the server identifies folders the way
@@ -1086,7 +1095,7 @@ a page.
 | --- | --- |
 | `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork; in a `tv` root, the series to continue |
 | `GET /api/continue` | Continue watching: the series to go on with and the films stopped part-way, as `{title, series?, next}`; `pending` while a folder it needs is being read |
-| `GET /api/picks` | Today's pick: `{entries: [{kind: "film" or "series", id, title, originalTitle?, year?, overview, poster?, art?, rating, votes, language?, why, because}], pending?}`; `pending` while the day's is still being chosen, meanwhile the last day's |
+| `GET /api/picks` | Today's pick: `{entries: [{kind: "film" or "series", id, title, originalTitle?, year?, overview, poster?, art?, rating, votes, language?, why, because, search?}], pending?}`; `search` is the title's lookup address when `scraper.pickSearchUrl` is set; `pending` while the day's is still being chosen, meanwhile the last day's |
 | `POST /api/picks` | `{"kind": …, "id": …}`: turns a pick down for good; answers with the day's picks, a spare in its place |
 | `GET /api/ls?path=:picks` | Today's pick as a folder of `pick` rows, as the television opens it from the top of the library |
 | `POST /api/continue` | `{"path": …}`, a row's `series` or film: takes it out of Continue watching, and a series' Continue out of its folder, until something of it is played again |

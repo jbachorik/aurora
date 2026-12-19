@@ -436,7 +436,16 @@ function pickCard(pick, turnDown) {
         }
     });
     refuse.title = 'It will not come back, and what led to it counts for less';
-    holder.append(card, about, refuse);
+    const actions = element('div', 'pick-actions');
+    if (pick.search) {
+        const look = element('a', 'button ghost', 'Look it up');
+        look.href = pick.search;
+        look.target = '_blank';
+        look.rel = 'noopener noreferrer';
+        actions.appendChild(look);
+    }
+    actions.appendChild(refuse);
+    holder.append(card, about, actions);
     return holder;
 }
 

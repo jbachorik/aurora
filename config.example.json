@@ -44,7 +44,8 @@
     "ollamaApiKey": "",
     "jevApiKey": "",
     "jevEndpoint": "https://api.defapi.org",
-    "jevModel": "typesafe/jev-1.14.0"
+    "jevModel": "typesafe/jev-1.14.0",
+    "pickSearchUrl": ""
   },
 
   "conversion": {

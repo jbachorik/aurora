@@ -194,4 +194,19 @@ class DailyPickTest {
         assertTrue(daily.today().picks().isEmpty());
         assertFalse(daily.today().pending());
     }
+
+    @Test
+    @DisplayName("a title is looked up at the address set, its name made safe for it")
+    void searchLink() {
+        Recommendation amelie = new Recommendation(7, "Amélie & Co: 50% off?", Optional.empty(), Optional.of(2001),
+                Optional.empty(), Optional.empty(), 8, 1000, Optional.empty());
+
+        assertEquals(Optional.of("https://find.example/search/Am%C3%A9lie%20%26%20Co%3A%2050%25%20off%3F?y=2001"),
+                DailyPick.searchLink("https://find.example/search/{title}?y={year}", amelie));
+        assertEquals(Optional.empty(), DailyPick.searchLink("", amelie));
+        assertEquals(Optional.of("https://find.example/?q=Am%C3%A9lie%20%26%20Co%3A%2050%25%20off%3F&y="),
+                DailyPick.searchLink("https://find.example/?q={title}&y={year}",
+                        new Recommendation(7, amelie.title(), Optional.empty(), Optional.empty(), Optional.empty(),
+                                Optional.empty(), 8, 1000, Optional.empty())));
+    }
 }

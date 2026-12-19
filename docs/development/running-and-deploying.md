@@ -146,4 +146,7 @@ screen. `build.ps1 -Server http://<server>:8642` builds the signed `.wgt`;
 add `-Television <address> -Install` to install it on a television in
 developer mode. It needs Tizen Studio with the TV extension and a Samsung
 certificate profile. A new server version reaches the television without
-building the app again.
+building the app again; the app itself needs building and installing again
+only when `config.xml` changes, as at 1.1.0, which added the
+`application.launch` privilege so that the page can open the television's
+browser (Today's pick's **Look it up**).
