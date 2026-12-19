@@ -24,7 +24,7 @@
 
     var el = {};
     ['title', 'crumbs', 'gear', 'list', 'poster-image', 'detail-name', 'detail-meta', 'detail-overview', 'poster-text', 'status', 'dialog',
-        'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title',
+        'dialog-title', 'dialog-options', 'player', 'video', 'overlay', 'overlay-title', 'up-next',
         'bar-fill', 'overlay-time', 'controls', 'toast', 'search', 'search-title', 'search-hint', 'search-input', 'photos', 'photo-a', 'photo-b', 'photo-caption', 'photo-music-wait',
         'photo-keys', 'photo-about', 'photo-what', 'photo-where', 'photo-when',
         'now-playing', 'now-art', 'now-title', 'now-where', 'now-time',
@@ -2620,7 +2620,8 @@
 
     // -- one video after another ------------------------------------------------------
 
-    var UP_NEXT_SECONDS = 10;
+    /** How long before a video ends the next is named, in a corner: Back then stops instead. */
+    var UP_NEXT_SECONDS = 5;
 
     /** The videos below a row of a listing, in the listing's order. */
     function videosAfter(folder, index) {
@@ -2746,10 +2747,9 @@
             .catch(function () { return null; });
     }
 
-    /** At the end of a video: the next one starts after a countdown that OK skips and Back stops. */
-    function offerNext(newSeason) {
-        var next = state.queue[0];
-        if (!next && state.carryFrom) {
+    /** At the end of a video the next one starts at once; it was named in a corner in the last seconds. */
+    function offerNext() {
+        if (!state.queue.length && state.carryFrom) {
             // The season is done: the next one carries on, from its first episode.
             var finished = state.carryFrom;
             state.carryFrom = null;
@@ -2758,32 +2758,22 @@
                 tvLog('series: on into ' + season.path);
                 state.queue = season.videos;
                 state.carryFrom = season.path;
-                offerNext(season.name);
+                toast(season.name);
+                playNext();
             });
             return;
         }
-        if (!next) { return; }
-        var left = UP_NEXT_SECONDS;
-        var options = [
-            { label: '', run: function () { clearInterval(timer); playNext(); } },
-            { label: 'Stop here', run: function () { clearInterval(timer); state.queue = []; state.carryFrom = null; } }
-        ];
-        function label() { return 'Play now (starts in ' + left + ' s)'; }
-        options[0].label = label();
-        ask('Up next: ' + (newSeason ? newSeason + ' · ' : '') + next.title, options, function () { clearInterval(timer); state.queue = []; state.carryFrom = null; });
-        var dialog = state.dialog;
-        var timer = setInterval(function () {
-            if (state.dialog !== dialog) { clearInterval(timer); return; }
-            left -= 1;
-            if (left <= 0) {
-                clearInterval(timer);
-                closeDialog();
-                playNext();
-                return;
-            }
-            var first = el['dialog-options'].firstChild;
-            if (first) { first.textContent = label(); }
-        }, 1000);
+        playNext();
+    }
+
+    /** Near the end, what follows, quietly over the picture; nothing when nothing does. */
+    function showUpNext(left) {
+        var next = state.queue[0];
+        var shown = left > 0 && left <= UP_NEXT_SECONDS && (next || state.carryFrom);
+        el['up-next'].hidden = !shown;
+        if (shown) {
+            el['up-next'].textContent = 'Up next: ' + (next ? shownName(next) : 'the next season') + '  ·  Back stops';
+        }
     }
 
     // -- converting ------------------------------------------------------------------
@@ -2993,6 +2983,7 @@
         report(finished ? lengthOf(state.playing) : video.currentTime);
         state.lastEntry = state.playing;
         state.playing = null;
+        el['up-next'].hidden = true;
         freshRecovery(0);
         el.overlay.classList.remove('paused');
         video.pause();
@@ -3203,6 +3194,7 @@
         if (!state.playing || recovery.loading || recovery.waiting) { return; }
         var length = lengthOf(state.playing);
         if (length > 0) {
+            showUpNext(length - video.currentTime);
             el['bar-fill'].style.width = (100 * video.currentTime / length) + '%';
             el['overlay-time'].textContent = clock(video.currentTime) + ' / ' + clock(length)
                 + (state.playing.live ? '  ·  converting' : '')

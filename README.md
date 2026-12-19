@@ -899,7 +899,8 @@ of films below a `movies` root, a trilogy's say, the films (and, apart from
 them, the folders) are in the order they came out where every one has its year
 from TMDB; a root's own list stays by name. In a folder of episodes, and
 anywhere in a root of the kind `tv`, the next video follows the one that ends:
-"Up next" counts ten seconds, OK starts it at once and Back stops. When a
+in its last five seconds a small "Up next" in a corner names it, and Back
+then stops instead. When a
 season's folder is done, the next folder beside it carries on from its first
 episode, where its name reads as a season ("Season 2", `S02`, "2. řada",
 "Staffel 3", or just "2"), and "Up next" names it; a folder of extras after the

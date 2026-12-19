@@ -203,7 +203,7 @@ footer b { color: var(--mc-text); font-weight: 600; margin-right: 0.4vw; }
 #search-title { font-size: 1.9vw; margin-bottom: 1.4vw; }
 #search-input { width: 52vw; font-size: 1.9vw; padding: 0.9vw 1.2vw; border-radius: 0.8vw; border: 0.18vw solid var(--mc-accent); background: var(--mc-page); color: inherit; }
 #search-hint { margin-top: 1vw; font-size: 1.3vw; opacity: 0.7; }
-#dialog[hidden], #player[hidden], #toast[hidden], #status[hidden] { display: none; }
+#dialog[hidden], #player[hidden], #toast[hidden], #status[hidden], #up-next[hidden] { display: none; }
 .dialog-card { background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: 1.2vw; padding: 2vw 2.5vw; min-width: 36vw; }
 #dialog-title { font-size: 1.9vw; margin-bottom: 1.4vw; }
 .option { padding: 0.9vw 1.4vw; margin-top: 0.7vw; border: 0.18vw solid transparent; border-radius: 0.8vw; background: var(--mc-page); font-size: 1.7vw; }
@@ -220,6 +220,12 @@ footer b { color: var(--mc-text); font-weight: 600; margin-right: 0.4vw; }
     opacity: 0; transition: opacity 0.2s;
 }
 #overlay.visible { opacity: 1; }
+/* The last seconds of a video: what follows, small and out of the way. */
+#up-next {
+    position: absolute; top: 3vh; right: 3vw; z-index: 1; max-width: 40vw;
+    background: rgba(14, 17, 24, 0.75); border-radius: 0.6vw; padding: 0.6vw 1.2vw;
+    font-size: 1.2vw; color: var(--mc-text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 #overlay-title { font-size: 2vw; margin-bottom: 1vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #bar { height: 0.5vw; background: rgba(255, 255, 255, 0.25); border-radius: 0.3vw; }
 #bar-fill { height: 100%; width: 0; background: var(--mc-accent); border-radius: 0.3vw; }
