@@ -2943,10 +2943,12 @@
             video.appendChild(track);
         });
         freshRecovery(from);
-        video.src = entry.media;
+        // As when it is opened again: the start in the address as well.
+        video.src = entry.media + (from > 0 && !entry.live ? '#t=' + from.toFixed(1) : '');
         video.addEventListener('loadedmetadata', function seek() {
             video.removeEventListener('loadedmetadata', seek);
-            if (from > 0) { video.currentTime = from; }
+            if (from > 0 && Math.abs(video.currentTime - from) > 2) { video.currentTime = from; }
+            if (from > 0) { tvLog('starting at ' + clock(from) + ': the player is at ' + clock(video.currentTime)); }
             showSubtitles(shown);
             chooseAudioLanguage();
             var tracks = video.audioTracks;
@@ -2980,7 +2982,11 @@
     function stop(finished, keepQueue) {
         if (!state.playing) { return; }
         if (!finished && !keepQueue) { state.queue = []; state.carryFrom = null; }
-        report(finished ? lengthOf(state.playing) : video.currentTime);
+        clearTimeout(seeking.timer);
+        clearTimeout(seeking.check);
+        var at = seeking.target !== null ? seeking.target : video.currentTime;
+        seeking.target = null;
+        report(finished ? lengthOf(state.playing) : at);
         state.lastEntry = state.playing;
         state.playing = null;
         el['up-next'].hidden = true;
@@ -3055,22 +3061,42 @@
                 recovery.lastMoved = Date.now();
                 return;
             }
-            recovery.loading = true;
-            recovery.lastTime = position;
-            recovery.lastMoved = Date.now();
-            recovery.steadyFrom = position;
-            video.src = entry.media;
-            video.addEventListener('loadedmetadata', function back() {
-                video.removeEventListener('loadedmetadata', back);
-                if (state.playing !== entry) { return; }
-                if (position > 0) { video.currentTime = position; }
-                showSubtitles(subtitle);
-                chooseAudioLanguage();
-            });
-            var started = video.play();
-            if (started && started.catch) { started.catch(function () { /* the error event reports it */ }); }
+            openVideoAt(entry, position, subtitle);
         }, delay * 1000);
         return true;
+    }
+
+    /** Opens the video again from the start of its file and puts it at a position. */
+    function openVideoAt(entry, position, subtitle) {
+        recovery.loading = true;
+        recovery.lastTime = position;
+        recovery.lastMoved = Date.now();
+        recovery.steadyFrom = position;
+        // The start is named twice: in the address, which the player reads as it opens
+        // the file, and once it can play, for a player that ignores the first.
+        video.src = entry.media + (position > 0 ? '#t=' + position.toFixed(1) : '');
+        video.addEventListener('loadedmetadata', function back() {
+            video.removeEventListener('loadedmetadata', back);
+            if (state.playing !== entry) { return; }
+            if (position > 0 && Math.abs(video.currentTime - position) > 2) { video.currentTime = position; }
+            showSubtitles(subtitle);
+            chooseAudioLanguage();
+        });
+        video.addEventListener('playing', function started() {
+            video.removeEventListener('playing', started);
+            if (state.playing !== entry || !(position > 0)) { return; }
+            var at = video.currentTime;
+            tvLog('opened at ' + clock(position) + ': playing from ' + clock(at));
+            if (Math.abs(at - position) > 3) { video.currentTime = position; }
+        });
+        var started = video.play();
+        if (started && started.catch) { started.catch(function () { /* the error event reports it */ }); }
+    }
+
+    /** A jump the player did not make: the video is opened again where it was asked to be. */
+    function openAt(entry, position, why) {
+        tvLog('seek ' + why + '; opening it again there');
+        openVideoAt(entry, position, shownSubtitle());
     }
 
     // Playing, not paused, and the picture has not moved on for a while.
@@ -3176,13 +3202,62 @@
         }, 4000);
     }
 
+    // A jump is gathered while the keys are pressed and made once, when they
+    // stop: the television's player takes one seek at a time, and a press
+    // while it is still seeking can leave it where it was.
+    var SEEK_SETTLES_MILLIS = 600;
+    // How long the player has to get there before the video is opened again at that point.
+    var SEEK_ARRIVES_MILLIS = 5000;
+    var seeking = { target: null, timer: null, check: null };
+
     function seek(delta) {
         // A live stream can be sought only as far as it is converted, which
         // is what the video element's seekable range says.
         var end = video.seekable && video.seekable.length ? video.seekable.end(video.seekable.length - 1) : video.duration;
         if (!isFinite(end)) { return; }
-        video.currentTime = Math.max(0, Math.min(end - 1, video.currentTime + delta));
+        var from = seeking.target !== null ? seeking.target : video.currentTime;
+        seeking.target = Math.max(0, Math.min(end - 1, from + delta));
+        showTime(seeking.target);
+        clearTimeout(seeking.timer);
+        seeking.timer = setTimeout(jump, SEEK_SETTLES_MILLIS);
         flash();
+    }
+
+    function jump() {
+        var entry = state.playing;
+        var target = seeking.target;
+        seeking.target = null;
+        if (!entry || target === null) { return; }
+        var from = video.currentTime;
+        if (ON_TELEVISION && !entry.live) {
+            // The television's player says it moved and plays on where it was: it is
+            // opened again at the point instead, the way it starts at a resume point.
+            tvLog('seek: ' + clock(from) + ' to ' + clock(target) + ' by opening it again there');
+            openVideoAt(entry, target, shownSubtitle());
+            return;
+        }
+        video.currentTime = target;
+        clearTimeout(seeking.check);
+        seeking.check = setTimeout(function () {
+            if (state.playing !== entry || seeking.target !== null) { return; }
+            var at = video.currentTime;
+            tvLog('seek: ' + clock(from) + ' to ' + clock(target) + '; at ' + clock(at) + ' after '
+                + SEEK_ARRIVES_MILLIS / 1000 + ' s (seeking: ' + video.seeking + ', ready: ' + video.readyState + ')');
+            // Still seeking, or somewhere else: opened again where it was asked to be.
+            if (video.seeking || Math.abs(at - target) > SEEK_ARRIVES_MILLIS / 1000 + 3) {
+                openAt(entry, target, 'did not get to ' + clock(target));
+            }
+        }, SEEK_ARRIVES_MILLIS);
+    }
+
+    /** The bar and the time, at a position the video may not be at yet. */
+    function showTime(position) {
+        var length = lengthOf(state.playing);
+        if (!(length > 0)) { return; }
+        el['bar-fill'].style.width = (100 * position / length) + '%';
+        el['overlay-time'].textContent = clock(position) + ' / ' + clock(length)
+            + (state.playing.live ? '  ·  converting' : '')
+            + (video.paused ? '  ·  paused' : '');
     }
 
     function togglePause() {
@@ -3193,13 +3268,9 @@
     video.addEventListener('timeupdate', function () {
         if (!state.playing || recovery.loading || recovery.waiting) { return; }
         var length = lengthOf(state.playing);
-        if (length > 0) {
-            showUpNext(length - video.currentTime);
-            el['bar-fill'].style.width = (100 * video.currentTime / length) + '%';
-            el['overlay-time'].textContent = clock(video.currentTime) + ' / ' + clock(length)
-                + (state.playing.live ? '  ·  converting' : '')
-                + (video.paused ? '  ·  paused' : '');
-        }
+        if (length > 0) { showUpNext(length - video.currentTime); }
+        // While a jump is being gathered the bar shows where it goes.
+        if (seeking.target === null) { showTime(video.currentTime); }
         if (Math.abs(video.currentTime - state.lastReported) >= PROGRESS_INTERVAL_SECONDS) {
             report(video.currentTime);
         }

@@ -2606,6 +2606,13 @@ public final class TvServer implements AutoCloseable {
             respondText(exchange, 404, "Not found");
             return;
         }
+        if (Pages.television(exchange.getRequestHeaders().getFirst("User-Agent"))) {
+            // What the television's player asks for when it starts and when it jumps: few, and
+            // the one place a jump it does not make can be told from one the server answered wrong.
+            String range = exchange.getRequestHeaders().getFirst("Range");
+            LOG.info(() -> "Television asked for " + (range == null ? "all" : range) + " of "
+                    + location.get().name());
+        }
         sendFile(exchange, location.get().path(), "no-cache");
     }
 
