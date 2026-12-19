@@ -509,7 +509,8 @@
         thumb.className = 'thumb';
         thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
             : entry.type === 'continue' ? '»' : entry.type === 'moods' ? '✦'
-            : entry.type === 'radio' || entry.type === 'station' ? '◉' : entry.type === 'findstations' ? '⌕'
+            : entry.type === 'radio' || entry.type === 'station' || entry.type === 'stations' ? '◉'
+            : entry.type === 'findstations' ? '⌕'
             : entry.type === 'photo' ? '▣' : entry.type === 'track' || entry.type === 'nowplaying' ? '♪' : '▶';
         if (entry.art) {
             // In the page from the start, laid out and unseen: a lazy picture
@@ -1024,8 +1025,9 @@
         if (entry.type === 'track') { return ['Track', megabytes(entry.size), onDisk].filter(Boolean).join('  ·  '); }
         if (entry.type === 'radio') {
             return 'Internet radio · ' + (entry.count ? entry.count + (entry.count === 1 ? ' station kept' : ' stations kept')
-                : 'find stations to keep');
+                : 'stations like your music, popular ones, and any you find');
         }
+        if (entry.type === 'stations') { return entry.line || ''; }
         if (entry.type === 'findstations') { return 'By name, or by what they play: jazz, BBC, rock, Czech'; }
         if (entry.type === 'station') { return stationLine(entry); }
         if (entry.type === 'nowplaying') { return 'The music playing, its cover and its words'; }
@@ -1123,7 +1125,7 @@
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
         if (entry.type === 'photosearch') { openSearch('photos'); return; }
         if (entry.type === 'playlist') { openSearch('music'); return; }
-        if (entry.type === 'radio') { go(entry.path); return; }
+        if (entry.type === 'radio' || entry.type === 'stations') { go(entry.path); return; }
         if (entry.type === 'findstations') { openSearch('radio'); return; }
         if (entry.type === 'station') { playStation(state.folder, entry); return; }
         if (entry.type === 'topic') {
@@ -1436,7 +1438,7 @@
         state.lastSearch[kind] = words;
         if (kind === 'radio') {
             // Found stations are a folder inside the radio's; slashes would make more folders of it.
-            var radio = state.folder.finding ? state.folder.parent : state.folder.path;
+            var radio = state.folder.radioHome || (state.folder.finding ? state.folder.parent : state.folder.path);
             go(radio + '/:find:' + words.replace(/\//g, ' '));
             return;
         }

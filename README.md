@@ -1072,7 +1072,7 @@ a page.
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 | `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
 | `GET /api/status` | what runs in the background: labelling, the music's passes, conversions, ffmpeg |
-| `GET /api/ls?path=<music root>/:radio` | the radio stations kept; `…/:radio/:find:<words>` those the directory finds |
+| `GET /api/ls?path=<music root>/:radio` | the radio stations kept, then the ready-made lists; `…/:radio/:find:<words>` those the directory finds; `…/:radio/:popular`, `…/:radio/:genre:<genre>`, `…/:radio/:language:<language>` a list's stations |
 | `POST /api/radio` `{keep: id}` / `{drop: id}`, `GET /api/radio?playing=<id>` | keeps a station found or lets one go; what a station says it is playing |
 | `GET /radio/stream?id=…` | a station's sound, passed on as it comes, what it says it plays taken out |
 
@@ -1317,6 +1317,18 @@ HLS. OK plays one; the folder's other stations are the next and the one
 before, and its menu keeps it among your stations, or lets it go
 (`radio-stations.json` in the state folder). In the web app, Radio has a
 search box, and each station a ★ Keep or Remove.
+
+Nothing has to be kept or looked for: under your stations, Radio has
+ready-made lists. **Popular** is the stations listened to most. Then come
+the genres most of the music is in, up to twelve, and the languages it is
+sung in, up to six (not English, which nearly every station is in), each
+from what the albums were labelled with for slideshows (`music-labels.json`;
+labels made earlier count even with the model off) and given only to a genre
+or language of three albums or more. Each opens the stations of that genre
+or language listened to most; a genre of few stations takes in those of the
+broader genre after its own, "irish folk" those of "folk". A list is asked
+of the directory once a day, and yesterday's is shown where it does not
+answer.
 
 A station plays through the server, which passes its sound on as it comes:
 the page never reaches the station itself, and the server relays only
