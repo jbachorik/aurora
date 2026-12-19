@@ -3213,6 +3213,9 @@
     });
     video.addEventListener('play', function () { showControls(false); });
     video.addEventListener('ended', function () {
+        // Where the television says it ended, against how long it said the video is: a cut ending shows here.
+        tvLog('video ended at ' + clock(video.currentTime) + ' of ' + clock(isFinite(video.duration) ? video.duration : 0)
+            + (state.playing && state.playing.duration ? ' (the file: ' + clock(state.playing.duration) + ')' : ''));
         stop(true);
         offerNext();
     });
