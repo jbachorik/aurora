@@ -909,7 +909,10 @@ last season is not played.
 Paused, a video shows a row of controls under its time: Previous, −10 s,
 Resume, +30 s, Next, Stop, and, where there is a choice, Audio and Subtitles.
 Left and Right walk the row and OK uses the one in focus; Play, Rewind,
-Fast-forward, Stop and Back do what they always do. Previous goes back to the
+Fast-forward, Stop and Back do what they always do. Presses of −10 s, +30 s,
+Left and Right in a row add up on the bar and make one jump once they stop;
+on the television the video is opened again at that point, as its player
+does not move when told to. Previous goes back to the
 start of the video, or, in its first fifteen seconds, to the video before it
 in the folder; Next goes on to the one after, and each keeps where the other
 stopped. Every subtitle file beside the video is offered (`Film.vtt`,
