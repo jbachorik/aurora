@@ -206,9 +206,11 @@ public record TvSettings(
      * @param ollamaPriceOnDefapiPerMillionTokens what a million of Ollama's
      *                    tokens would cost on DefAPI, for comparing; nothing
      *                    leaves the comparison out
-     * @param pickSearchUrl where a title of today's pick is looked up when
-     *                    asked to, with {@code {title}} (and {@code {year}})
-     *                    replaced by the title, URL-encoded; empty for none
+     * @param pickFilmSearchUrl where a film of today's pick is looked up
+     *                    when asked to, with {@code {title}} (and
+     *                    {@code {year}}) replaced by the title, URL-encoded;
+     *                    empty for none
+     * @param pickSeriesSearchUrl the same for a series
      */
     public record Scraping(
             boolean enabled,
@@ -220,10 +222,12 @@ public record TvSettings(
             double ollamaPricePerMillionTokens,
             double jevPricePerMillionTokens,
             double ollamaPriceOnDefapiPerMillionTokens,
-            String pickSearchUrl) {
+            String pickFilmSearchUrl,
+            String pickSeriesSearchUrl) {
 
         public Scraping {
-            pickSearchUrl = pickSearchUrl == null ? "" : pickSearchUrl.strip();
+            pickFilmSearchUrl = pickFilmSearchUrl == null ? "" : pickFilmSearchUrl.strip();
+            pickSeriesSearchUrl = pickSeriesSearchUrl == null ? "" : pickSeriesSearchUrl.strip();
         }
 
         /** DefAPI's price for the decision model, in US dollars. */
@@ -510,7 +514,8 @@ public record TvSettings(
                 number(scraperSection, "jevPricePerMillionTokens").filter(value -> value >= 0)
                         .orElse(Scraping.DEFAULT_JEV_PRICE_PER_MILLION_TOKENS),
                 number(scraperSection, "ollamaPriceOnDefapiPerMillionTokens").filter(value -> value >= 0).orElse(0.0),
-                scraperSection.nonBlankString("pickSearchUrl").orElse(""));
+                scraperSection.nonBlankString("pickFilmSearchUrl").orElse(""),
+                scraperSection.nonBlankString("pickSeriesSearchUrl").orElse(""));
         return new TvSettings(
                 roots,
                 new LinkedHashSet<>(strings(document, "hiddenFolderNames")),
@@ -623,7 +628,8 @@ public record TvSettings(
         scraperMembers.put("jevPricePerMillionTokens", new JsonNumber(scraping.jevPricePerMillionTokens()));
         scraperMembers.put("ollamaPriceOnDefapiPerMillionTokens",
                 new JsonNumber(scraping.ollamaPriceOnDefapiPerMillionTokens()));
-        scraperMembers.put("pickSearchUrl", new JsonString(scraping.pickSearchUrl()));
+        scraperMembers.put("pickFilmSearchUrl", new JsonString(scraping.pickFilmSearchUrl()));
+        scraperMembers.put("pickSeriesSearchUrl", new JsonString(scraping.pickSeriesSearchUrl()));
         document.put("scraper", new JsonObject(scraperMembers));
 
         Map<String, JsonValue> conversionMembers = new LinkedHashMap<>();
