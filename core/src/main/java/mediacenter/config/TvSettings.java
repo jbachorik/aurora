@@ -75,13 +75,22 @@ public record TvSettings(
      *                       about the artist looked up, with facts Ollama's model
      *                       picks out of it where it is set up
      * @param artistInfoUrl  the Wikipedia it is looked up in
+     * @param slideshowEnergy the liveliest a slideshow's track may be, 1 (very
+     *                       quiet) to 5 (loud and fast), as the model labelled it:
+     *                       slideshows want soft music in the background
+     * @param slideshowSkip  artists and genres never played in a slideshow: a
+     *                       name matches a folder of that name in the track's path,
+     *                       or a genre its album was labelled with that contains it
      */
     public record Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl,
-            boolean smartSoundtrack, boolean artistInfo, String artistInfoUrl) {
+            boolean smartSoundtrack, boolean artistInfo, String artistInfoUrl, int slideshowEnergy,
+            List<String> slideshowSkip) {
 
         public static final String DEFAULT_COVER_ART_URL = "https://api.deezer.com";
         public static final String DEFAULT_LYRICS_URL = "https://lrclib.net";
         public static final String DEFAULT_ARTIST_INFO_URL = "https://en.wikipedia.org";
+        public static final int DEFAULT_SLIDESHOW_ENERGY = 2;
+        public static final List<String> DEFAULT_SLIDESHOW_SKIP = List.of("metal", "punk", "hardcore", "industrial");
         public static final Music DEFAULT = new Music(true, true, DEFAULT_COVER_ART_URL, DEFAULT_LYRICS_URL, true,
                 true, DEFAULT_ARTIST_INFO_URL);
 
@@ -89,6 +98,15 @@ public record TvSettings(
             coverArtUrl = coverArtUrl == null || coverArtUrl.isBlank() ? DEFAULT_COVER_ART_URL : coverArtUrl;
             lyricsUrl = lyricsUrl == null || lyricsUrl.isBlank() ? DEFAULT_LYRICS_URL : lyricsUrl;
             artistInfoUrl = artistInfoUrl == null || artistInfoUrl.isBlank() ? DEFAULT_ARTIST_INFO_URL : artistInfoUrl;
+            slideshowEnergy = Math.max(1, Math.min(5, slideshowEnergy));
+            slideshowSkip = slideshowSkip == null ? DEFAULT_SLIDESHOW_SKIP
+                    : slideshowSkip.stream().filter(name -> name != null && !name.isBlank()).map(String::trim).toList();
+        }
+
+        public Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl, boolean smartSoundtrack,
+                boolean artistInfo, String artistInfoUrl) {
+            this(coverArt, lyrics, coverArtUrl, lyricsUrl, smartSoundtrack, artistInfo, artistInfoUrl,
+                    DEFAULT_SLIDESHOW_ENERGY, DEFAULT_SLIDESHOW_SKIP);
         }
 
         public Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl, boolean smartSoundtrack) {
@@ -491,7 +509,11 @@ public record TvSettings(
                 document.nonBlankString("lyricsUrl").orElse(Music.DEFAULT_LYRICS_URL),
                 flag(document, "smartSoundtrack").orElse(true),
                 flag(document, "artistInfo").orElse(true),
-                document.nonBlankString("artistInfoUrl").orElse(Music.DEFAULT_ARTIST_INFO_URL));
+                document.nonBlankString("artistInfoUrl").orElse(Music.DEFAULT_ARTIST_INFO_URL),
+                (int) Math.round(number(document, "slideshowEnergy").orElse((double) Music.DEFAULT_SLIDESHOW_ENERGY)),
+                // Left out, the usual list; given, even empty, as it is.
+                document.get("slideshowSkip").isPresent() ? strings(document, "slideshowSkip")
+                        : Music.DEFAULT_SLIDESHOW_SKIP);
     }
 
     private static Photos readPhotos(JsonObject document, Path stateDirectory) {
@@ -619,6 +641,8 @@ public record TvSettings(
         musicMembers.put("smartSoundtrack", new JsonBoolean(music.smartSoundtrack()));
         musicMembers.put("artistInfo", new JsonBoolean(music.artistInfo()));
         musicMembers.put("artistInfoUrl", new JsonString(music.artistInfoUrl()));
+        musicMembers.put("slideshowEnergy", new JsonNumber(music.slideshowEnergy()));
+        musicMembers.put("slideshowSkip", strings(music.slideshowSkip()));
         document.put("music", new JsonObject(musicMembers));
         return new JsonObject(document);
     }
