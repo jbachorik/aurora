@@ -1518,13 +1518,25 @@ public final class TvServer implements AutoCloseable {
         // The kind of root decides, for one, whether the next episode plays by itself.
         library.rootOf(location.relative()).ifPresent(root ->
                 body.put("rootType", new JsonString(root.type().name().toLowerCase(Locale.ROOT))));
+        MediaRootType folderRootType = library.rootOf(location.relative()).map(MediaRoot::type)
+                .orElse(MediaRootType.GENERAL);
+        // The folder as it is known, "The Gods Must Be Crazy (1980)", not its release's name.
+        Optional<ScrapedMetadata> known = location.root() ? Optional.empty()
+                : scraping.folder(folderRootType, location.path());
+        known.ifPresent(scraped -> {
+            body.put("title", new JsonString(scraped.displayTitle()));
+            scraped.year().ifPresent(year -> body.put("year", new JsonNumber(year)));
+        });
+        body.put("trail", trail(location.relative(), folderRootType));
         // Not an error: the share is slow, the read carries on, ask again.
         body.put("loading", new JsonBoolean(listing.isEmpty()));
         List<JsonValue> entries = new ArrayList<>();
         if (listing.isPresent()) {
             listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
-            MediaRootType rootType = library.rootOf(location.relative()).map(MediaRoot::type)
-                    .orElse(MediaRootType.GENERAL);
+            MediaRootType rootType = folderRootType;
+            // A film alone in its folder is the film the folder is known as.
+            long videos = listing.get().entries().stream().filter(entry -> !entry.directory()).count();
+            Optional<ScrapedMetadata> lone = rootType == MediaRootType.MOVIES && videos == 1 ? known : Optional.empty();
             List<String> parents = parentsOf(location.relative());
             for (Entry entry : listing.get().entries()) {
                 String childPath = Library.child(location.relative(), entry.name());
@@ -1536,7 +1548,7 @@ public final class TvServer implements AutoCloseable {
                     JsonObject row = folderEntry(entry.name(), childPath, DisplayNames.forDirectory(child));
                     entries.add(withScraped(row, scraping.folder(rootType, child)));
                 } else {
-                    entries.add(videoRow(location, entry, listing.get(), rootType, parents));
+                    entries.add(videoRow(location, entry, listing.get(), rootType, parents, lone));
                 }
             }
             if (rootType == MediaRootType.TV) {
@@ -1595,9 +1607,20 @@ public final class TvServer implements AutoCloseable {
     /** A video's row, with what scraping learned of it, and of an episode where it stands. */
     private JsonObject videoRow(Location folder, Entry entry, Listing listing, MediaRootType rootType,
             List<String> parents) {
+        return videoRow(folder, entry, listing, rootType, parents, Optional.empty());
+    }
+
+    /**
+     * A video's row, as above; {@code instead} is what is known of it where
+     * scraping learned nothing of the file itself: a film alone in its folder
+     * is the film the folder is known as.
+     */
+    private JsonObject videoRow(Location folder, Entry entry, Listing listing, MediaRootType rootType,
+            List<String> parents, Optional<ScrapedMetadata> instead) {
         Path video = folder.path().resolve(entry.name());
+        Optional<ScrapedMetadata> own = scraping.video(rootType, video);
         JsonObject row = withScraped(videoEntry(entry, Library.child(folder.relative(), entry.name()), folder,
-                listing, parents), scraping.video(rootType, video));
+                listing, parents), own.isPresent() ? own : instead);
         return rootType == MediaRootType.TV
                 ? withEpisode(row, entry.name(), scraping.episode(rootType, video), parents)
                 : row;
@@ -1731,6 +1754,28 @@ public final class TvServer implements AutoCloseable {
         return Optional.of(new MoodTopics.Music(tracks.tracks(),
                 album -> smartSoundtrack.flatMap(smart -> smart.labelOf(folder, album)),
                 album -> given.getOrDefault(album, List.of())));
+    }
+
+    /**
+     * The folders above this one, from its root down, each with the name the
+     * page shows for it: the title scraping knows it by, else its own name.
+     */
+    private JsonArray trail(String relative, MediaRootType rootType) {
+        List<JsonValue> steps = new ArrayList<>();
+        String[] segments = relative.isEmpty() ? new String[0] : relative.split("/");
+        StringBuilder path = new StringBuilder();
+        for (int i = 0; i < segments.length - 1; i++) {
+            if (i > 0) {
+                path.append('/');
+            }
+            path.append(segments[i]);
+            String name = segments[i];
+            String shown = i == 0 ? name : library.resolve(path.toString())
+                    .flatMap(step -> scraping.folder(rootType, step.path()))
+                    .map(ScrapedMetadata::displayTitle).orElse(name);
+            steps.add(new JsonObject(Map.of("path", new JsonString(path.toString()), "title", new JsonString(shown))));
+        }
+        return new JsonArray(steps);
     }
 
     /**

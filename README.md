@@ -864,8 +864,13 @@ Released versions come ready to install, for Windows, Linux, macOS and Docker;
 see *Installing it* below.
 Open `http://<this machine>:8642/` on the television: arrows move, OK opens or
 plays, Back goes up. Down from the last row goes round to the first; up from
-the first reaches the settings button, and up again the last row. The television's page lives at `/tv/`; a television asking
-for `/` is sent there, so the address stays the same on it.
+the first reaches the settings button, and up again the last row. The
+television's page lives at `/tv/`; a television asking for `/` is sent there,
+so the address stays the same on it. A film alone in its folder is the film:
+OK on the folder plays it (or asks whether to resume), and the web app opens
+the film's page; the folder's menu still has "Open the folder". Headings and
+the path above them use the titles films and series are known by, not their
+release's folder names.
 
 When the connection drops for a moment, the television's player does not
 stay stuck: once the picture has stood still for 12 seconds, or the video
@@ -1026,9 +1031,9 @@ dialog adds an entry to the browser's history, and the browser's own Back
 closes it.
 
 A file is offered for playing when it is an MP4 with H.264 or HEVC video, AAC
-audio and its index in front; every other video is listed, greyed, as not
-converted — or as "convert & play" when converting on demand is switched on
-(below). Whether a file qualifies is read from its
+audio and its index in front; every other video is listed, greyed, as "can't
+play here" (in the web app "not for the TV") — or as "convert & play" when
+converting on demand is switched on (below). Whether a file qualifies is read from its
 header in the background and remembered, so a slow share delays a badge, never
 a page.
 
@@ -1072,7 +1077,8 @@ where and when it was taken, the labels given it by hand, what its camera wrote
 file. The channel keys scroll those details from the list, and Right opens the
 photograph's menu as on any row. With a pointer, the wheel scrolls them, and a
 click holds them for Up and Down to scroll until Left or Back. Nothing is asked
-of the model for them (`/api/photo-details`).
+of the model for them (`/api/photo-details`). A photograph's day is written the
+same way in the list and in the viewer, as "28 Oct 2023".
 
 Music has the same pane (`/api/music-details`). Beside an album's folder: its
 cover, then artist, album, year, genre, number of tracks and size from its
@@ -1082,7 +1088,8 @@ moods, energy and tempo. An artist's folder lists its albums, each as the model
 labelled it. Beside a track: what the model made of it, its measured tempo,
 loudness and liveliness, its album's label, the labels given by hand and the
 moods and energy the mixes use for it. Only the slideshows' music folder is
-labelled by the model.
+labelled by the model; what it has not labelled yet is left out of the pane,
+not listed as missing.
 
 Beside an artist's folder (one whose albums are in folders of their own) the
 pane shows the artist's picture, what Wikipedia says about them (its short

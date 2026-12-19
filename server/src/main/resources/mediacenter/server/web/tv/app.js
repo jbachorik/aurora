@@ -365,8 +365,10 @@
         }
         state.folder = folder;
         setTimeout(updateScrollers, 0);
-        el.title.textContent = folder.name || 'Aurora';
-        el.crumbs.textContent = folder.path.split('/').slice(0, -1).join('  ›  ');
+        el.title.textContent = folder.title ? shownName(folder) : folder.name || 'Aurora';
+        el.crumbs.textContent = folder.trail
+            ? folder.trail.map(function (step) { return step.title; }).join('  ›  ')
+            : folder.path.split('/').slice(0, -1).join('  ›  ');
         el.list.innerHTML = '';
         folder.entries.forEach(function (entry, index) { el.list.appendChild(row(entry, index)); });
         if (folder.error) {
@@ -791,9 +793,10 @@
     /** An album's or a track's details laid out: what its files say, what the model and the measuring made of it. */
     function musicFactsOf(details) {
         var box = factsBox();
-        function mood(label, title, empty) {
+        // What the model has not labelled yet is the Status page's to say, not the pane's.
+        function mood(label, title) {
+            if (!label) { return; }
             box.heading(title);
-            if (!label) { box.line(empty, 'waiting'); return; }
             if (label.moods && label.moods.length) { box.tags(label.moods); }
             box.pairs([['Energy', energyText(label.energy)],
                 ['Genres', (label.genres || []).join(', ')],
@@ -829,16 +832,14 @@
                 ['Tracks', details.tracks ? String(details.tracks) : ''],
                 ['Size', details.size ? sizeText(details.size) : '']]);
             var albums = details.albums || [];
-            if (details.mood || !albums.length) {
-                mood(details.mood, 'What the model made of it',
-                    'Not labelled by the model: only the slideshows\' music folder is');
-            }
-            if (albums.length) {
+            mood(details.mood, 'What the model made of it');
+            var labelledAlbums = albums.filter(function (album) { return album.mood; });
+            if (labelledAlbums.length) {
                 box.heading('Albums');
-                box.pairs(albums.map(function (album) {
+                box.pairs(labelledAlbums.map(function (album) {
                     var label = album.mood;
-                    return [album.name, label ? [label.moods.join(', '), 'energy ' + label.energy]
-                        .concat(label.genres || []).filter(Boolean).join('  ·  ') : 'not labelled'];
+                    return [album.name, [label.moods.join(', '), 'energy ' + label.energy]
+                        .concat(label.genres || []).filter(Boolean).join('  ·  ')];
                 }));
             }
             if (details.labels && details.labels.length) {
@@ -848,16 +849,13 @@
             var each = artistOnly ? [] : details.each || [];
             if (each.length) {
                 box.heading('Tracks');
-                if (details.tracks) {
-                    box.line(details.labelledTracks + ' of ' + details.tracks + ' labelled by the model', 'waiting');
-                }
                 box.pairs(each.map(function (track) { return [track.title, trackLine(track)]; }));
                 if (details.tracks > each.length) {
                     box.line('and ' + (details.tracks - each.length) + ' more', 'waiting');
                 }
             }
         } else {
-            mood(details.own, 'What the model made of it', 'Not labelled by the model yet');
+            mood(details.own, 'What the model made of it');
             box.heading('Measured');
             var measured = [['Tempo', details.tempo ? details.tempo + ' BPM' : ''],
                 ['Loudness', details.loudness ? details.loudness + ' dB' : ''],
@@ -867,7 +865,7 @@
             } else {
                 box.line('Not measured yet', 'waiting');
             }
-            if (details.album) { mood(details.album, 'Its album', ''); }
+            if (details.album) { mood(details.album, 'Its album'); }
             if (details.labels && details.labels.length) {
                 box.heading('Your labels');
                 box.tags(details.labels);
@@ -948,7 +946,7 @@
                 case 'failed': return entry.convertible ? 'conversion failed — OK to retry' : 'conversion failed';
             }
         }
-        if (!entry.convertible) { return 'not converted'; }
+        if (!entry.convertible) { return "can't play here"; }
         return entry.replaces === false ? 'stream & play' : 'convert & play';
     }
 
@@ -1071,7 +1069,8 @@
     function activate() {
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
-        if (entry.type === 'dir' || entry.type === 'moods') { go(entry.path); return; }
+        if (entry.type === 'moods') { go(entry.path); return; }
+        if (entry.type === 'dir') { openFolder(entry); return; }
         if (entry.type === 'ffmpeg') { location.href = '/tv/settings#converting'; return; }
         if (entry.type === 'photo') { viewFolderPhotos(entry); return; }
         if (entry.type === 'slideshow') { slideshow(state.folder.path); return; }
@@ -1085,9 +1084,43 @@
         if (entry.type === 'nowplaying') { openMusicView(); return; }
         if (entry.type === 'continue') { continueSeries(entry); return; }
         lineUp(state.focus);
+        playVideo(entry);
+    }
+
+    /**
+     * A film's folder holding the film alone plays it, or asks where from, without
+     * a list of one between; any other folder opens. The film's folder is still
+     * reached by its menu's "Open the folder".
+     */
+    function openFolder(entry) {
+        if (state.folder.rootType !== 'movies') { go(entry.path); return; }
+        var from = state.path;
+        fetch('/api/ls?path=' + encodeURIComponent(entry.path))
+            .then(function (response) { return response.json(); })
+            .then(function (folder) {
+                if (state.path !== from) { return; }
+                var film = loneFilm(folder);
+                if (!film) { go(entry.path); return; }
+                state.queue = [];
+                state.played = [];
+                state.lastEntry = null;
+                state.carryFrom = null;
+                playVideo(film);
+            })
+            .catch(function () { if (state.path === from) { go(entry.path); } });
+    }
+
+    /** The one video of a film's folder, where that is all it holds. */
+    function loneFilm(folder) {
+        if (folder.loading || !folder.entries || folder.entries.length !== 1) { return null; }
+        var only = folder.entries[0];
+        return only.type === 'video' ? only : null;
+    }
+
+    function playVideo(entry) {
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
-            if (entry.convertible) { convert(entry); } else { toast('Not converted for the television (' + entry.reason + ')'); }
+            if (entry.convertible) { convert(entry); } else { toast('The television cannot play this file (' + entry.reason + ')'); }
             return;
         }
         if (entry.resume && entry.resume.position >= RESUME_WORTH_ASKING_SECONDS) {
@@ -1181,6 +1214,10 @@
                 ask(shownName(entry), options);
                 return;
             }
+            // OK plays a film alone in its folder; the folder itself is still here.
+            if (state.folder.rootType === 'movies') {
+                options.push({ label: 'Open the folder', run: function () { go(entry.path); } });
+            }
             options.push({ label: 'Play all, in order', run: function () { playAll(entry, false); } });
             options.push({ label: 'Play all, from the first not watched', run: function () { playAll(entry, true); } });
             options.push({ label: 'Mark everything inside as watched', run: function () {
@@ -1254,9 +1291,9 @@
     var PHOTOS_AHEAD = 2;
     var PHOTO_RETRY_MS = 1500;
 
-    /** The date a photograph's file carries, as the television's language writes it. */
+    /** The date a photograph's file carries, as every screen of the page writes a day. */
     function day(millis) {
-        return millis ? new Date(millis).toLocaleDateString() : '';
+        return millis ? new Date(millis).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
     }
 
     /** A photograph made for this screen: its pixels, not its CSS size. */

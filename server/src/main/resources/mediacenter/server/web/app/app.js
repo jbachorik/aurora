@@ -184,6 +184,11 @@ async function showFolder(path, alive, quiet) {
     }
     const before = folders.get(path);
     folders.set(path, folder);
+    // A film's folder holding the film alone is the film: its page stands in for a list of one.
+    if (!quiet && folder.rootType === 'movies' && folder.entries.length === 1 && folder.entries[0].type === 'video') {
+        location.replace(videoHref(folder.entries[0].path));
+        return;
+    }
     if (quiet && before && JSON.stringify(before) === JSON.stringify(folder)) {
         recheck(folder, path, alive);
         return;
@@ -204,9 +209,9 @@ function recheck(folder, path, alive) {
 
 function drawFolder(folder, path) {
     view.textContent = '';
-    view.appendChild(crumbs(path));
+    view.appendChild(crumbs(path, folder));
     const head = element('div', 'folder-head');
-    head.appendChild(element('h1', null, path ? (folder.title || folder.name || path.split('/').pop()) : 'Library'));
+    head.appendChild(element('h1', null, path ? (folder.title ? shownName(folder) : folder.name || path.split('/').pop()) : 'Library'));
     const switcher = element('div', 'view-switch');
     const grid = button('▦ Posters', 'ghost' + (listMode ? '' : ' on'), () => { setMode(false); drawFolder(folder, path); });
     const list = button('☰ List', 'ghost' + (listMode ? ' on' : ''), () => { setMode(true); drawFolder(folder, path); });
@@ -283,7 +288,11 @@ function setMode(list) {
     localStorage.setItem('aurora.list', list ? '1' : '0');
 }
 
-function crumbs(path) {
+/** Where a folder is, each step by the name it is known by where the listing gives one. */
+function crumbs(path, folder) {
+    const known = folder && folder.path === path && folder.trail
+        ? folder.trail.map((step) => step.title).concat([folder.title ? shownName(folder) : null])
+        : [];
     const trail = element('nav', 'crumbs');
     trail.setAttribute('aria-label', 'Where');
     const library = element('a', null, 'Library');
@@ -292,7 +301,7 @@ function crumbs(path) {
     const parts = path ? path.split('/') : [];
     parts.forEach((part, index) => {
         trail.appendChild(element('span', 'sep', '›'));
-        const link = element('a', null, part);
+        const link = element('a', null, known[index] || part);
         link.href = browseHref(parts.slice(0, index + 1).join('/'));
         trail.appendChild(link);
     });
@@ -316,7 +325,7 @@ function entryCard(entry, folder) {
     const box = picture(entry.art, entry.type === 'dir' ? '▤' : '▶');
     if (entry.type === 'video') {
         if (entry.watched) { box.appendChild(element('span', 'badge watched', '✓')); }
-        else if (entry.tvReady === false && !entry.conversion) { box.appendChild(element('span', 'badge', 'not converted')); }
+        else if (entry.tvReady === false && !entry.conversion) { box.appendChild(element('span', 'badge', 'not for the TV')); }
         if (entry.resume && entry.resume.duration) {
             const bar = element('div', 'resume-bar');
             const fill = element('div');
@@ -382,7 +391,7 @@ async function showVideo(path, alive) {
     if (!alive()) { return; }
     const entry = folder.entries.find((candidate) => candidate.path === path);
     view.textContent = '';
-    view.appendChild(crumbs(parentOf(path)));
+    view.appendChild(crumbs(parentOf(path), folder));
     if (!entry) {
         view.appendChild(element('p', 'error-text', 'This video is no longer there.'));
         return;
