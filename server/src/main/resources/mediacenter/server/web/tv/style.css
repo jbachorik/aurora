@@ -196,6 +196,30 @@ footer b { color: var(--mc-text); font-weight: 600; margin-right: 0.4vw; }
 #mv-lyrics .note { color: var(--mc-text-dim); font-size: 1.6vw; padding-top: 30vh; }
 #mv-lyrics .pad { height: 40vh; }
 
+/*
+ * Dimmed: the screen at about a tenth of its light, and the title, pulsing
+ * slowly, drifting to and fro about the lower right quarter, so that nothing
+ * stays long in one place on the panel.
+ */
+#mv-dim {
+    position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; background: rgba(0, 0, 0, 0.9);
+    opacity: 0; visibility: hidden; transition: opacity 2s, visibility 0s 2s;
+}
+#music-view.dimmed #mv-dim { opacity: 1; visibility: visible; transition: opacity 2s; }
+#mv-drift { position: absolute; left: 50%; top: 50%; right: 4vw; bottom: 5vh; }
+#mv-drift-y { position: absolute; left: 0; right: 0; animation: mv-drift-y 29s linear infinite alternate paused; }
+#mv-drift-x {
+    display: inline-block; position: relative; max-width: 100%;
+    animation: mv-drift-x 43s linear infinite alternate paused, mv-pulse 6s ease-in-out infinite alternate paused;
+}
+#music-view.dimmed #mv-drift-y, #music-view.dimmed #mv-drift-x { animation-play-state: running; }
+#mv-drift-title, #mv-drift-where { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mv-drift-title { font-size: 2.4vw; font-weight: 600; color: var(--mc-text); }
+#mv-drift-where { margin-top: 0.4vw; font-size: 1.4vw; color: var(--mc-text-dim); }
+@keyframes mv-drift-y { from { top: 0; transform: translateY(0); } to { top: 100%; transform: translateY(-100%); } }
+@keyframes mv-drift-x { from { left: 0; transform: translateX(0); } to { left: 100%; transform: translateX(-100%); } }
+@keyframes mv-pulse { from { opacity: 0.25; } to { opacity: 0.85; } }
+
 #status {
     position: fixed; left: 0; right: 24vw; top: 45%; text-align: center;
     color: var(--mc-text-dim); font-size: 1.8vw; pointer-events: none;
