@@ -88,6 +88,7 @@ import mediacenter.server.MediaFacts.Fact;
  * <ul>
  *   <li>{@code GET  /}                 — the ten-foot web page</li>
  *   <li>{@code GET  /api/ls?path=}     — one folder: its sub-folders and videos</li>
+ *   <li>{@code GET  /api/continue}     — Continue watching: series to go on with, films stopped part-way</li>
  *   <li>{@code GET  /media?path=}      — a file, with Range support</li>
  *   <li>{@code GET  /art?path=}        — the artwork of a folder or a video</li>
  *   <li>{@code POST /api/progress}     — {@code {"path", "position", "duration"}}</li>
@@ -298,6 +299,7 @@ public final class TvServer implements AutoCloseable {
         server.setExecutor(executor);
         server.createContext("/", asked(this::handlePage));
         server.createContext("/api/ls", asked(this::handleList));
+        server.createContext("/api/continue", asked(this::handleContinue));
         server.createContext("/api/progress", asked(this::handleProgress));
         server.createContext("/api/watched", asked(this::handleWatched));
         server.createContext("/api/labels", asked(this::handleLabels));
@@ -1652,28 +1654,9 @@ public final class TvServer implements AutoCloseable {
             if (root.isEmpty()) {
                 return;
             }
-            Set<String> series = new LinkedHashSet<>();
-            for (Path played : seen.played().keySet()) {
-                if (played.startsWith(root.get().path()) && !played.equals(root.get().path())) {
-                    Path within = root.get().path().relativize(played);
-                    if (within.getNameCount() >= 2 && series.size() < MOST_CONTINUED) {
-                        series.add(within.getName(0).toString());
-                    }
-                }
-            }
-            List<JsonValue> rows = new ArrayList<>();
-            boolean complete = true;
-            for (String name : series) {
-                Optional<Location> folder = library.resolve(Library.child(location.relative(), name));
-                if (folder.isEmpty()) {
-                    continue;
-                }
-                Optional<List<Episode>> episodes = episodesOf(folder.get(), false);
-                complete &= episodes.isPresent();
-                episodes.flatMap(found -> continueRow(folder.get(), found, seen)).ifPresent(rows::add);
-            }
-            body.put("continues", new JsonArray(rows));
-            if (!complete) {
+            Continuing found = seriesToContinue(location, root.get(), seen);
+            body.put("continues", new JsonArray(found.rows().stream().<JsonValue>map(Continued::row).toList()));
+            if (!found.complete()) {
                 body.put("continuesPending", new JsonBoolean(true));
             }
             return;
@@ -1682,6 +1665,134 @@ public final class TvServer implements AutoCloseable {
         library.resolve(names[0] + "/" + names[1])
                 .flatMap(series -> episodesOf(series, true).flatMap(found -> continueRow(series, found, seen)))
                 .ifPresent(row -> body.put("continue", row));
+    }
+
+    /** A row to go on watching, and when what it goes on with was last seen. */
+    private record Continued(JsonObject row, Instant seen) {
+    }
+
+    /** Rows to go on watching, and whether every folder they needed had been read. */
+    private record Continuing(List<Continued> rows, boolean complete) {
+    }
+
+    /**
+     * The series of a root of series seen lately, the last seen first, each
+     * at the episode that comes next. Never waits for a folder: one not read
+     * yet starts being read, and the answer says it is not complete.
+     */
+    private Continuing seriesToContinue(Location location, MediaRoot root, ViewingState.Seen seen) {
+        Map<String, Instant> series = new LinkedHashMap<>();
+        for (Map.Entry<Path, Instant> played : seen.played().entrySet()) {
+            Path path = played.getKey();
+            if (path.startsWith(root.path()) && !path.equals(root.path())) {
+                Path within = root.path().relativize(path);
+                if (within.getNameCount() >= 2 && series.size() < MOST_CONTINUED) {
+                    series.putIfAbsent(within.getName(0).toString(), played.getValue());
+                }
+            }
+        }
+        List<Continued> rows = new ArrayList<>();
+        boolean complete = true;
+        for (Map.Entry<String, Instant> name : series.entrySet()) {
+            Optional<Location> folder = library.resolve(Library.child(location.relative(), name.getKey()));
+            if (folder.isEmpty()) {
+                continue;
+            }
+            Optional<List<Episode>> episodes = episodesOf(folder.get(), false);
+            complete &= episodes.isPresent();
+            episodes.flatMap(found -> continueRow(folder.get(), found, seen))
+                    .ifPresent(row -> rows.add(new Continued(row, name.getValue())));
+        }
+        return new Continuing(rows, complete);
+    }
+
+    /** A start shorter than this was a look, not a viewing: the page asks to resume only past it too. */
+    private static final double WORTH_RESUMING_SECONDS = 30;
+
+    /**
+     * The films of a root that is not of series, stopped part of the way and
+     * not watched, the last seen first, in the shape of a series' row: a
+     * title, and the film as {@code next}, with no {@code series} to go on
+     * through.
+     */
+    private Continuing filmsToContinue(MediaRoot root, ViewingState.Seen seen) {
+        List<Continued> rows = new ArrayList<>();
+        boolean complete = true;
+        for (Map.Entry<Path, Instant> played : seen.played().entrySet()) {
+            Path path = played.getKey();
+            if (rows.size() >= MOST_CONTINUED) {
+                break;
+            }
+            if (!path.startsWith(root.path()) || path.equals(root.path()) || seen.watched().contains(path)
+                    || viewing.resume(path).filter(point -> point.positionSeconds() >= WORTH_RESUMING_SECONDS)
+                            .isEmpty()) {
+                continue;
+            }
+            Path parent = path.getParent();
+            Optional<Location> folder = (parent.equals(root.path()) ? Optional.of(root.displayName())
+                    : clientPath(parent, root.type())).flatMap(library::resolve);
+            if (folder.isEmpty()) {
+                continue;
+            }
+            Optional<Listing> listing = listings.known(folder.get().path());
+            if (listing.isEmpty()) {
+                complete = false;
+                continue;
+            }
+            Optional<Entry> entry = listing.get().entry(path.getFileName().toString());
+            if (entry.isEmpty()) {
+                continue;
+            }
+            long videos = listing.get().entries().stream().filter(each -> !each.directory()).count();
+            Optional<ScrapedMetadata> lone = root.type() == MediaRootType.MOVIES && videos == 1 && !folder.get().root()
+                    ? scraping.folder(MediaRootType.MOVIES, folder.get().path()) : Optional.empty();
+            JsonObject film = videoRow(folder.get(), entry.get(), listing.get(), root.type(),
+                    parentsOf(folder.get().relative()), lone);
+            String title = film.nonBlankString("title").orElse(entry.get().name())
+                    + film.longValue("year").map(year -> " (" + year + ")").orElse("");
+            Map<String, JsonValue> members = new LinkedHashMap<>();
+            members.put("title", new JsonString(title));
+            members.put("next", film);
+            rows.add(new Continued(new JsonObject(members), played.getValue()));
+        }
+        return new Continuing(rows, complete);
+    }
+
+    /** How many rows Continue watching offers: few enough that the library is still a short way down. */
+    static final int CONTINUE_WATCHING = 8;
+
+    /**
+     * Continue watching, at the top of the library: the series to go on with
+     * from every root of series, and the films stopped part of the way from
+     * the other roots of videos, the last seen first.
+     */
+    private void handleContinue(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        ViewingState.Seen seen = viewing.seen();
+        List<Continued> all = new ArrayList<>();
+        boolean complete = true;
+        for (MediaRoot root : library.roots()) {
+            Optional<Location> location = library.resolve(root.displayName());
+            if (location.isEmpty() || root.type() == MediaRootType.PHOTOS || root.type() == MediaRootType.MUSIC) {
+                continue;
+            }
+            Continuing found = root.type() == MediaRootType.TV
+                    ? seriesToContinue(location.get(), root, seen) : filmsToContinue(root, seen);
+            all.addAll(found.rows());
+            complete &= found.complete();
+        }
+        List<JsonValue> rows = all.stream().sorted(Comparator.comparing(Continued::seen).reversed())
+                .limit(CONTINUE_WATCHING).<JsonValue>map(Continued::row).toList();
+        Map<String, JsonValue> body = new LinkedHashMap<>();
+        body.put("entries", new JsonArray(rows));
+        // As at the top of a root of series: a folder not read yet, and the page asks again.
+        if (!complete) {
+            body.put("pending", new JsonBoolean(true));
+        }
+        respondJson(exchange, 200, new JsonObject(body));
     }
 
     /**

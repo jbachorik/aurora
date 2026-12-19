@@ -284,6 +284,7 @@
         }
         fetch('/api/ls?path=' + encodeURIComponent(path))
             .then(function (response) { return response.json(); })
+            .then(function (folder) { return path === '' && !folder.loading ? withContinuing(folder) : folder; })
             .then(function (folder) {
                 if (state.path !== path) { return; }
                 if (folder.loading) {
@@ -309,6 +310,22 @@
                 status('The server is not answering', true);
                 state.retry = setTimeout(function () { load(path, true); }, 3000);
             });
+    }
+
+    /**
+     * The top of the library, starting with Continue watching: the series to go
+     * on with and the films stopped part-way, shown as a root of series shows
+     * its own, and asked for again the same way while folders are being read.
+     */
+    function withContinuing(folder) {
+        return fetch('/api/continue')
+            .then(function (response) { return response.json(); })
+            .then(function (answer) {
+                folder.continues = answer.entries || [];
+                folder.continuesPending = !!answer.pending;
+                return folder;
+            })
+            .catch(function () { return folder; });
     }
 
     function show(folder, keepFocus) {
@@ -464,6 +481,13 @@
         if (entry.type === 'video') {
             if (entry.watched) { node.classList.add('watched'); }
             if (entry.tvReady === false) { node.classList.add('unready'); }
+        }
+        // At the top of the library, Continue watching is labelled apart from the roots below it.
+        if (state.folder && state.folder.path === '') {
+            var before = state.folder.entries[index - 1];
+            var isContinue = entry.type === 'continue';
+            if (isContinue && !(before && before.type === 'continue')) { node.classList.add('continuing-first'); }
+            if (!isContinue && before && before.type === 'continue') { node.classList.add('library-first'); }
         }
 
         var dot = document.createElement('div');
@@ -970,6 +994,10 @@
         }
         if (entry.type === 'moods') {
             return entry.count + (entry.kind === 'music' ? ' playlists' : ' slideshows') + ' made ready to pick by mood';
+        }
+        if (entry.type === 'continue' && !entry.series) {
+            return ['Film stopped at ' + clock(entry.next.resume ? entry.next.resume.position : 0),
+                clock(entry.next.duration)].filter(Boolean).join('  ·  ');
         }
         if (entry.type === 'continue') {
             return ['Next: ' + episodeName(entry.next),
@@ -2697,6 +2725,15 @@
      * where it stopped, and on through the rest of the series.
      */
     function continueSeries(entry) {
+        // A film from Continue watching: itself alone, from where it stopped.
+        if (!entry.series) {
+            state.queue = [];
+            state.played = [];
+            state.lastEntry = null;
+            state.carryFrom = null;
+            playVideo(entry.next);
+            return;
+        }
         toast('Continuing "' + entry.seriesTitle + '"…');
         collectVideos(entry.series, 0).then(function (videos) {
             var at = videos.findIndex(function (video) { return video.path === entry.next.path; });

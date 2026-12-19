@@ -176,6 +176,13 @@ async function showFolder(path, alive, quiet) {
     }
     const folder = await getJson('/api/ls?path=' + encodeURIComponent(path));
     if (!alive()) { return; }
+    if (!path && !folder.loading) {
+        // The library's top starts with what was being watched.
+        const answer = await getJson('/api/continue').catch(() => ({ entries: [] }));
+        if (!alive()) { return; }
+        folder.continues = answer.entries || [];
+        folder.continuesPending = !!answer.pending;
+    }
     if (folder.loading) {
         // A slow share: the server keeps reading; ask again.
         view.querySelector('.loading')?.replaceChildren('Loading… the library is slow to answer');
@@ -204,7 +211,8 @@ function recheck(folder, path, alive) {
     const checking = folder.entries.some((entry) => entry.type === 'video'
         && (entry.tvReady === null || (entry.conversion && ['queued', 'converting', 'verifying', 'filing']
             .includes(entry.conversion.state))));
-    if (checking) { setTimeout(() => { if (alive()) { showFolder(path, alive, true); } }, 2500); }
+    // Continue watching may still be waiting on a slow share too.
+    if (checking || folder.continuesPending) { setTimeout(() => { if (alive()) { showFolder(path, alive, true); } }, 2500); }
 }
 
 function drawFolder(folder, path) {
@@ -219,6 +227,13 @@ function drawFolder(folder, path) {
     head.appendChild(switcher);
     view.appendChild(head);
     if (folder.overview) { view.appendChild(element('p', 'folder-about', folder.overview)); }
+    if (!path && folder.continues && folder.continues.length) {
+        view.appendChild(element('h2', null, 'Continue watching'));
+        const cards = element('div', 'grid');
+        folder.continues.forEach((item) => cards.appendChild(continueCard(item, folder)));
+        view.appendChild(cards);
+        view.appendChild(element('h2', null, 'Library'));
+    }
     if (folder.error) { view.appendChild(element('p', 'error-text', folder.error)); }
 
     // The television's ready-made topics are not offered here yet.
@@ -338,6 +353,20 @@ function entryCard(entry, folder) {
     card.appendChild(element('div', 'label', shownName(entry)));
     const sub = entry.type === 'video' ? videoSub(entry) : '';
     if (sub) { card.appendChild(element('div', 'sub', sub)); }
+    return card;
+}
+
+/** A series to go on with, at its next episode, or a film stopped part-way: the video's own card. */
+function continueCard(item, folder) {
+    const video = item.next;
+    const card = entryCard(video, folder);
+    card.querySelector('.label').textContent = item.title;
+    const resumed = video.resume && !video.watched && video.resume.position > 30;
+    const sub = card.querySelector('.sub') || card.appendChild(element('div', 'sub'));
+    sub.textContent = item.series
+        ? ['Next: ' + [episodeLine(video), video.title || video.name].filter(Boolean).join(' · '),
+            resumed ? 'from ' + clock(video.resume.position) : ''].filter(Boolean).join(', ')
+        : 'Resume from ' + clock(resumed ? video.resume.position : 0);
     return card;
 }
 

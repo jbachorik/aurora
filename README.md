@@ -949,6 +949,12 @@ watched plays, and the rest of the series follows. A series seen long ago,
 gone from the history of the last 60 viewings, goes on after its last episode
 marked watched. A series not begun, or watched to its end, offers none.
 
+The top of the library starts with **Continue watching**, on the television
+and in the web app: those same series from every root of the kind `tv`, and
+the films stopped part of the way (past their first 30 seconds) from the other
+roots of videos, up to eight, the last seen first. A series plays on through
+the rest of it, as its own Continue does; a film plays from where it stopped.
+
 #### Titles and posters
 
 In roots of the kind `tv` or `movies`, the server identifies folders the way
@@ -1040,6 +1046,7 @@ a page.
 | Request | Answer |
 | --- | --- |
 | `GET /api/ls?path=<relative>` | folders and files: name, size, `tvReady`, duration, watched, resume position, artwork; in a `tv` root, the series to continue |
+| `GET /api/continue` | Continue watching: the series to go on with and the films stopped part-way, as `{title, series?, next}`; `pending` while a folder it needs is being read |
 | `GET /media?path=…` | the file, with `Range` support (`206`, `Accept-Ranges`) |
 | `GET /art?path=…` | the folder's or file's cover, found the way the application finds it |
 | `POST /api/progress` `{path, position, duration}` | stores where the viewing stopped; marks watched at 90 % |

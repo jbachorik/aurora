@@ -661,6 +661,58 @@ class TvServerTest {
                 .get("resume").orElseThrow());
     }
 
+    @Test
+    @DisplayName("Continue watching gathers the series to go on with and the films stopped part-way, the last seen first")
+    void continueWatchingGathersSeriesAndFilms() throws Exception {
+        server.close();
+        Path films = library.resolve("Movies");
+        Path heat = films.resolve("Heat (1995)");
+        Files.createDirectories(heat);
+        Files.write(heat.resolve("Heat.1995.mp4"), episode);
+        Files.write(films.resolve("Coco.2017.mp4"), episode);
+        Files.write(films.resolve("Up.2009.mp4"), episode);
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Shows", "path": %s, "type": "tv"},
+                                 {"name": "Films", "path": %s, "type": "movies"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0}
+                }
+                """.formatted(quoted(library.resolve("Series")), quoted(films), quoted(state));
+        server = new TvServer(TvSettings.fromJson(Json.parseObject(config), state));
+        server.start();
+        String episodePath = "Shows/The Lamplighters/Season 01/The.Lamplighters.S01E01.mp4";
+        listWhenChecked("Films/Heat (1995)");
+        listWhenChecked("Films");
+        assertEquals(List.of(), continueWatching());
+
+        progress("Films/Heat (1995)/Heat.1995.mp4", 600, 1320);
+        progress("Films/Coco.2017.mp4", 10, 1320);
+        progress("Films/Up.2009.mp4", 1310, 1320);
+        Thread.sleep(5);
+        progress(episodePath, 300, 1320);
+
+        List<JsonObject> rows = continueWatching();
+        assertEquals(List.of(episodePath, "Films/Heat (1995)/Heat.1995.mp4"),
+                rows.stream().map(TvServerTest::nextOf).map(path -> ((JsonString) path).value()).toList(),
+                "a look of seconds and a film finished are not offered");
+        assertEquals(new JsonString("Shows/The Lamplighters"), rows.getFirst().get("series").orElseThrow());
+        assertTrue(rows.get(1).get("series").isEmpty(), "a film has no series to go on through");
+        assertEquals(new JsonNumber(600), resumeOf(member(rows.get(1), "next")).get("position").orElseThrow());
+        assertEquals(405, post("/api/continue", "{}").statusCode());
+    }
+
+    /** Continue watching, once every folder it needs is read. */
+    private List<JsonObject> continueWatching() throws Exception {
+        JsonObject answer = Json.parseObject(new String(get("/api/continue").body(), StandardCharsets.UTF_8));
+        for (int i = 0; i < 200 && answer.booleanValue("pending", false); i++) {
+            Thread.sleep(20);
+            answer = Json.parseObject(new String(get("/api/continue").body(), StandardCharsets.UTF_8));
+        }
+        assertFalse(answer.booleanValue("pending", false), "the folders were never read");
+        return answer.objectArray("entries");
+    }
+
     private static JsonValue nextOf(JsonObject continuing) {
         return member(continuing, "next").get("path").orElseThrow();
     }
