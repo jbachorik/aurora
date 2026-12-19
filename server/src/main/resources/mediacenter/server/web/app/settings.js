@@ -81,7 +81,8 @@ const FIELDS = {
         jevModel: { label: 'Jev model' },
         jevEndpoint: { label: 'Jev address' },
         jevPricePerMillionTokens: { label: 'Jev price per million tokens ($)' },
-        pickSearchUrl: { label: 'Look up today\'s pick at', help: 'An address with {title} where the title goes, e.g. https://example.com/search/{title}; {year} is the year. Empty for no Look it up.' }
+        pickFilmSearchUrl: { label: 'Look up today\'s films at', help: 'An address with {title} where the title goes, e.g. https://example.com/search/{title}; {year} is the year. Empty for no Look it up.' },
+        pickSeriesSearchUrl: { label: 'Look up today\'s series at', help: 'The same for series; empty for no Look it up on them.' }
     },
     server: {
         bindAddress: { label: 'Listen on', help: '0.0.0.0 is every network.' },
