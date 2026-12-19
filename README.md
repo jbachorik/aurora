@@ -1072,7 +1072,7 @@ a page.
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 | `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
 | `GET /api/status` | what runs in the background: labelling, the music's passes, conversions, ffmpeg |
-| `GET /api/ls?path=<music root>/:radio` | the radio stations kept, then the ready-made lists; `…/:radio/:find:<words>` those the directory finds; `…/:radio/:popular`, `…/:radio/:genre:<genre>`, `…/:radio/:language:<language>` a list's stations |
+| `GET /api/ls?path=<music root>/:radio` | the radio stations kept, then the ready-made lists; `…/:radio/:find:<words>` those the directory finds; `…/:radio/:popular`, `…/:radio/:genre:<genre>`, `…/:radio/:language:<language>` a list's stations; `…/:radio/:like:<names>` stations like artists or albums |
 | `POST /api/radio` `{keep: id}` / `{drop: id}`, `GET /api/radio?playing=<id>` | keeps a station found or lets one go; what a station says it is playing |
 | `GET /radio/stream?id=…` | a station's sound, passed on as it comes, what it says it plays taken out |
 
@@ -1329,6 +1329,16 @@ or language listened to most; a genre of few stations takes in those of the
 broader genre after its own, "irish folk" those of "folk". A list is asked
 of the directory once a day, and yesterday's is shown where it does not
 answer.
+
+For radio like an artist or an album, "Radio like this" in a music folder's
+menu (a button in the web app) opens stations like it; so does typing "like"
+and names in Find stations: "like Pink Martini, Koop and Moby". A name that is
+the folder of an artist or an album in the library, a year before it or not,
+is played as its albums were labelled, the first genres of each counting
+most and a genre on one album of several left out. Names not in the library
+are asked of the text model (only the names are sent), which says what radio
+stations playing such music are tagged with; its answers are kept while the
+server runs. Up to four genres are played, their stations taken in turn.
 
 A station plays through the server, which passes its sound on as it comes:
 the page never reaches the station itself, and the server relays only

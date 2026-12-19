@@ -1028,7 +1028,9 @@
                 : 'stations like your music, popular ones, and any you find');
         }
         if (entry.type === 'stations') { return entry.line || ''; }
-        if (entry.type === 'findstations') { return 'By name, or by what they play: jazz, BBC, rock, Czech'; }
+        if (entry.type === 'findstations') {
+            return 'By name, or by what they play: jazz, BBC, Czech · or like an artist: like Pink Martini, Koop';
+        }
         if (entry.type === 'station') { return stationLine(entry); }
         if (entry.type === 'nowplaying') { return 'The music playing, its cover and its words'; }
         var parts = [megabytes(entry.size)];
@@ -1289,6 +1291,11 @@
                 options.push({ label: 'Shuffle', run: function () { playTracksBelow(entry, true); } });
                 if (mixesPlay()) {
                     options.push({ label: 'Mix like a DJ', run: function () { mixFolder(entry); } });
+                }
+                if (state.folder.radioHome) {
+                    options.push({ label: 'Radio like this', run: function () {
+                        go(state.folder.radioHome + '/:like:' + entry.name.replace(/\//g, ' '));
+                    } });
                 }
                 if (labelled) {
                     options.push({ label: 'Labels…', run: function () { editLabels(entry); } });

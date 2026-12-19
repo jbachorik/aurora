@@ -347,6 +347,22 @@ final class SmartSoundtrack {
         return List.copyOf(labels.values());
     }
 
+    /** What every album labelled was labelled with, by its folder relative to the music's. */
+    synchronized Map<String, Mood> labelsByAlbum() {
+        return byAlbum(labels);
+    }
+
+    /** The labels kept in the state folder by album, read without labelling more. */
+    static Map<String, Mood> labelsByAlbumIn(Path stateDirectory) {
+        return byAlbum(read(stateDirectory.resolve(FILE)));
+    }
+
+    private static Map<String, Mood> byAlbum(Map<String, Mood> labels) {
+        Map<String, Mood> albums = new LinkedHashMap<>();
+        labels.forEach((key, mood) -> albums.put(key.substring(key.indexOf('|') + 1), mood));
+        return albums;
+    }
+
     // -- a slideshow --------------------------------------------------------------------
 
     /**

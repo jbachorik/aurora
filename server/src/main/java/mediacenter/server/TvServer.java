@@ -198,6 +198,7 @@ public final class TvServer implements AutoCloseable {
     private final RadioStations stations;
     private final RadioDirectory radioDirectory;
     private final Path stateDirectory;
+    private final RadioLikeness radioLikeness;
     private final RadioRelay radioRelay;
     private final Optional<ArtistInfo> artists;
     /** Kept to be closed with the server; tests hand in their own and have none. */
@@ -297,6 +298,9 @@ public final class TvServer implements AutoCloseable {
         this.stations = new RadioStations(settings.stateDirectory());
         this.radioDirectory = RadioDirectory.online(URI.create(settings.music().radioDirectoryUrl()));
         this.stateDirectory = settings.stateDirectory();
+        this.radioLikeness = new RadioLikeness(() -> smartSoundtrack.map(SmartSoundtrack::labelsByAlbum)
+                .orElseGet(() -> SmartSoundtrack.labelsByAlbumIn(stateDirectory)),
+                textModel(settings).map(model -> (prompt, subject) -> model.answer(prompt, subject, MODEL_ANSWER_AT_MOST)));
         this.radioRelay = new RadioRelay(Clock.systemUTC());
         this.artists = settings.music().artistInfo()
                 ? Optional.of(ArtistInfo.online(settings.stateDirectory().resolve(ARTISTS_FOLDER),
@@ -1486,6 +1490,8 @@ public final class TvServer implements AutoCloseable {
     static final String POPULAR = ":popular";
     static final String GENRE = ":genre:";
     static final String LANGUAGE = ":language:";
+    /** Inside it, the stations for music like some artists or albums: ":like:" and their names. */
+    static final String LIKE = ":like:";
 
     /** The row that opens the radio stations. */
     private JsonObject radioRow(Location root) {
@@ -1534,7 +1540,28 @@ public final class TvServer implements AutoCloseable {
         }
         String list = rest.substring(1);
         Optional<List<RadioStation>> found;
-        if (list.startsWith(FIND) && !list.substring(FIND.length()).isBlank()) {
+        // Found words that start with "like" are music to be like.
+        if (list.startsWith(FIND) && list.substring(FIND.length()).strip().toLowerCase(Locale.ROOT).startsWith("like ")) {
+            list = LIKE + list.substring(FIND.length()).strip().substring("like ".length());
+        }
+        if (list.startsWith(LIKE) && !RadioLikeness.names(list.substring(LIKE.length())).isEmpty()) {
+            List<String> names = RadioLikeness.names(list.substring(LIKE.length()));
+            body.put("name", new JsonString("Stations like " + String.join(", ", names)));
+            Optional<RadioLikeness.Likeness> likeness = radioLikeness.of(list.substring(LIKE.length()));
+            if (likeness.isEmpty()) {
+                body.put("path", new JsonString(radioPath + "/" + list.strip()));
+                body.put("parent", new JsonString(radioPath));
+                body.put("entries", new JsonArray(List.of()));
+                body.put("error", new JsonString(radioLikeness.asks()
+                        ? "Could not tell what music " + String.join(", ", names) + " is; try a genre instead"
+                        : String.join(", ", names) + (names.size() == 1 ? " is" : " are")
+                                + " not among your labelled music, and no text model is set up to ask about "
+                                + (names.size() == 1 ? "it" : "them")));
+                return Optional.of(new JsonObject(body));
+            }
+            body.put("overview", new JsonString("Stations playing " + String.join(", ", likeness.get().genres())));
+            found = radioDirectory.genres(likeness.get().genres());
+        } else if (list.startsWith(FIND) && !list.substring(FIND.length()).isBlank()) {
             String words = list.substring(FIND.length()).strip();
             body.put("name", new JsonString("Stations for \u201c" + words + "\u201d"));
             body.put("finding", new JsonString(words));
@@ -1753,6 +1780,10 @@ public final class TvServer implements AutoCloseable {
                 body.put("rootType", new JsonString(root.type().name().toLowerCase(Locale.ROOT))));
         MediaRootType folderRootType = library.rootOf(location.relative()).map(MediaRoot::type)
                 .orElse(MediaRootType.GENERAL);
+        // Where its folders can offer radio like them.
+        if (radioOn && folderRootType == MediaRootType.MUSIC) {
+            body.put("radioHome", new JsonString(Library.child(location.relative().split("/")[0], RADIO)));
+        }
         // The folder as it is known, "The Gods Must Be Crazy (1980)", not its release's name.
         Optional<ScrapedMetadata> known = location.root() ? Optional.empty()
                 : scraping.folder(folderRootType, location.path());

@@ -135,6 +135,27 @@ final class RadioDirectory {
         return Optional.of(both.values().stream().limit(MOST_FOUND).toList());
     }
 
+    /**
+     * The stations of several genres, taken in turn from each genre's list,
+     * so that each has its share near the top.
+     */
+    Optional<List<RadioStation>> genres(List<String> genres) {
+        List<List<RadioStation>> lists = genres.stream().map(this::genre).flatMap(Optional::stream).toList();
+        if (lists.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<String, RadioStation> mixed = new LinkedHashMap<>();
+        int longest = lists.stream().mapToInt(List::size).max().orElse(0);
+        for (int i = 0; i < longest; i++) {
+            for (List<RadioStation> list : lists) {
+                if (i < list.size()) {
+                    mixed.putIfAbsent(list.get(i).id(), list.get(i));
+                }
+            }
+        }
+        return Optional.of(mixed.values().stream().limit(MOST_FOUND).toList());
+    }
+
     /** The stations most listened to of those speaking or singing in the language, named in English. */
     Optional<List<RadioStation>> language(String language) {
         return list("/json/stations/search?language=" + encoded(language.strip().toLowerCase(Locale.ROOT))

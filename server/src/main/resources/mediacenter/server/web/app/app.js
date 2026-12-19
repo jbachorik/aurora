@@ -224,6 +224,12 @@ function drawFolder(folder, path) {
     const grid = button('▦ Posters', 'ghost' + (listMode ? '' : ' on'), () => { setMode(false); drawFolder(folder, path); });
     const list = button('☰ List', 'ghost' + (listMode ? ' on' : ''), () => { setMode(true); drawFolder(folder, path); });
     switcher.append(grid, list);
+    // A music folder offers radio like it.
+    if (folder.radioHome && !folder.radio && path.includes('/')) {
+        head.appendChild(button('◉ Radio like this', 'ghost', () => {
+            location.hash = browseHref(folder.radioHome + '/:like:' + path.split('/').pop());
+        }));
+    }
     // Stations are a list, however the rest is shown.
     if (!folder.radio) { head.appendChild(switcher); }
     view.appendChild(head);
@@ -429,6 +435,7 @@ function radioCrumb(part) {
     const named = (words) => words.charAt(0).toUpperCase() + words.slice(1);
     return part === ':radio' ? 'Radio' : part === ':popular' ? 'Popular'
         : part.startsWith(':find:') ? 'Found: ' + part.slice(':find:'.length)
+        : part.startsWith(':like:') ? 'Like ' + part.slice(':like:'.length)
         : part.startsWith(':genre:') ? named(part.slice(':genre:'.length))
         : part.startsWith(':language:') ? 'In ' + named(part.slice(':language:'.length)) : part;
 }
@@ -440,7 +447,7 @@ function drawRadio(folder) {
     const words = element('input');
     words.type = 'search';
     words.value = folder.finding || '';
-    words.placeholder = 'Find stations by name, or by what they play: jazz, BBC, rock';
+    words.placeholder = 'Find stations by name, by what they play (jazz, BBC), or like an artist: like Koop';
     words.setAttribute('aria-label', 'Find stations');
     const find = element('button', 'primary', 'Find');
     find.type = 'submit';
