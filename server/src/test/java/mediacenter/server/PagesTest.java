@@ -51,7 +51,7 @@ class PagesTest {
     void everyFileIsThere() throws Exception {
         for (String path : new String[] {"/", "/app/app.js", "/app/style.css", "/app/settings.js", "/tv/",
                 "/tv/app.js", "/tv/style.css", "/tv/settings", "/tv/settings.js", "/tv/keepawake.mp4",
-                "/tv/moods-photos.svg", "/tv/moods-music.svg", "/app.js",
+                "/tv/moods-photos.svg", "/tv/moods-music.svg", "/tv/radio.svg", "/app.js",
                 "/style.css", "/settings.js", "/keepawake.mp4"}) {
             Pages.File file = (Pages.File) Pages.of(path, null);
             try (InputStream stream = Pages.class.getResourceAsStream(Pages.RESOURCES + file.resource())) {
@@ -81,7 +81,7 @@ class PagesTest {
         }
         for (String path : new String[] {"/", "/app/app.js", "/app/style.css", "/app/settings.js", "/tv/",
                 "/tv/app.js", "/tv/style.css", "/tv/settings", "/tv/settings.js", "/tv/keepawake.mp4",
-                "/tv/moods-photos.svg", "/tv/moods-music.svg"}) {
+                "/tv/moods-photos.svg", "/tv/moods-music.svg", "/tv/radio.svg"}) {
             String resource = (Pages.RESOURCES + ((Pages.File) Pages.of(path, null)).resource()).substring(1);
             assertTrue(globs.stream().anyMatch(glob -> glob.matcher(resource).matches()),
                     resource + " is named by no glob in the native image's metadata");

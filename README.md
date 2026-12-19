@@ -1072,6 +1072,9 @@ a page.
 | `GET /live/<id>/<file>` | the live HLS stream of a conversion under way |
 | `GET /api/settings` / `POST /api/settings` | every setting; saves a change and restarts |
 | `GET /api/status` | what runs in the background: labelling, the music's passes, conversions, ffmpeg |
+| `GET /api/ls?path=<music root>/:radio` | the radio stations kept; `…/:radio/:find:<words>` those the directory finds |
+| `POST /api/radio` `{keep: id}` / `{drop: id}`, `GET /api/radio?playing=<id>` | keeps a station found or lets one go; what a station says it is playing |
+| `GET /radio/stream?id=…` | a station's sound, passed on as it comes, what it says it plays taken out |
 
 Folders whose names start with `_`, and the names under `hiddenFolderNames`,
 are not listed. Watched marks live in the same `watched.json` the JavaFX
@@ -1303,6 +1306,27 @@ Only artist, album and track names are sent; something not found is asked
 about again after thirty days. `music.coverArt` and `music.lyrics` turn them
 off.
 
+#### Radio
+
+A music root's top also has **Radio**: internet stations, found in
+[radio-browser](https://www.radio-browser.info)'s free directory
+(`music.radioDirectoryUrl`, no key) by their name or by what they play
+("jazz", "BBC", "Czech"), the most listened to first. Only streams the pages
+can play are offered: MP3 or AAC, working when the directory last looked, not
+HLS. OK plays one; the folder's other stations are the next and the one
+before, and its menu keeps it among your stations, or lets it go
+(`radio-stations.json` in the state folder). In the web app, Radio has a
+search box, and each station a ★ Keep or Remove.
+
+A station plays through the server, which passes its sound on as it comes:
+the page never reaches the station itself, and the server relays only
+stations kept or found lately. Most stations say what they play inside the
+stream; the server takes that out of the sound and the player shows it, in
+the bar and full size in "Now playing". A paused station goes on from what it
+plays now. Unlike tracks, a station is not made into video for the
+television, so on Samsung's televisions the screen saver may come on while it
+plays; the sound goes on. `music.radio` turns Radio off.
+
 #### Settings page
 
 The settings worth changing from the sofa can be changed at
@@ -1316,7 +1340,7 @@ not yet saved are let go. The page has these tabs:
 - **Library**: the media roots and the hidden folders.
 - **Photographs**: the slideshow's pace and music, describing, labelling,
   turning and placing photographs.
-- **Music**: covers, lyrics, artists, and choosing music to suit a slideshow.
+- **Music**: covers, lyrics, artists, choosing music to suit a slideshow, and internet radio.
 - **Converting**: converting on or off, and which folders are only streamed
   or never converted.
 - **Titles and keys**: finding titles and posters, and the API keys.

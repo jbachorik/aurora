@@ -68,6 +68,13 @@ state folder and can be closed.
 - `MusicCovers` (Deezer), `MusicLyrics` (LRCLIB) and `ArtistInfo` (Wikipedia,
   with facts the text model picks out of the article) look things up once, in
   the background, and keep them; a miss is asked again after 30 days.
+- Radio: `RadioDirectory` searches radio-browser; `RadioStations` keeps the
+  stations kept, and those found lately, which alone may be played;
+  `RadioRelay` passes a station's sound on, over a plain HTTP/1.0 socket
+  (the oldest stations answer `ICY 200 OK`, which no HTTP client takes),
+  opening .pls and .m3u playlists, and taking the ICY titles out of the
+  sound. The `:radio` folder in a music root is listed by `TvServer.listRadio`,
+  like `:moods`.
 
 ### Endpoints
 
@@ -83,6 +90,7 @@ state folder and can be closed.
 | `GET /api/photo-details`, `GET /api/music-details` | The details pane beside the list |
 | `GET /api/photos`, `/api/photo-search`, `/api/soundtrack` | Slideshows and their music; `photo-search?topic=` plays a ready-made one |
 | `GET /api/playlist`, `/api/mix`, `/mix/` | Playlists and mixes; `playlist?topic=` plays a ready-made one |
+| `GET/POST /api/radio`, `GET /radio/stream` | Keeping stations, what one plays, and its sound; the stations are listed under `/api/ls` as `<root>/:radio` |
 | `GET/POST /api/settings`, `/api/browse` | The settings page and its folder picker |
 | `GET /api/status`, `GET/POST /api/usage` | The settings page's Status tab: background jobs, conversions, model use |
 | `POST /api/tv-log` | Lines the television's page logs into the server's log |
@@ -125,6 +133,7 @@ The settings' `stateDirectory`, by default `%APPDATA%\SimpleMediaCenter`
 | `dates.json`, `descriptions-2.json`, `photo-labels.json`, `turns.json` | `Photos` |
 | `manual-labels.json` | `ManualLabels` |
 | `continue-set-aside.json` | `SetAside` |
+| `radio-stations.json` | `RadioStations`: the radio stations kept |
 | `folder-places.json` | `FolderPlaces`: where each folder of photographs was taken, from its photographs' positions or its names |
 | `mood-topics.json` | `MoodTopics`: the playlists and slideshows to pick by mood, and what was chosen for each |
 | `places/` | the GeoNames list |

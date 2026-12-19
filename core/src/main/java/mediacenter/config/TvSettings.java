@@ -81,16 +81,21 @@ public record TvSettings(
      * @param slideshowSkip  artists and genres never played in a slideshow: a
      *                       name matches a folder of that name in the track's path,
      *                       or a genre its album was labelled with that contains it
+     * @param radio          whether a music root starts with Radio: internet
+     *                       stations kept, played through the server, and found
+     *                       in the station directory
+     * @param radioDirectoryUrl the station directory searched (radio-browser's API)
      */
     public record Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl,
             boolean smartSoundtrack, boolean artistInfo, String artistInfoUrl, int slideshowEnergy,
-            List<String> slideshowSkip) {
+            List<String> slideshowSkip, boolean radio, String radioDirectoryUrl) {
 
         public static final String DEFAULT_COVER_ART_URL = "https://api.deezer.com";
         public static final String DEFAULT_LYRICS_URL = "https://lrclib.net";
         public static final String DEFAULT_ARTIST_INFO_URL = "https://en.wikipedia.org";
         public static final int DEFAULT_SLIDESHOW_ENERGY = 2;
         public static final List<String> DEFAULT_SLIDESHOW_SKIP = List.of("metal", "punk", "hardcore", "industrial");
+        public static final String DEFAULT_RADIO_DIRECTORY_URL = "https://de1.api.radio-browser.info";
         public static final Music DEFAULT = new Music(true, true, DEFAULT_COVER_ART_URL, DEFAULT_LYRICS_URL, true,
                 true, DEFAULT_ARTIST_INFO_URL);
 
@@ -101,6 +106,14 @@ public record TvSettings(
             slideshowEnergy = Math.max(1, Math.min(5, slideshowEnergy));
             slideshowSkip = slideshowSkip == null ? DEFAULT_SLIDESHOW_SKIP
                     : slideshowSkip.stream().filter(name -> name != null && !name.isBlank()).map(String::trim).toList();
+            radioDirectoryUrl = radioDirectoryUrl == null || radioDirectoryUrl.isBlank() ? DEFAULT_RADIO_DIRECTORY_URL
+                    : radioDirectoryUrl;
+        }
+
+        public Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl, boolean smartSoundtrack,
+                boolean artistInfo, String artistInfoUrl, int slideshowEnergy, List<String> slideshowSkip) {
+            this(coverArt, lyrics, coverArtUrl, lyricsUrl, smartSoundtrack, artistInfo, artistInfoUrl, slideshowEnergy,
+                    slideshowSkip, true, DEFAULT_RADIO_DIRECTORY_URL);
         }
 
         public Music(boolean coverArt, boolean lyrics, String coverArtUrl, String lyricsUrl, boolean smartSoundtrack,
@@ -513,7 +526,9 @@ public record TvSettings(
                 (int) Math.round(number(document, "slideshowEnergy").orElse((double) Music.DEFAULT_SLIDESHOW_ENERGY)),
                 // Left out, the usual list; given, even empty, as it is.
                 document.get("slideshowSkip").isPresent() ? strings(document, "slideshowSkip")
-                        : Music.DEFAULT_SLIDESHOW_SKIP);
+                        : Music.DEFAULT_SLIDESHOW_SKIP,
+                flag(document, "radio").orElse(true),
+                document.nonBlankString("radioDirectoryUrl").orElse(Music.DEFAULT_RADIO_DIRECTORY_URL));
     }
 
     private static Photos readPhotos(JsonObject document, Path stateDirectory) {
@@ -643,6 +658,8 @@ public record TvSettings(
         musicMembers.put("artistInfoUrl", new JsonString(music.artistInfoUrl()));
         musicMembers.put("slideshowEnergy", new JsonNumber(music.slideshowEnergy()));
         musicMembers.put("slideshowSkip", strings(music.slideshowSkip()));
+        musicMembers.put("radio", new JsonBoolean(music.radio()));
+        musicMembers.put("radioDirectoryUrl", new JsonString(music.radioDirectoryUrl()));
         document.put("music", new JsonObject(musicMembers));
         return new JsonObject(document);
     }

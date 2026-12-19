@@ -49,7 +49,9 @@ const FIELDS = {
         artistInfo: { label: 'Look up artists on Wikipedia' },
         coverArtUrl: { label: 'Music catalogue' },
         lyricsUrl: { label: 'Lyrics service' },
-        artistInfoUrl: { label: 'Wikipedia' }
+        artistInfoUrl: { label: 'Wikipedia' },
+        radio: { label: 'Internet radio', help: 'A music root starts with Radio: stations found in radio-browser\'s free directory, played through this computer.' },
+        radioDirectoryUrl: { label: 'Station directory', help: 'radio-browser\'s API, or another server of it.' }
     },
     conversion: {
         enabled: { label: 'Convert videos the television cannot play', help: 'The converted MP4 replaces the original, which is deleted once the result has passed every check.' },
