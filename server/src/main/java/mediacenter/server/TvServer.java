@@ -1044,13 +1044,16 @@ public final class TvServer implements AutoCloseable {
         boolean complete = tracks.complete();
         Map<String, JsonValue> body = new LinkedHashMap<>();
         if (smartSoundtrack.isPresent() && complete && !played.isEmpty()) {
+            smartSoundtrack.get().label(soundtrackFolder.orElseThrow(), played);
+        }
+        played = slideshowTracks(played);
+        if (smartSoundtrack.isPresent() && complete && !played.isEmpty()) {
             SmartSoundtrack smart = smartSoundtrack.get();
-            smart.label(soundtrackFolder.orElseThrow(), played);
             Optional<Location> slideshow = Optional.ofNullable(query(exchange).get("for")).flatMap(library::resolve);
             if (slideshow.isPresent()) {
                 List<String> all = played;
                 SmartSoundtrack.Choice choice = smart.choose(slideshow.get().relative(), soundtrackFolder.orElseThrow(),
-                        all, () -> photographs(slideshow.get()));
+                        all, () -> photographs(slideshow.get()), settings.music().slideshowEnergy());
                 played = choice.tracks();
                 complete = !choice.choosing();
                 choice.mood().ifPresent(mood -> {
@@ -1083,6 +1086,25 @@ public final class TvServer implements AutoCloseable {
                     });
         }
         respondJson(exchange, 200, new JsonObject(body));
+    }
+
+    /**
+     * The soundtrack's tracks that may play behind a slideshow: soft enough,
+     * by the track's own label or else its album's, and not by an artist or in
+     * a genre the settings skip.
+     */
+    private List<String> slideshowTracks(List<String> tracks) {
+        if (soundtrackFolder.isEmpty() || tracks.isEmpty()) {
+            return tracks;
+        }
+        Path base = soundtrackFolder.get();
+        return SlideshowMusic.suiting(tracks, track -> {
+            Path file = base.resolve(track.replace('\\', '/')).normalize();
+            Optional<SmartSoundtrack.Mood> album = albumMood(file);
+            Optional<Integer> energy = trackMoods.flatMap(labels -> labels.of(file)).map(TrackMoods.Label::energy)
+                    .or(() -> album.map(SmartSoundtrack.Mood::energy));
+            return new SlideshowMusic.Known(energy, album.map(SmartSoundtrack.Mood::genres).orElse(List.of()));
+        }, settings.music().slideshowEnergy(), settings.music().slideshowSkip());
     }
 
     /** Most tracks in a slideshow's mix, and most of them whose tempo is still to be read. */

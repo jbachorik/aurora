@@ -314,4 +314,25 @@ class TvSettingsTest {
         assertEquals(new TvSettings.Photos(Path.of("copies"), 512, 5), changed.photos());
         assertEquals(changed.photos(), TvSettings.fromJson(changed.toJson(), STATE).photos());
     }
+
+    @Test
+    @DisplayName("slideshow music is kept soft and skips loud genres unless the file says otherwise")
+    void slideshowMusicSettings() throws JsonException {
+        TvSettings plain = TvSettings.fromJson(Json.parseObject("{\"mediaRoots\":[{\"path\":\"library\"}]}"), STATE);
+        assertEquals(2, plain.music().slideshowEnergy());
+        assertEquals(List.of("metal", "punk", "hardcore", "industrial"), plain.music().slideshowSkip());
+
+        TvSettings own = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots":[{"path":"library"}],
+                 "music":{"slideshowEnergy":9,"slideshowSkip":["The Loud Ones"," ska ",""]}}"""), STATE);
+        assertEquals(5, own.music().slideshowEnergy());
+        assertEquals(List.of("The Loud Ones", "ska"), own.music().slideshowSkip());
+
+        TvSettings none = TvSettings.fromJson(Json.parseObject("""
+                {"mediaRoots":[{"path":"library"}],"music":{"slideshowSkip":[]}}"""), STATE);
+        assertEquals(List.of(), none.music().slideshowSkip());
+
+        TvSettings again = TvSettings.fromJson(own.toJson(), STATE);
+        assertEquals(own.music(), again.music());
+    }
 }
