@@ -1335,7 +1335,8 @@ It is off by default because it changes the library. What it does:
   `Film.<language>.vtt` beside it, and SubRip files beside the original get
   a WebVTT twin.
 - **Checks before the original goes.** The result must:
-  - run as long as the original, to within 2 s or 1 %
+  - run as long as the original, to within 3 s or 0.1 % (so an episode
+    that lost its closing credits is refused, and the original kept)
   - have as many audio tracks
   - pass the television test
   - decode from end to end without an error (`verifyDecode`, on by default)
