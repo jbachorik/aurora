@@ -971,6 +971,12 @@ same in its menu. It stays out everywhere, there, at the top of its root and
 in its folder, until something of it is played again; what was watched, and
 where it stopped, are kept (`continue-set-aside.json`).
 
+On the television the top of the library is in sections, each a heading to
+open or fold with OK: **Continue watching** starts folded, the **Library**
+open, and Today's pick is one row between them. Inside Today's pick, **Films**
+and **Series** start folded too. What was opened or folded stays so until the
+page is loaded again.
+
 Below it comes **Today's pick**: five films and five series the library does
 not have, chosen each day for the taste the library shows. Nothing is
 downloaded; each is its poster, its name and year, how well it is liked, its
@@ -1379,10 +1385,13 @@ A station plays through the server, which passes its sound on as it comes:
 the page never reaches the station itself, and the server relays only
 stations kept or found lately. Most stations say what they play inside the
 stream; the server takes that out of the sound and the player shows it, in
-the bar and full size in "Now playing". A paused station goes on from what it
-plays now. Unlike tracks, a station is not made into video for the
-television, so on Samsung's televisions the screen saver may come on while it
-plays; the sound goes on. `music.radio` turns Radio off.
+the bar and full size in "Now playing", which opens on the television as a
+station starts; Back goes back to the stations, the station playing on. A
+paused station goes on from what it plays now. Unlike tracks, a station is not
+made into video for the television, and the black video that otherwise keeps
+the screen on is not played over it (the television plays one thing at a
+time, and it would silence the station), so on Samsung's televisions the
+screen saver may come on while it plays; the sound goes on. `music.radio` turns Radio off.
 
 #### Settings page
 

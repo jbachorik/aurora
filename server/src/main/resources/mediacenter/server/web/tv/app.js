@@ -38,6 +38,7 @@
         folder: null,          // the last listing received
         focus: 0,
         remembered: {},        // folder path -> the name that had the focus there
+        sectionsOpen: {},      // section -> opened or folded, as last chosen
         retry: null,           // timer for a listing that is still loading
         playing: null,         // the entry in the player
         queue: [],             // what plays after it: the rest of a series' folder, or "Play all"
@@ -333,11 +334,13 @@
         var focusedName = keepFocus && state.folder && state.folder.entries[state.focus]
             ? state.folder.entries[state.focus].name
             : state.remembered[folder.path];
+        // Every row, collapsed sections' too, as it was before they were folded away.
+        if (folder.allEntries) { folder.entries = folder.allEntries; }
         // The rows the page adds itself, put back afresh each time.
         folder.entries = folder.entries.filter(function (entry) {
             return entry.type !== 'slideshow' && entry.type !== 'nowplaying' && entry.type !== 'ffmpeg'
                 && entry.type !== 'topic' && entry.type !== 'photosearch' && entry.type !== 'playlist'
-                && entry.type !== 'continue' && entry.type !== 'findstations';
+                && entry.type !== 'continue' && entry.type !== 'findstations' && entry.type !== 'section';
         });
         // A series goes on where it stopped: in its folder, and at the top of the root for each seen lately.
         var continuing = (folder.continues || []).map(function (series, i) {
@@ -390,6 +393,14 @@
         if (music) {
             folder.entries = [{ type: 'nowplaying', name: '\u0000nowplaying', title: 'Now playing' }].concat(folder.entries);
         }
+        // The top of the library and Today's pick come in sections, folded until opened.
+        folder.allEntries = null;
+        var hiddenUnder = {};
+        if (folder.path === '' || folder.picks) {
+            folder.allEntries = folder.entries;
+            folder.entries = sectioned(folder, hiddenUnder);
+        }
+        if (hiddenUnder[focusedName]) { focusedName = hiddenUnder[focusedName]; }
         state.folder = folder;
         setTimeout(updateScrollers, 0);
         el.title.textContent = folder.title ? shownName(folder) : folder.name || 'Aurora';
@@ -409,6 +420,65 @@
         folder.entries.forEach(function (entry, i) { if (entry.name === focusedName) { index = i; } });
         focus(index, true);
         prefetchArt(folder, index);
+    }
+
+    var SECTIONS = {
+        'continue': { title: 'Continue watching', open: false, what: 'to go on with' },
+        library: { title: 'Library', open: true, what: 'places' },
+        film: { title: 'Films', open: false, what: 'films' },
+        series: { title: 'Series', open: false, what: 'series' }
+    };
+
+    /** Which section a row belongs in; none for the rows that stand on their own. */
+    function sectionOf(folder, entry) {
+        if (folder.picks) { return entry.type === 'pick' ? (entry.kind === 'film' ? 'film' : 'series') : null; }
+        if (entry.type === 'continue') { return 'continue'; }
+        // Today's pick is one row already, its titles a folder away.
+        if (entry.type === 'nowplaying' || entry.type === 'ffmpeg' || entry.type === 'picks') { return null; }
+        return 'library';
+    }
+
+    function sectionOpen(key) {
+        return key in state.sectionsOpen ? state.sectionsOpen[key] : SECTIONS[key].open;
+    }
+
+    /**
+     * The rows with a heading before each section's, its rows left out while
+     * it is folded; hiddenUnder learns which heading stands for a row left out.
+     * The library alone needs no heading.
+     */
+    function sectioned(folder, hiddenUnder) {
+        var counts = {};
+        folder.entries.forEach(function (entry) {
+            var key = sectionOf(folder, entry);
+            if (key) { counts[key] = (counts[key] || 0) + 1; }
+        });
+        var keys = Object.keys(counts);
+        if (!keys.length || (keys.length === 1 && keys[0] === 'library')) { return folder.entries; }
+        var rows = [];
+        var current = null;
+        folder.entries.forEach(function (entry) {
+            var key = sectionOf(folder, entry);
+            if (key && key !== current) {
+                rows.push({ type: 'section', name: '\u0000section-' + key, section: key, title: SECTIONS[key].title,
+                    count: counts[key], open: sectionOpen(key) });
+            }
+            current = key;
+            if (!key) { rows.push(entry); return; }
+            if (sectionOpen(key)) {
+                entry.inSection = true;
+                rows.push(entry);
+            } else {
+                hiddenUnder[entry.name] = '\u0000section-' + key;
+            }
+        });
+        return rows;
+    }
+
+    /** Opens a folded section, or folds an open one, the focus staying on its heading. */
+    function toggleSection(entry) {
+        state.sectionsOpen[entry.section] = !entry.open;
+        show(state.folder, true);
     }
 
     function continueRow(series, name, title) {
@@ -494,25 +564,8 @@
             if (entry.watched) { node.classList.add('watched'); }
             if (entry.tvReady === false) { node.classList.add('unready'); }
         }
-        // At the top of the library, Continue watching is labelled apart from the roots below it.
-        if (state.folder && state.folder.path === '') {
-            var before = state.folder.entries[index - 1];
-            var isContinue = entry.type === 'continue';
-            if (isContinue && !(before && before.type === 'continue')) { node.classList.add('continuing-first'); }
-            // Today's pick comes between them, labelled apart too.
-            if (entry.type === 'picks') { node.classList.add('picks-first'); }
-            if (!isContinue && entry.type !== 'picks' && before && (before.type === 'continue' || before.type === 'picks')) {
-                node.classList.add('library-first');
-            }
-        }
-
-        // Today's pick names its films and its series apart.
-        if (entry.type === 'pick') {
-            var previous = state.folder.entries[index - 1];
-            if (!previous || previous.kind !== entry.kind) {
-                node.classList.add(entry.kind === 'film' ? 'films-first' : 'series-first');
-            }
-        }
+        if (entry.type === 'section') { node.classList.add('section'); }
+        if (entry.inSection) { node.classList.add('in-section'); }
 
         var dot = document.createElement('div');
         dot.className = 'dot';
@@ -520,7 +573,7 @@
 
         var thumb = document.createElement('div');
         thumb.className = 'thumb';
-        thumb.textContent = entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
+        thumb.textContent = entry.type === 'section' ? (entry.open ? '▾' : '▸') : entry.type === 'dir' ? '▤' : entry.type === 'ffmpeg' ? '⚙' : entry.type === 'topic' ? '✦'
             : entry.type === 'continue' ? '»' : entry.type === 'moods' ? '✦'
             : entry.type === 'picks' || entry.type === 'pick' ? '✧'
             : entry.type === 'radio' || entry.type === 'station' || entry.type === 'stations' ? '◉'
@@ -1048,6 +1101,9 @@
         }
         if (entry.type === 'station') { return stationLine(entry); }
         if (entry.type === 'nowplaying') { return 'The music playing, its cover and its words'; }
+        if (entry.type === 'section') {
+            return entry.count + ' ' + SECTIONS[entry.section].what + '  ·  OK to ' + (entry.open ? 'fold away' : 'show');
+        }
         var parts = [megabytes(entry.size)];
         if (entry.episode) { parts.unshift('Season ' + entry.season + ', episode ' + entry.episode); }
         if (entry.duration) { parts.push(clock(entry.duration)); }
@@ -1135,6 +1191,7 @@
     function activate() {
         var entry = state.folder && state.folder.entries[state.focus];
         if (!entry) { return; }
+        if (entry.type === 'section') { toggleSection(entry); return; }
         if (entry.type === 'moods') { go(entry.path); return; }
         if (entry.type === 'dir') { openFolder(entry); return; }
         if (entry.type === 'ffmpeg') { location.href = '/tv/settings#converting'; return; }
@@ -1672,6 +1729,7 @@
         });
         var index = stations.findIndex(function (station) { return station.id === entry.id; });
         playTracks(stations, Math.max(0, index));
+        openMusicView();
     }
 
     /** What a station plays, from where, and how well. */
@@ -1770,9 +1828,13 @@
         return musicPlaying() && !music.live || !!(viewing && viewing.music && !viewing.music.audio.paused);
     }
 
-    /** The keep-awake video plays while the screen should stay on and no music does that already. */
+    /**
+     * The keep-awake video plays while the screen should stay on and no music
+     * does that already. Never over a station: the television plays one
+     * thing at a time, and the video would silence it.
+     */
     function refreshAwake() {
-        awakeVideoPlays(!screenSaverOn && !anyMusic());
+        awakeVideoPlays(!screenSaverOn && !anyMusic() && !(music && music.live));
     }
 
     function dropAudio(audio) {
