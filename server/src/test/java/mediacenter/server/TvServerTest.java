@@ -38,6 +38,7 @@ import mediacenter.history.WatchedVideos;
 import mediacenter.json.Json;
 import mediacenter.json.JsonException;
 import mediacenter.json.JsonValue;
+import mediacenter.json.JsonValue.JsonArray;
 import mediacenter.json.JsonValue.JsonBoolean;
 import mediacenter.json.JsonValue.JsonNull;
 import mediacenter.json.JsonValue.JsonNumber;
@@ -219,6 +220,69 @@ class TvServerTest {
         JsonObject listed = status().objectArray("conversions").getFirst();
         assertEquals("clip.mkv", listed.string("name").orElseThrow());
         assertEquals("done", listed.string("state").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("a film in parts is one row; converting it makes one file of the parts, and without converting they play in turn")
+    void aFilmInPartsIsOneFilm() throws Exception {
+        server.close();
+        Path films = library.resolve("Movies");
+        Path folder = Files.createDirectories(films.resolve("Marigold"));
+        Files.write(folder.resolve("Marigold.2011.cd1.mp4"), episode);
+        Files.write(folder.resolve("Marigold.2011.cd2.mp4"), episode);
+        FakeFfmpeg ffmpeg = new FakeFfmpeg();
+        ffmpeg.outputBytes = episode;
+        String config = """
+                {
+                  "mediaRoots": [{"name": "Films", "path": %s, "type": "movies"}],
+                  "stateDirectory": %s,
+                  "server": {"bindAddress": "127.0.0.1", "port": 0},
+                  "conversion": {"enabled": %s, "ffmpegPath": "ffmpeg.exe", "workDirectory": %s,
+                                 "minimumFreeSpaceGb": 0}
+                }
+                """;
+        TvSettings off = TvSettings.fromJson(Json.parseObject(config.formatted(quoted(films), quoted(state), "false",
+                quoted(temp.resolve("work")))), state);
+        server = new TvServer(off);
+        server.start();
+
+        List<JsonObject> rows = listWhenChecked("Films/Marigold").objectArray("entries");
+        assertEquals(1, rows.size(), rows.toString());
+        JsonObject film = rows.getFirst();
+        assertEquals("Films/Marigold/Marigold.2011.cd1.mp4", film.string("path").orElseThrow());
+        assertEquals(new JsonNumber(2), film.get("parts").orElseThrow());
+        assertEquals(new JsonNumber(2640), film.get("duration").orElseThrow(), "as long as both");
+        assertFalse(film.string("title").orElseThrow().contains("cd1"), film.toString());
+        assertTrue(film.booleanValue("tvReady", false), "converting off: each part plays as it is");
+        assertEquals(List.of("Films/Marigold/Marigold.2011.cd1.mp4", "Films/Marigold/Marigold.2011.cd2.mp4"),
+                ((JsonArray) film.get("partPaths").orElseThrow()).elements().stream()
+                        .map(path -> ((JsonString) path).value()).toList());
+
+        server.close();
+        TvSettings on = TvSettings.fromJson(Json.parseObject(config.formatted(quoted(films), quoted(state), "true",
+                quoted(temp.resolve("work")))), state);
+        server = new TvServer(on,
+                new Listings(on::isHidden, Duration.ofSeconds(4), Duration.ofSeconds(60)),
+                new MediaFacts(state.resolve("tv-media-facts.json")),
+                replaced -> new Conversions(on.conversion(), state.resolve(TvServer.CONVERSION_JOURNAL),
+                        ffmpeg, replaced));
+        server.start();
+        film = listWhenChecked("Films/Marigold").objectArray("entries").getFirst();
+        assertFalse(film.booleanValue("tvReady", true), "played as one only once it is one file");
+        assertEquals("in 2 parts", film.string("reason").orElseThrow());
+        assertTrue(film.booleanValue("convertible", false));
+
+        // Asking for either part converts the film.
+        progress("Films/Marigold/Marigold.2011.cd1.mp4", 300, 1320);
+        assertEquals(200, post("/api/convert", "{\"path\":\"Films/Marigold/Marigold.2011.cd2.mp4\"}").statusCode());
+        JsonObject done = conversion("Films/Marigold/Marigold.2011.cd1.mp4",
+                status -> status.string("state").orElseThrow().equals("done"));
+        assertEquals("Films/Marigold/Marigold.2011.mp4", done.string("result").orElseThrow());
+        assertEquals(List.of("Marigold.2011.mp4"), names(listWhenChecked("Films/Marigold")));
+        JsonObject joined = listWhenChecked("Films/Marigold").objectArray("entries").getFirst();
+        assertTrue(joined.get("parts").isEmpty());
+        assertEquals(new JsonNumber(300), resumeOf(joined).get("position").orElseThrow(),
+                "the first part's place is the film's");
     }
 
     private JsonObject conversion(String path, Predicate<JsonObject> until) throws Exception {

@@ -763,8 +763,19 @@ function report(final) {
 
 video.addEventListener('timeupdate', () => report(false));
 video.addEventListener('pause', () => report(true));
+/** The next part of a film in parts, played as its parts: the same film, the next file. */
+function nextPart(entry) {
+    if (!entry.partMedia || !entry.partPaths) { return null; }
+    const index = (entry.partIndex || 0) + 1;
+    if (index >= entry.partMedia.length) { return null; }
+    return { ...entry, partIndex: index, media: entry.partMedia[index], path: entry.partPaths[index],
+        duration: null, resume: null, subtitles: null };
+}
+
 video.addEventListener('ended', () => {
     report(true);
+    const part = playing && nextPart(playing.entry);
+    if (part) { play(part, playing.folder, 0); return; }
     if (!playing || !isSeries(playing.folder)) { return; }
     const next = videosAfter(playing.folder, playing.entry).find((candidate) => candidate.tvReady !== null);
     if (!next) { return; }

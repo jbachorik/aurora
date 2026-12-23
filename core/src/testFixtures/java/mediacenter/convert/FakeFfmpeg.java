@@ -48,6 +48,8 @@ public final class FakeFfmpeg implements Converter.Tools {
 
     private boolean lastWasTolerant;
     private int lastSourceAudioTracks = 1;
+    /** How many files the last run read one after another: a film in parts' concat list names several. */
+    private int lastSourceParts = 1;
 
     @Override
     public synchronized MediaProbe probe(Path file) throws IOException {
@@ -58,7 +60,7 @@ public final class FakeFfmpeg implements Converter.Tools {
         if (name.equals("output.mp4") || name.equals(ConversionPlan.LIVE_OUTPUT)) {
             int tracks = outputAudioTracks >= 0 ? outputAudioTracks : lastSourceAudioTracks;
             return new MediaProbe(Optional.of("h264"), aac(tracks), List.of(), "mov,mp4,m4a,3gp,3g2,mj2",
-                    Optional.of(lastWasTolerant ? tolerantDuration : sourceDuration));
+                    Optional.of(lastWasTolerant ? tolerantDuration : sourceDuration.multipliedBy(lastSourceParts)));
         }
         if (name.endsWith(".avi")) {
             return MediaProbe.of(Optional.of("mpeg4"), Optional.of("mp3"), "avi", Optional.of(sourceDuration));
@@ -106,6 +108,10 @@ public final class FakeFfmpeg implements Converter.Tools {
             lastWasTolerant = command.contains("ignore_err");
             String source = command.get(command.indexOf("-i") + 1);
             lastSourceAudioTracks = source.endsWith(".mkv") ? mkvAudioTracks : 1;
+            lastSourceParts = command.contains("concat")
+                    ? (int) Files.readAllLines(Path.of(source), StandardCharsets.UTF_8).stream()
+                            .filter(line -> line.startsWith("file ")).count()
+                    : 1;
             exit = lastWasTolerant ? 0 : firstExit;
             live = command.contains("tee");
         }

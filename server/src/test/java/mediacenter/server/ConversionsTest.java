@@ -498,6 +498,72 @@ class ConversionsTest {
 
     // -- helpers -------------------------------------------------------------------------
 
+    @Test
+    @DisplayName("a film in parts is read as one and becomes one file; every part goes once it is in place")
+    void aFilmInPartsBecomesOneFile() throws Exception {
+        Path first = file("Film.2011.cd1.avi");
+        Path second = file("Film.2011.cd2.avi");
+        start();
+
+        conversions.request(List.of(first, second), true);
+        Status done = finished(first);
+
+        assertEquals(State.DONE, done.state(), done.reason().orElse(""));
+        assertEquals(Optional.of(Duration.ofMinutes(40)), done.duration(), "as long as the parts together");
+        Path joined = library.resolve("Film.2011.mp4");
+        assertEquals("converted", Files.readString(joined));
+        assertEquals(List.of("Film.2011.mp4"), names());
+        assertEquals(List.of(List.of(first, joined)), replacedCalls, "the first part's place and marks move");
+        assertEquals(Optional.of(joined), conversions.replacement(second));
+        List<String> command = ffmpeg.commands.getFirst();
+        assertEquals("concat", command.get(command.indexOf("-i") - 3));
+        String list = Files.readString(work.resolve(done.id()).resolve("parts.txt"));
+        assertTrue(list.indexOf("cd1.avi") > 0 && list.indexOf("cd2.avi") > list.indexOf("cd1.avi"), list);
+        assertFalse(Files.readString(journal).contains("Film"));
+    }
+
+    @Test
+    @DisplayName("a film whose part cannot be read keeps every part")
+    void aMissingPartKeepsTheParts() throws Exception {
+        Path first = file("Film.cd1.avi");
+        Path second = library.resolve("Film.cd2.avi");
+        start();
+
+        conversions.request(List.of(first, second), true);
+        Status failed = finished(first);
+
+        assertEquals(State.FAILED, failed.state());
+        assertEquals(List.of("Film.cd1.avi"), names());
+        assertEquals(List.of(), replacedCalls);
+    }
+
+    @Test
+    @DisplayName("a joined film swapped half-way is finished on the next start, its other parts deleted too")
+    void recoveryFinishesAJoinedFilm() throws Exception {
+        Path first = file("Film.cd1.avi");
+        Path second = file("Film.cd2.avi");
+        Path joined = file("Film.mp4");
+        Files.createDirectories(journal.getParent());
+        Files.writeString(journal, """
+                {"swaps": [{"source": %s, "target": %s, "aside": null, "others": [%s]}]}
+                """.formatted(quoted(first), quoted(joined), quoted(second)));
+
+        start();
+
+        assertEquals(List.of("Film.mp4"), names());
+        assertEquals(List.of(List.of(first, joined)), replacedCalls);
+        assertFalse(Files.readString(journal).contains("Film"));
+    }
+
+    @Test
+    @DisplayName("the joined file is named for the film, or for its folder where the parts are only parts")
+    void joinedNames() {
+        assertEquals("Going.Postal.HDTV.mp4", Conversions.joinedName(List.of(
+                library.resolve("Going.Postal.Part1.HDTV.avi"), library.resolve("Going.Postal.Part2.HDTV.avi"))));
+        assertEquals("Movies.mp4", Conversions.joinedName(List.of(library.resolve("Part 1.avi"),
+                library.resolve("Part 2.avi"))));
+    }
+
     private Status convert(Path source) throws InterruptedException {
         return convert(source, true);
     }

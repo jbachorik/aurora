@@ -872,6 +872,18 @@ the film's page; the folder's menu still has "Open the folder". Headings and
 the path above them use the titles films and series are known by, not their
 release's folder names.
 
+A film that came in parts is one film. In a `movies` root, files of one folder
+named alike but for the number after `cd`, `disc`, `disk`, `dvd` or `part`
+(`Film.cd1.avi` and `Film.cd2.avi`, `Going.Postal.Part1.avi`, `Urga (CD1).avi`,
+`Part 1.avi` to `Part 5.avi`), numbered from 1 without a gap, are listed as
+one row, as long as the parts together. Anything else that differs keeps them
+apart, so "Deathly Hallows Part 1 (2010)" and "Part 2 (2011)" stay two films.
+With converting on, the film is offered for converting, which makes one MP4 of
+its parts (below); afterwards it has one timeline, one resume point and one
+watched mark. Without converting, the parts play one after another, and the
+film is watched once its last part is. Parts in folders of their own (`CD1/`,
+`CD2/`) are not joined.
+
 When the connection drops for a moment, the television's player does not
 stay stuck: once the picture has stood still for 12 seconds, or the video
 fails after it has played, the page says so and opens the video again where
@@ -1489,6 +1501,13 @@ It is off by default because it changes the library. What it does:
 - **Least work:** H.264 or HEVC video is copied untouched and only the
   container changes. Anything else is re-encoded on the graphics chip
   (QuickSync, `h264_qsv`).
+- **A film in parts becomes one file.** Its parts are read one after another
+  (ffmpeg's concat) into `Film.mp4`, named without the part, or after the
+  folder where the name was only the part. Parts made differently (another
+  picture codec, another number of audio tracks) are refused. The result must
+  run as long as the parts together; once it is in place every part is
+  deleted. The first part's resume point and watched mark move to it, and
+  subtitle files beside the parts stay as they are.
 - **Every audio track is kept.** Text subtitles inside the file become
   `Film.<language>.vtt` beside it, and SubRip files beside the original get
   a WebVTT twin.

@@ -3959,10 +3959,41 @@
         flash();
     });
     video.addEventListener('play', function () { showControls(false); });
+    /**
+     * The next part of a film in parts that plays as its parts, not converted
+     * into one file: the same film, the next file. Null after the last part.
+     */
+    function nextPart(entry) {
+        if (!entry || entry.live || !entry.partMedia || !entry.partPaths) { return null; }
+        var index = (entry.partIndex || 0) + 1;
+        if (index >= entry.partMedia.length) { return null; }
+        var next = {};
+        for (var key in entry) {
+            if (Object.prototype.hasOwnProperty.call(entry, key)) { next[key] = entry[key]; }
+        }
+        next.partIndex = index;
+        next.media = entry.partMedia[index];
+        next.path = entry.partPaths[index];
+        // The first part's length, resume point and subtitles are not this one's.
+        next.duration = null;
+        next.resume = null;
+        next.subtitles = null;
+        next.subtitleTracks = [];
+        return next;
+    }
+
     video.addEventListener('ended', function () {
         // Where the television says it ended, against how long it said the video is: a cut ending shows here.
         tvLog('video ended at ' + clock(video.currentTime) + ' of ' + clock(isFinite(video.duration) ? video.duration : 0)
             + (state.playing && state.playing.duration ? ' (the file: ' + clock(state.playing.duration) + ')' : ''));
+        var part = nextPart(state.playing);
+        if (part) {
+            // Straight on, as one film: this part is reported finished, the next opens from its start.
+            report(lengthOf(state.playing), true);
+            tvLog('part ' + part.partIndex + ' of "' + part.title + '" ended; on to the next');
+            play(part, 0);
+            return;
+        }
         stop(true);
         offerNext();
     });
