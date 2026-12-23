@@ -19,6 +19,10 @@
 
     var RESUME_WORTH_ASKING_SECONDS = 30;
     var PROGRESS_INTERVAL_SECONDS = 10;
+    // Where an episode was left decides how it goes on: left in its first third it
+    // starts over, in its last third the next one plays, in between it goes on there.
+    var RESTART_BEFORE_FRACTION = 1 / 3;
+    var NEXT_AFTER_FRACTION = 2 / 3;
     var SEEK_BACK_SECONDS = 10;
     var SEEK_FORWARD_SECONDS = 30;
 
@@ -123,6 +127,8 @@
     });
     document.addEventListener('visibilitychange', function () {
         tvLog('the page is ' + (document.hidden ? 'hidden' : 'shown'));
+        // Switched off, or sent away: where the video got to is kept now.
+        if (document.hidden && state.playing) { report(video.currentTime, true); }
         if (!document.hidden) { checkVersion(true); }
     });
 
@@ -1082,8 +1088,7 @@
         }
         if (entry.type === 'continue') {
             return ['Next: ' + episodeName(entry.next),
-                entry.next.resume && !entry.next.watched && entry.next.resume.position >= RESUME_WORTH_ASKING_SECONDS
-                    ? 'from ' + clock(entry.next.resume.position) : ''
+                stoppedIn(entry.next) === 'middle' ? 'from ' + clock(entry.next.resume.position) : ''
             ].filter(Boolean).join('  ·  ');
         }
         if (entry.type === 'photosearch') {
@@ -1246,19 +1251,47 @@
         return only.type === 'video' ? only : null;
     }
 
-    function playVideo(entry) {
+    /**
+     * Where the last viewing of a video was left, by thirds: 'start' (or not
+     * worth going on from, or watched), 'middle', or 'end'.
+     */
+    function stoppedIn(entry) {
+        var resume = entry && entry.resume;
+        if (!resume || entry.watched || !(resume.position >= RESUME_WORTH_ASKING_SECONDS)) { return 'start'; }
+        var length = resume.duration || entry.duration;
+        if (!(length > 0)) { return 'middle'; }
+        var part = resume.position / length;
+        return part < RESTART_BEFORE_FRACTION ? 'start' : part > NEXT_AFTER_FRACTION ? 'end' : 'middle';
+    }
+
+    /**
+     * Plays a video chosen in the list, asking first when it was left part of
+     * the way. For an episode the first answer follows the thirds: the start
+     * again, on from there, or the next episode.
+     */
+    function playVideo(entry, asFilm) {
         if (entry.tvReady === null) { toast('Still checking this file — try again in a moment'); return; }
         if (entry.tvReady === false) {
             if (entry.convertible) { convert(entry); } else { toast('The television cannot play this file (' + entry.reason + ')'); }
             return;
         }
-        if (entry.resume && entry.resume.position >= RESUME_WORTH_ASKING_SECONDS) {
-            ask(entry.title, [
-                { label: 'Resume from ' + clock(entry.resume.position), run: function () { play(entry, entry.resume.position); } },
-                { label: 'Start from the beginning', run: function () { play(entry, 0); } }
-            ]);
-        } else {
+        if (!(entry.resume && entry.resume.position >= RESUME_WORTH_ASKING_SECONDS)) {
             play(entry, 0);
+            return;
+        }
+        var resume = { label: 'Resume from ' + clock(entry.resume.position), run: function () { play(entry, entry.resume.position); } };
+        var start = { label: 'Start from the beginning', run: function () { play(entry, 0); } };
+        var episode = !asFilm && !!(state.folder && (state.folder.rootType === 'tv' || state.folder.episodes));
+        var where = episode ? stoppedIn(entry) : 'middle';
+        if (where === 'end' && state.queue.length) {
+            ask(entry.title, [
+                { label: 'Play the next episode', run: function () { state.lastEntry = entry; playNext(); } },
+                resume, start
+            ]);
+        } else if (where === 'start') {
+            ask(entry.title, [start, resume]);
+        } else {
+            ask(entry.title, [resume, start]);
         }
     }
 
@@ -3252,7 +3285,7 @@
             state.played = [];
             state.lastEntry = null;
             state.carryFrom = null;
-            playVideo(entry.next);
+            playVideo(entry.next, true);
             return;
         }
         toast('Continuing "' + entry.seriesTitle + '"…');
@@ -3263,7 +3296,8 @@
                 load(state.folder.path, true);
                 return;
             }
-            state.queue = videos.slice(at);
+            // Going on with a series: those after it already watched are not seen again.
+            state.queue = videos.slice(at).filter(function (video, i) { return i === 0 || !video.watched; });
             state.played = videos.slice(0, at);
             state.lastEntry = null;
             state.carryFrom = null;   // all of it is in the queue already
@@ -3306,8 +3340,14 @@
             var entry = state.queue.shift();
             if (entry.tvReady === false && !entry.convertible) { continue; }
             if (entry.tvReady === false) { convert(entry); return; }
-            var from = entry.resume && !entry.watched ? entry.resume.position : 0;
-            play(entry, from);
+            var where = stoppedIn(entry);
+            // Left near its end: the next one, unless it is the last.
+            if (where === 'end' && state.queue.length) {
+                state.played.push(entry);
+                toast('"' + entry.title + '" was nearly over: on to the next');
+                continue;
+            }
+            play(entry, where === 'start' ? 0 : entry.resume.position);
             return;
         }
     }
@@ -3549,6 +3589,14 @@
             var tracks = video.audioTracks;
             tvLog(tracks ? 'audio tracks: ' + tracks.length : 'audio tracks: the television offers no choice');
         });
+        if (from > 0 && !entry.live) {
+            video.addEventListener('playing', function arrived() {
+                video.removeEventListener('playing', arrived);
+                if (state.playing !== entry) { return; }
+                tvLog('started at ' + clock(from) + ': playing from ' + clock(video.currentTime));
+                if (Math.abs(video.currentTime - from) > 3) { video.currentTime = from; }
+            });
+        }
         var started = video.play();
         if (started && started.catch) { started.catch(function () { /* the error event reports it */ }); }
         flash();
@@ -3560,17 +3608,33 @@
         return isFinite(video.duration) && video.duration > 0 ? video.duration : (entry && entry.duration) || 0;
     }
 
-    function report(position) {
+    var reportsFailing = false;
+
+    /**
+     * Tells the server where the video is. Only on the way out (leaving) is
+     * the request asked to outlive the page: this television never gives back
+     * its small allowance for those, and once it ran out every report, the
+     * end of an episode too, was refused unseen until the app started again.
+     */
+    function report(position, leaving) {
         var entry = state.playing;
         var length = lengthOf(entry);
         if (!entry || length <= 0) { return; }
         state.lastReported = position;
-        fetch('/api/progress', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: entry.path, position: position, duration: length }),
-            keepalive: true
-        }).catch(function () { /* the next report carries the position anyway */ });
+        var body = JSON.stringify({ path: entry.path, position: position, duration: length });
+        function send(keepalive) {
+            var request = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body };
+            if (keepalive) { request.keepalive = true; }
+            return fetch('/api/progress', request).then(function (response) {
+                if (!response.ok) { throw new Error('HTTP ' + response.status); }
+            });
+        }
+        (leaving ? send(true).catch(function () { return send(false); }) : send(false)).then(function () {
+            if (reportsFailing) { reportsFailing = false; tvLog('the position reaches the server again'); }
+        }, function (error) {
+            // Said once a run, in the log: the next report carries the position anyway.
+            if (!reportsFailing) { reportsFailing = true; tvLog('the position did not reach the server: ' + (error && error.message || error)); }
+        });
     }
 
     /** Lets the video go: finished, stopped (the queue with it), or skipped (keepQueue). */
@@ -3581,7 +3645,7 @@
         clearTimeout(seeking.check);
         var at = seeking.target !== null ? seeking.target : video.currentTime;
         seeking.target = null;
-        report(finished ? lengthOf(state.playing) : at);
+        report(finished ? lengthOf(state.playing) : at, true);
         state.lastEntry = state.playing;
         state.playing = null;
         el['up-next'].hidden = true;
@@ -3607,6 +3671,7 @@
     var STALL_SECONDS = 12;
     var REOPEN_DELAYS_SECONDS = [1, 3, 5, 10, 20, 30];
     var STEADY_AGAIN_SECONDS = 30;
+    var STUCK_STEP_SECONDS = 3;
     var recovery = freshRecoveryState(0);
 
     function freshRecoveryState(from) {
@@ -3641,6 +3706,11 @@
         if (!entry || recovery.waiting) { return true; }
         if (recovery.attempts >= REOPEN_DELAYS_SECONDS.length) { return false; }
         var position = recovery.loading ? recovery.lastTime : (video.currentTime > 0 ? video.currentTime : recovery.lastTime);
+        // Stuck again where the last opening started: it may not go on from that very
+        // point, so the next try starts a little further each time.
+        if (recovery.attempts > 0 && Math.abs(position - recovery.steadyFrom) < 1) {
+            position += STUCK_STEP_SECONDS * recovery.attempts;
+        }
         var delay = REOPEN_DELAYS_SECONDS[recovery.attempts++];
         var subtitle = shownSubtitle();
         recovery.waiting = true;
@@ -3710,9 +3780,20 @@
             }
             return;
         }
-        if (now - recovery.lastMoved >= STALL_SECONDS * 1000) {
-            reopenAfterDrop('stuck at ' + clock(recovery.lastTime));
+        if (now - recovery.lastMoved >= STALL_SECONDS * 1000 && !reopenAfterDrop('stuck at ' + clock(recovery.lastTime))) {
+            // The tries are used up: stopped where it was, not opened over and over.
+            var at = recovery.lastTime;
+            tvLog('playback stuck at ' + clock(at) + '; giving up');
+            stop(false);
+            toast('"' + entry.title + '" would not play on from ' + clock(at));
         }
+    }, 2000);
+
+    // The television's player may stop telling the time as it plays: where the
+    // video is gets looked at by the clock as well.
+    setInterval(function () {
+        if (!state.playing || recovery.loading || recovery.waiting || video.paused) { return; }
+        if (Math.abs(video.currentTime - state.lastReported) >= PROGRESS_INTERVAL_SECONDS) { report(video.currentTime); }
     }, 2000);
 
     video.addEventListener('playing', function () {
@@ -4216,7 +4297,7 @@
     document.addEventListener('click', fullScreen);
 
     window.addEventListener('hashchange', function () { load(pathFromHash(), false); });
-    window.addEventListener('pagehide', function () { if (state.playing) { report(video.currentTime); } });
+    window.addEventListener('pagehide', function () { if (state.playing) { report(video.currentTime, true); } });
 
     load(pathFromHash(), false);
 })();
