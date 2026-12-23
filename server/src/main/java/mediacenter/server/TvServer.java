@@ -2097,6 +2097,13 @@ public final class TvServer implements AutoCloseable {
         return new Continuing(rows, complete);
     }
 
+    /** Past this part of an episode, going on with the series means the next one; the page agrees. */
+    private static final double NEARLY_OVER_FRACTION = 2.0 / 3;
+
+    private static boolean nearlyOver(ResumePoint point) {
+        return point.durationSeconds() > 0 && point.positionSeconds() > point.durationSeconds() * NEARLY_OVER_FRACTION;
+    }
+
     /** A start shorter than this was a look, not a viewing: the page asks to resume only past it too. */
     private static final double WORTH_RESUMING_SECONDS = 30;
 
@@ -2364,7 +2371,8 @@ public final class TvServer implements AutoCloseable {
 
     /** The row that goes on with a series, at the episode that comes next; none when nothing does. */
     private Optional<JsonObject> continueRow(Location series, List<Episode> episodes, ViewingState.Seen seen) {
-        return SeriesProgress.next(episodes.stream().map(Episode::path).toList(), seen.played(), seen.watched())
+        return SeriesProgress.next(episodes.stream().map(Episode::path).toList(), seen.played(), seen.watched(),
+                        path -> viewing.resume(path).filter(TvServer::nearlyOver).isPresent())
                 .map(index -> {
                     Episode next = episodes.get(index);
                     JsonObject folder = withScraped(folderEntry(series.name(), series.relative(),

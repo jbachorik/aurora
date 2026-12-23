@@ -942,6 +942,12 @@ use a held OK, because that browser reports OK only once it is let go.
 - **On a folder:** mark everything inside it, subfolders included, as watched
   or not watched. Hidden folders are left alone.
 
+While a video plays, the television tells the server where it is every ten
+seconds, and again when it is stopped or the television is switched off, so
+switching off mid-episode keeps the place. A video that gets stuck is opened
+again where it was, a little further on each time if it sticks at the same
+point; after a few tries it stops there and says so.
+
 Marking a video watched forgets where it stopped, as finishing it would. The
 marks are the JavaFX application's own, in the shared `watched.json`.
 Marking a folder not watched starts it over: where its videos stopped, and
@@ -950,9 +956,14 @@ which was seen last, are forgotten too.
 In a root of the kind `tv`, a series goes on where it stopped. Its folder, and
 each season's, starts with **Continue**, naming the episode that comes next;
 the top of the root starts with **Continue *series*** for each series seen
-lately, the last seen first. The episode seen last decides: left part-way, it
-plays on from where it stopped; finished, the first episode after it not yet
-watched plays, and the rest of the series follows. A series seen long ago,
+lately, the last seen first. The episode seen last decides, by where it was
+left: in its first third it starts again from the beginning, in its middle
+third it plays on from where it stopped, and in its last third, or finished,
+the first episode after it not yet watched plays; the rest of the series
+follows, leaving out episodes already watched. Episodes that play one after
+another follow the same thirds, and choosing one left part-way asks first,
+with the answer the thirds suggest offered first (for one in its last third,
+**Play the next episode**). Films play on from where they stopped. A series seen long ago,
 gone from the history of the last 60 viewings, goes on after its last episode
 marked watched. A series not begun, or watched to its end, offers none.
 A series is the folder that holds its episodes, or the folder above when that
