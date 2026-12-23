@@ -8,7 +8,7 @@ JavaFX `app` and the two headless heads depend on it and not on each other.
 
 | Package in `core` | Holds |
 | --- | --- |
-| `mediacenter.media` | Roots and their kinds (`MediaRootType`: movies, tv, photos, music), scanning, artwork, display names, `EpisodeOrder` (the order videos are watched in), `ExifDetails`, `AudioTags` |
+| `mediacenter.media` | Roots and their kinds (`MediaRootType`: movies, tv, photos, music), scanning, artwork, display names, `EpisodeOrder` (the order videos are watched in), `FilmParts` (a film in parts: `cd1`, `part2`), `ExifDetails`, `AudioTags` |
 | `mediacenter.history` | `watched.json` and `history.json`, shared with the JavaFX app |
 | `mediacenter.config` | `TvSettings` (the headless heads' one configuration file) and the JavaFX app's settings |
 | `mediacenter.json` | The JSON parser, writer and value records |
@@ -37,7 +37,8 @@ state folder and can be closed.
 - `TitleScraping`, `EpisodeGuide`, `EpisodeAlignment` and `SeriesAlignment`
   give rows their titles, years, posters and episode names from TMDB.
 - `ViewingState` keeps watched marks and resume points in the JavaFX app's own
-  files. `Conversions` converts on request (off against the real library).
+  files. `Conversions` converts on request (off against the real library);
+  a film in parts is converted whole, through ffmpeg's concat, into one file.
 - A folder below a movies root is listed in release-year order where every
   film has its year (`TvServer.inReleaseOrder`); a run of episodes is in
   season and episode order (`EpisodeOrder`).

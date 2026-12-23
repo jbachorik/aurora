@@ -69,6 +69,7 @@ import mediacenter.media.AudioTags;
 import mediacenter.media.DisplayNames;
 import mediacenter.media.EpisodeOrder;
 import mediacenter.media.ExifDetails;
+import mediacenter.media.FilmParts;
 import mediacenter.media.MediaRoot;
 import mediacenter.media.MediaRootType;
 import mediacenter.media.ParentPrefixes;
@@ -1831,13 +1832,24 @@ public final class TvServer implements AutoCloseable {
         if (listing.isPresent()) {
             listing.get().error().ifPresent(message -> body.put("error", new JsonString(message)));
             MediaRootType rootType = folderRootType;
+            // A film in parts is one film, listed at its first part.
+            Map<String, FilmParts.Film> inParts = filmsInParts(listing.get(), rootType);
             // A film alone in its folder is the film the folder is known as.
-            long videos = listing.get().entries().stream().filter(entry -> !entry.directory()).count();
+            long videos = listing.get().entries().stream().filter(entry -> !entry.directory())
+                    .filter(entry -> !inParts.containsKey(entry.name())
+                            || inParts.get(entry.name()).first().equals(entry.name()))
+                    .count();
             Optional<ScrapedMetadata> lone = rootType == MediaRootType.MOVIES && videos == 1 ? known : Optional.empty();
             List<String> parents = parentsOf(location.relative());
             for (Entry entry : listing.get().entries()) {
                 String childPath = Library.child(location.relative(), entry.name());
-                if (entry.directory()) {
+                FilmParts.Film film = entry.directory() ? null : inParts.get(entry.name());
+                if (film != null && !film.first().equals(entry.name())) {
+                    continue;
+                }
+                if (film != null) {
+                    entries.add(filmInPartsRow(location, entry, film, listing.get(), parents, lone));
+                } else if (entry.directory()) {
                     Path child = location.path().resolve(entry.name());
                     scraping.offer(rootType, child);
                     // A folder keeps its whole name: "Shrek 2 (2004)" inside "Shrek"
@@ -1895,6 +1907,92 @@ public final class TvServer implements AutoCloseable {
         }
         body.put("entries", new JsonArray(entries));
         return new JsonObject(body);
+    }
+
+    /** The films in parts among a folder's videos, by the name of each of their parts; only in a root of films. */
+    private static Map<String, FilmParts.Film> filmsInParts(Listing listing, MediaRootType rootType) {
+        if (rootType != MediaRootType.MOVIES) {
+            return Map.of();
+        }
+        Map<String, FilmParts.Film> byPart = new HashMap<>();
+        for (FilmParts.Film film : FilmParts.among(listing.entries().stream().filter(entry -> !entry.directory())
+                .map(Entry::name).toList())) {
+            film.parts().forEach(part -> byPart.put(part, film));
+        }
+        return byPart;
+    }
+
+    /**
+     * A film in parts' one row: its first part's, named without the part,
+     * running as long as its parts together, watched once its last part is.
+     * Where it may be converted, it is offered for converting, which makes
+     * one file of it; {@code partPaths} and {@code partMedia} list the parts, for a page to play
+     * one after another where it is not converted.
+     */
+    private JsonObject filmInPartsRow(Location folder, Entry first, FilmParts.Film film, Listing listing,
+            List<String> parents, Optional<ScrapedMetadata> instead) {
+        JsonObject row = videoRow(folder, first, listing, MediaRootType.MOVIES, parents, instead);
+        Map<String, JsonValue> members = new LinkedHashMap<>(row.members());
+        String plainTitle = presentable(DisplayNames.forFileName(first.name()), parents);
+        if (row.string("title").filter(plainTitle::equals).isPresent()) {
+            String folderName = folder.path().getFileName() == null ? folder.name()
+                    : folder.path().getFileName().toString();
+            members.put("title", new JsonString(presentable(DisplayNames.forFileName(
+                    film.joinedName(folderName, VideoFiles.extensionOf(first.name()))), parents)));
+        }
+        Map<String, Entry> byName = new HashMap<>();
+        listing.entries().forEach(entry -> byName.put(entry.name(), entry));
+        long size = 0;
+        double seconds = 0;
+        boolean lengthKnown = true;
+        Boolean ready = Boolean.TRUE;
+        String reason = null;
+        List<JsonValue> media = new ArrayList<>();
+        List<JsonValue> paths = new ArrayList<>();
+        for (String part : film.parts()) {
+            Entry entry = byName.get(part);
+            Path file = folder.path().resolve(part);
+            Optional<Fact> fact = entry == null ? Optional.empty()
+                    : facts.lookup(file, entry.size(), entry.lastModified());
+            size += entry == null ? 0 : entry.size();
+            Optional<Duration> length = fact.flatMap(Fact::duration);
+            lengthKnown &= length.isPresent();
+            seconds += length.map(duration -> duration.toMillis() / 1000.0).orElse(0.0);
+            if (fact.isEmpty()) {
+                ready = ready == Boolean.FALSE ? Boolean.FALSE : null;
+            } else if (!fact.get().ready()) {
+                ready = Boolean.FALSE;
+                reason = reason == null ? fact.get().reason() : reason;
+            }
+            paths.add(new JsonString(Library.child(folder.relative(), part)));
+            media.add(new JsonString("/media?path=" + encode(Library.child(folder.relative(), part))));
+        }
+        members.put("parts", new JsonNumber(film.parts().size()));
+        members.put("size", new JsonNumber(size));
+        members.put("duration", lengthKnown ? new JsonNumber(seconds) : JsonNull.INSTANCE);
+        members.put("watched", new JsonBoolean(viewing.isWatched(folder.path().resolve(film.parts().getLast()))));
+        boolean convertible = conversions.allows(library.withinRoot(Library.child(folder.relative(), first.name())),
+                first.name());
+        if (convertible && ready != null) {
+            // Played as one only once it is one file.
+            members.put("tvReady", new JsonBoolean(false));
+            members.put("reason", new JsonString(reason != null ? reason : "in " + film.parts().size() + " parts"));
+            members.put("convertible", new JsonBoolean(true));
+            members.put("replaces", new JsonBoolean(conversions.replaces(
+                    library.withinRoot(Library.child(folder.relative(), first.name())))));
+        } else {
+            members.put("tvReady", ready == null ? JsonNull.INSTANCE : new JsonBoolean(ready));
+            if (reason != null) {
+                members.put("reason", new JsonString(reason));
+            } else {
+                members.remove("reason");
+            }
+            members.put("convertible", new JsonBoolean(false));
+            members.remove("replaces");
+        }
+        members.put("partPaths", new JsonArray(paths));
+        members.put("partMedia", new JsonArray(media));
+        return new JsonObject(members);
     }
 
     /**
@@ -3263,6 +3361,17 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         boolean replace = conversions.replaces(library.withinRoot(video.relative()));
+        // A part of a film in parts converts the whole film, into one file.
+        Optional<FilmParts.Film> film = library.rootOf(video.relative()).map(MediaRoot::type)
+                .filter(MediaRootType.MOVIES::equals)
+                .flatMap(ignored -> listings.list(folder.path()))
+                .flatMap(listing -> FilmParts.of(video.name(), listing.entries().stream()
+                        .filter(entry -> !entry.directory()).map(Entry::name).toList()));
+        if (film.isPresent()) {
+            List<Path> parts = film.get().parts().stream().map(part -> folder.path().resolve(part)).toList();
+            respondJson(exchange, 200, conversionJson(conversions.request(parts, replace), folder));
+            return;
+        }
         respondJson(exchange, 200, conversionJson(conversions.request(video.path(), replace), folder));
     }
 

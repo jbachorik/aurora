@@ -56,7 +56,7 @@ public record ConversionPlan(Kind kind, boolean copyAudio, boolean hevc) {
 
     /** The complete ffmpeg command line for one output file. */
     public List<String> command(Path ffmpeg, Path source, Path output) {
-        List<String> command = input(ffmpeg, source);
+        List<String> command = input(ffmpeg, List.of("-i", source.toString()));
         command.addAll(streams(false));
         command.addAll(List.of("-movflags", "+faststart", "-f", "mp4", output.toString()));
         return command;
@@ -75,7 +75,29 @@ public record ConversionPlan(Kind kind, boolean copyAudio, boolean hevc) {
      *                        name to write it to
      */
     public List<String> liveCommand(Path ffmpeg, Path source, List<SubtitleOutput> subtitleOutputs) {
-        List<String> command = input(ffmpeg, source);
+        return live(input(ffmpeg, List.of("-i", source.toString())), subtitleOutputs);
+    }
+
+    /**
+     * The live command for a film in parts, read one after another as one
+     * film: {@code partsList} is ffmpeg's concat list, as {@link #partsList}
+     * writes it.
+     */
+    public List<String> joiningLiveCommand(Path ffmpeg, Path partsList, List<SubtitleOutput> subtitleOutputs) {
+        return live(input(ffmpeg, List.of("-f", "concat", "-safe", "0", "-i", partsList.toString())), subtitleOutputs);
+    }
+
+    /** ffmpeg's concat list of a film's parts, in their order. */
+    public static String partsList(List<Path> parts) {
+        StringBuilder list = new StringBuilder("ffconcat version 1.0\n");
+        for (Path part : parts) {
+            // Quoted, a quote in the name closed, escaped and opened again.
+            list.append("file '").append(part.toAbsolutePath().toString().replace("'", "'\\''")).append("'\n");
+        }
+        return list.toString();
+    }
+
+    private List<String> live(List<String> command, List<SubtitleOutput> subtitleOutputs) {
         command.addAll(List.of("-progress", LIVE_PROGRESS));
         command.addAll(streams(true));
         command.addAll(List.of("-f", "tee",
@@ -94,7 +116,7 @@ public record ConversionPlan(Kind kind, boolean copyAudio, boolean hevc) {
     public record SubtitleOutput(int index, String fileName) {
     }
 
-    private List<String> input(Path ffmpeg, Path source) {
+    private List<String> input(Path ffmpeg, List<String> source) {
         List<String> command = new ArrayList<>();
         command.add(ffmpeg.toString());
         command.addAll(List.of("-hide_banner", "-nostdin", "-y"));
@@ -103,7 +125,7 @@ public record ConversionPlan(Kind kind, boolean copyAudio, boolean hevc) {
         } else {
             command.addAll(List.of("-fflags", "+genpts"));
         }
-        command.addAll(List.of("-i", source.toString()));
+        command.addAll(source);
         return command;
     }
 

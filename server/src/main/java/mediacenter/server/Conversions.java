@@ -48,6 +48,7 @@ import mediacenter.json.JsonValue.JsonArray;
 import mediacenter.json.JsonValue.JsonNull;
 import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
+import mediacenter.media.FilmParts;
 import mediacenter.media.TvReadiness;
 import mediacenter.media.TvReadiness.Verdict;
 import mediacenter.media.VideoFiles;
@@ -72,6 +73,10 @@ import mediacenter.media.VideoFiles;
  * <p>The swap on the share is written to a journal first, so a server that
  * stops half-way finishes or undoes it when it starts again. At every moment
  * at least one complete copy of the film is on the share.
+ *
+ * <p>A film in parts ({@code Film.cd1.avi}, {@code Film.cd2.avi}) is read
+ * as one and becomes one file, {@code Film.mp4}; the result must run as long
+ * as the parts together, and every part goes once it is in place.
  *
  * <p>A video in a stream-only folder is converted the same way but only to be
  * watched: nothing is checked, swapped or written beside it, and the finished
@@ -121,7 +126,10 @@ final class Conversions implements AutoCloseable {
     }
 
     private final class Job {
+        /** The first part, by which the conversion is known. */
         final Path source;
+        /** Every part, the first first; only the source for a film in one file. */
+        final List<Path> parts;
         final String id;
         final Path directory;
         /** Whether the result takes the original's place; otherwise it is only watched. */
@@ -134,8 +142,9 @@ final class Conversions implements AutoCloseable {
         volatile Map<String, String> subtitles = Map.of();
         volatile long touched;
 
-        Job(Path source, boolean replace) {
-            this.source = source;
+        Job(List<Path> parts, boolean replace) {
+            this.parts = List.copyOf(parts);
+            this.source = parts.getFirst();
             this.replace = replace;
             this.id = idOf(source);
             this.directory = settings.workDirectory().resolve(id);
@@ -239,7 +248,16 @@ final class Conversions implements AutoCloseable {
      *                it is only watched
      */
     Status request(Path source, boolean replace) {
-        Job job = jobs.compute(source, (key, existing) -> {
+        return request(List.of(source), replace);
+    }
+
+    /**
+     * As {@link #request(Path, boolean)}, for a film in parts: they are read
+     * one after another and become one file. The conversion is known by the
+     * first part.
+     */
+    Status request(List<Path> parts, boolean replace) {
+        Job job = jobs.compute(parts.getFirst(), (key, existing) -> {
             boolean gone = existing != null && !existing.replace && existing.state == State.DONE
                     && !existing.watchable();
             if (existing != null && existing.state != State.FAILED && !gone) {
@@ -248,7 +266,7 @@ final class Conversions implements AutoCloseable {
             if (existing != null) {
                 byId.remove(existing.id);
             }
-            Job fresh = new Job(key, replace);
+            Job fresh = new Job(parts, replace);
             byId.put(fresh.id, fresh);
             worker.execute(() -> convert(fresh));
             return fresh;
@@ -311,19 +329,26 @@ final class Conversions implements AutoCloseable {
             deleteTree(job.directory);
             Files.createDirectories(job.directory);
             job.state = State.CONVERTING;
-            MediaProbe probe = tools.probe(job.source);
+            boolean joining = job.parts.size() > 1;
+            MediaProbe probe = joining ? probeParts(job.parts) : tools.probe(job.source);
             if (!probe.hasVideo()) {
                 throw new Refusal("ffprobe found no picture in it");
             }
             job.duration = probe.duration().orElse(null);
+            long size = 0;
+            for (Path part : job.parts) {
+                size += Files.size(part);
+            }
             if (job.replace) {
-                ensureRoom(job.source.getParent(), Files.size(job.source));
+                ensureRoom(job.source.getParent(), size);
             } else {
-                ensureWorkRoom(Files.size(job.source));
+                ensureWorkRoom(size);
             }
 
             String base = VideoFiles.withoutExtension(job.source.getFileName().toString());
-            List<SubtitleOutput> named = subtitleOutputs(probe, base, namesIn(job.source.getParent()));
+            // A film in parts keeps the subtitle files beside its parts, not the tracks inside them.
+            List<SubtitleOutput> named = joining ? List.of()
+                    : subtitleOutputs(probe, base, namesIn(job.source.getParent()));
             // Plain names in the work folder, where they are also served from;
             // the video's own name only once they go beside it.
             Map<String, String> names = new LinkedHashMap<>();
@@ -338,9 +363,15 @@ final class Conversions implements AutoCloseable {
             LOG.log(Level.INFO, () -> (job.replace ? "Converting " : "Converting to watch ") + job.source + ": "
                     + plan.describe(probe));
             Path log = job.directory.resolve("ffmpeg.log");
-            Optional<Integer> exit = tools.run(
-                    plan.liveCommand(ffmpegPath(), job.source, subtitles),
-                    job.directory, settings.timeout(), log);
+            List<String> command;
+            if (joining) {
+                Path list = job.directory.resolve("parts.txt");
+                Files.writeString(list, ConversionPlan.partsList(job.parts), StandardCharsets.UTF_8);
+                command = plan.joiningLiveCommand(ffmpegPath(), list, subtitles);
+            } else {
+                command = plan.liveCommand(ffmpegPath(), job.source, subtitles);
+            }
+            Optional<Integer> exit = tools.run(command, job.directory, settings.timeout(), log);
             if (exit.isEmpty()) {
                 throw new Refusal("the conversion ran past its time limit");
             }
@@ -393,6 +424,36 @@ final class Conversions implements AutoCloseable {
 
     private Path ffmpegPath() throws IOException {
         return ffmpeg.get().orElseThrow(() -> new IOException("ffmpeg is not available"));
+    }
+
+    /**
+     * What ffprobe says of a film's parts, as of one film: the first part's
+     * streams, running as long as all of them. Parts that differ in their
+     * picture or their audio tracks cannot be read as one.
+     */
+    private MediaProbe probeParts(List<Path> parts) throws IOException, Refusal {
+        MediaProbe first = tools.probe(parts.getFirst());
+        Duration total = Duration.ZERO;
+        boolean known = true;
+        boolean pictureSubtitles = false;
+        for (Path part : parts) {
+            MediaProbe probe = part.equals(parts.getFirst()) ? first : tools.probe(part);
+            if (!probe.hasVideo()) {
+                throw new Refusal("ffprobe found no picture in " + part.getFileName());
+            }
+            if (!probe.videoCodec().equals(first.videoCodec()) || probe.audioCodecs().size() != first.audioCodecs().size()) {
+                throw new Refusal(part.getFileName() + " is made differently from " + parts.getFirst().getFileName()
+                        + ", so the parts cannot be joined");
+            }
+            pictureSubtitles |= probe.hasPictureSubtitles();
+            known &= probe.duration().isPresent();
+            total = total.plus(probe.duration().orElse(Duration.ZERO));
+        }
+        if (pictureSubtitles) {
+            throw new Refusal("kept the parts: their picture subtitles cannot go into an MP4");
+        }
+        return new MediaProbe(first.videoCodec(), first.audioCodecs(), List.of(), first.container(),
+                known ? Optional.of(total) : Optional.empty());
     }
 
     private void fail(Job job, String reason) {
@@ -478,8 +539,20 @@ final class Conversions implements AutoCloseable {
 
     // -- the swap ------------------------------------------------------------------
 
-    /** One swap, as the journal keeps it. */
-    record Swap(Path source, Path target, Optional<Path> aside) {
+    /**
+     * One swap, as the journal keeps it.
+     *
+     * @param others a film in parts' parts after the first, which go with it
+     */
+    record Swap(Path source, Path target, Optional<Path> aside, List<Path> others) {
+
+        Swap {
+            others = List.copyOf(others);
+        }
+
+        Swap(Path source, Path target, Optional<Path> aside) {
+            this(source, target, aside, List.of());
+        }
 
         Path part() {
             return target.resolveSibling(target.getFileName() + PART_SUFFIX);
@@ -495,15 +568,18 @@ final class Conversions implements AutoCloseable {
         Path source = job.source;
         Path folder = source.getParent();
         String sourceName = source.getFileName().toString();
-        boolean sameName = VideoFiles.extensionOf(sourceName).equals("mp4");
-        Path target = sameName ? source : folder.resolve(VideoFiles.withoutExtension(sourceName) + ".mp4");
+        boolean joining = job.parts.size() > 1;
+        boolean sameName = !joining && VideoFiles.extensionOf(sourceName).equals("mp4");
+        Path target = sameName ? source : folder.resolve(joining ? joinedName(job.parts)
+                : VideoFiles.withoutExtension(sourceName) + ".mp4");
         if (!sameName && Files.exists(target)) {
             throw new Refusal("a file named " + target.getFileName() + " is already beside it");
         }
         long size = Files.size(output);
         ensureRoom(folder, size);
         Swap swap = new Swap(source, target,
-                sameName ? Optional.of(folder.resolve(sourceName + ASIDE_SUFFIX)) : Optional.empty());
+                sameName ? Optional.of(folder.resolve(sourceName + ASIDE_SUFFIX)) : Optional.empty(),
+                job.parts.subList(1, job.parts.size()));
 
         journal(swap, true);
         Files.copy(output, swap.part(), StandardCopyOption.REPLACE_EXISTING);
@@ -537,6 +613,9 @@ final class Conversions implements AutoCloseable {
     /** The original goes, and everything that pointed at it now points at the new file. */
     private void finish(Swap swap) {
         try {
+            for (Path other : swap.others()) {
+                Files.deleteIfExists(other);
+            }
             Files.deleteIfExists(swap.original());
         } catch (IOException e) {
             // The journal keeps the swap; the next start deletes it.
@@ -548,6 +627,9 @@ final class Conversions implements AutoCloseable {
         journal(swap, false);
         if (!swap.source().equals(swap.target())) {
             replacements.put(swap.source(), swap.target());
+        }
+        for (Path other : swap.others()) {
+            replacements.put(other, swap.target());
         }
         replaced.accept(swap.source(), swap.target());
     }
@@ -607,6 +689,10 @@ final class Conversions implements AutoCloseable {
             members.put("target", new JsonString(each.target().toString()));
             members.put("aside", each.aside().<JsonValue>map(path -> new JsonString(path.toString()))
                     .orElse(JsonNull.INSTANCE));
+            if (!each.others().isEmpty()) {
+                members.put("others", new JsonArray(each.others().stream()
+                        .<JsonValue>map(path -> new JsonString(path.toString())).toList()));
+            }
             entries.add(new JsonObject(members));
         }
         try {
@@ -628,8 +714,16 @@ final class Conversions implements AutoCloseable {
                 Optional<String> source = entry.nonBlankString("source");
                 Optional<String> target = entry.nonBlankString("target");
                 if (source.isPresent() && target.isPresent()) {
+                    List<Path> others = new ArrayList<>();
+                    if (entry.get("others").orElse(null) instanceof JsonArray(List<JsonValue> elements)) {
+                        for (JsonValue element : elements) {
+                            if (element instanceof JsonString(String other) && !other.isBlank()) {
+                                others.add(Path.of(other));
+                            }
+                        }
+                    }
                     swaps.add(new Swap(Path.of(source.get()), Path.of(target.get()),
-                            entry.nonBlankString("aside").map(Path::of)));
+                            entry.nonBlankString("aside").map(Path::of), others));
                 }
             }
         } catch (IOException | JsonException e) {
@@ -740,6 +834,16 @@ final class Conversions implements AutoCloseable {
         } catch (IOException | RuntimeException e) {
             return 0;
         }
+    }
+
+    /** The one file a film in parts becomes: its name without the part, or else its folder's. */
+    static String joinedName(List<Path> parts) {
+        List<String> names = parts.stream().map(part -> part.getFileName().toString()).toList();
+        Path folder = parts.getFirst().getParent();
+        String folderName = folder == null || folder.getFileName() == null ? "Film" : folder.getFileName().toString();
+        return FilmParts.of(names.getFirst(), names)
+                .map(film -> film.joinedName(folderName, "mp4"))
+                .orElse(folderName + ".mp4");
     }
 
     static String idOf(Path source) {
