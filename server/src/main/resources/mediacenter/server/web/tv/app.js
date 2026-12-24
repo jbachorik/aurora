@@ -3555,6 +3555,31 @@
     var video = el.video;
     var overlayTimer = null;
 
+    // Which opening of a video is the current one. A listener of an earlier one,
+    // that never got as far as its video, must not act on the next.
+    var opening = 0;
+
+    /**
+     * Points the player at a video, each time as if for the first: what it was
+     * at is shut down, and the address is a new one. A television's player left
+     * at an address it is stuck on stays stuck there, however often it is
+     * given the same one again. Returns which opening this is.
+     */
+    function openSource(entry, position) {
+        opening++;
+        if (video.getAttribute('src')) {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+        }
+        // A converting stream's address is left alone: its playlist names its segments beside it.
+        var media = entry.live ? entry.media
+            : entry.media + (entry.media.indexOf('?') < 0 ? '?' : '&') + 'opening=' + Date.now() + '-' + opening;
+        // The start is named in the address too, which the player reads as it opens the file.
+        video.src = media + (position > 0 && !entry.live ? '#t=' + position.toFixed(1) : '');
+        return opening;
+    }
+
     function play(entry, from) {
         // A film is not watched to music.
         if (musicPlaying()) { music.audio.pause(); }
@@ -3578,10 +3603,10 @@
             video.appendChild(track);
         });
         freshRecovery(from);
-        // As when it is opened again: the start in the address as well.
-        video.src = entry.media + (from > 0 && !entry.live ? '#t=' + from.toFixed(1) : '');
+        var mine = openSource(entry, from);
         video.addEventListener('loadedmetadata', function seek() {
             video.removeEventListener('loadedmetadata', seek);
+            if (opening !== mine) { return; }
             if (from > 0 && Math.abs(video.currentTime - from) > 2) { video.currentTime = from; }
             if (from > 0) { tvLog('starting at ' + clock(from) + ': the player is at ' + clock(video.currentTime)); }
             showSubtitles(shown);
@@ -3592,7 +3617,7 @@
         if (from > 0 && !entry.live) {
             video.addEventListener('playing', function arrived() {
                 video.removeEventListener('playing', arrived);
-                if (state.playing !== entry) { return; }
+                if (state.playing !== entry || opening !== mine) { return; }
                 tvLog('started at ' + clock(from) + ': playing from ' + clock(video.currentTime));
                 if (Math.abs(video.currentTime - from) > 3) { video.currentTime = from; }
             });
@@ -3669,6 +3694,9 @@
     // converting is left out: it may wait for the next segment for a while.
 
     var STALL_SECONDS = 12;
+    // Each try waits this much longer: opening again starts the file from its
+    // beginning, which a slow connection may not get through in the first time.
+    var STALL_LONGER_SECONDS = 6;
     var REOPEN_DELAYS_SECONDS = [1, 3, 5, 10, 20, 30];
     var STEADY_AGAIN_SECONDS = 30;
     var STUCK_STEP_SECONDS = 3;
@@ -3737,19 +3765,19 @@
         recovery.lastTime = position;
         recovery.lastMoved = Date.now();
         recovery.steadyFrom = position;
-        // The start is named twice: in the address, which the player reads as it opens
-        // the file, and once it can play, for a player that ignores the first.
-        video.src = entry.media + (position > 0 ? '#t=' + position.toFixed(1) : '');
+        // The start is named twice: in the address, and once it can play, for a player
+        // that ignores the first.
+        var mine = openSource(entry, position);
         video.addEventListener('loadedmetadata', function back() {
             video.removeEventListener('loadedmetadata', back);
-            if (state.playing !== entry) { return; }
+            if (state.playing !== entry || opening !== mine) { return; }
             if (position > 0 && Math.abs(video.currentTime - position) > 2) { video.currentTime = position; }
             showSubtitles(subtitle);
             chooseAudioLanguage();
         });
         video.addEventListener('playing', function started() {
             video.removeEventListener('playing', started);
-            if (state.playing !== entry || !(position > 0)) { return; }
+            if (state.playing !== entry || opening !== mine || !(position > 0)) { return; }
             var at = video.currentTime;
             tvLog('opened at ' + clock(position) + ': playing from ' + clock(at));
             if (Math.abs(at - position) > 3) { video.currentTime = position; }
@@ -3780,7 +3808,8 @@
             }
             return;
         }
-        if (now - recovery.lastMoved >= STALL_SECONDS * 1000 && !reopenAfterDrop('stuck at ' + clock(recovery.lastTime))) {
+        var patience = STALL_SECONDS + STALL_LONGER_SECONDS * recovery.attempts;
+        if (now - recovery.lastMoved >= patience * 1000 && !reopenAfterDrop('stuck at ' + clock(recovery.lastTime))) {
             // The tries are used up: stopped where it was, not opened over and over.
             var at = recovery.lastTime;
             tvLog('playback stuck at ' + clock(at) + '; giving up');

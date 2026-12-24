@@ -487,6 +487,17 @@ class TvServerTest {
     }
 
     @Test
+    @DisplayName("a television gets a video at each opening's own address, and keeps nothing of it")
+    void aTelevisionKeepsNothingOfAVideo() throws Exception {
+        HttpResponse<byte[]> opened = get(EPISODE + "&opening=1-2", "User-Agent", SAMSUNG, "Range", "bytes=0-");
+        assertEquals(206, opened.statusCode());
+        assertEquals("no-store", opened.headers().firstValue("Cache-Control").orElseThrow());
+        assertArrayEquals(episode, opened.body());
+        // Its player may ask under another name: known by where it asks from.
+        assertEquals("no-store", get(EPISODE, "User-Agent", "player").headers().firstValue("Cache-Control").orElseThrow());
+    }
+
+    @Test
     void openAndSuffixRangesAreServed() throws Exception {
         HttpResponse<byte[]> open = get(EPISODE, "Range", "bytes=100-");
         assertEquals(206, open.statusCode());
