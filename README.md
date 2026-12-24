@@ -885,10 +885,12 @@ film is watched once its last part is. Parts in folders of their own (`CD1/`,
 `CD2/`) are not joined.
 
 When the connection drops for a moment, the television's player does not
-stay stuck: once the picture has stood still for 12 seconds, or the video
-fails after it has played, the page says so and opens the video again where
-it had got to, after 1, 3, 5, 10, 20 and 30 seconds if need be, before it
-gives up. A video still converting is left to wait for its next part.
+stay stuck: once the picture has stood still for 12 seconds (a little longer
+on each further try), or the video fails after it has played, the page says so
+and opens the video afresh where it had got to, after 1, 3, 5, 10, 20 and 30
+seconds if need be, before it gives up. The server's log says how each sending
+of a video to the television went: how much of it, and how long it waited for
+the share and for the television. A video still converting is left to wait for its next part.
 
 No folder is an empty box. One without a picture of its own borrows one: a
 season its series' poster (and so do its episodes), a folder of photographs

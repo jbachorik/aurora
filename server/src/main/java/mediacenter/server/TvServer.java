@@ -3,6 +3,7 @@ package mediacenter.server;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -171,6 +172,8 @@ public final class TvServer implements AutoCloseable {
 
     private final HttpServer server;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    /** Where televisions have asked from since the server started. */
+    private final Set<InetAddress> televisions = ConcurrentHashMap.newKeySet();
     private final Library library;
     private final TitleScraping scraping;
     /** When the background work may read the shares: not while someone is using the server. */
@@ -3438,14 +3441,69 @@ public final class TvServer implements AutoCloseable {
             respondText(exchange, 404, "Not found");
             return;
         }
-        if (Pages.television(exchange.getRequestHeaders().getFirst("User-Agent"))) {
+        if (fromTelevision(exchange)) {
             // What the television's player asks for when it starts and when it jumps: few, and
             // the one place a jump it does not make can be told from one the server answered wrong.
             String range = exchange.getRequestHeaders().getFirst("Range");
             LOG.info(() -> "Television asked for " + (range == null ? "all" : range) + " of "
                     + location.get().name());
+            // Nothing of a video is kept by the television: a part kept from last time
+            // must not stand in for the file. How the sending went is logged when it
+            // ends: whether the share or the television was waited for tells what held a stuck video up.
+            Sending sending = new Sending();
+            try {
+                sendFile(exchange, location.get().path(), "no-store", sending);
+            } finally {
+                LOG.info(() -> "Television was sent " + sending.summary() + " of " + location.get().name());
+            }
+            return;
         }
         sendFile(exchange, location.get().path(), "no-cache");
+    }
+
+    /**
+     * Whether a television asks: by its browser's name, or from the address of
+     * one, since its player may ask for the video under a name of its own.
+     */
+    private boolean fromTelevision(HttpExchange exchange) {
+        InetAddress address = exchange.getRemoteAddress().getAddress();
+        if (Pages.television(exchange.getRequestHeaders().getFirst("User-Agent"))) {
+            televisions.add(address);
+            return true;
+        }
+        return televisions.contains(address);
+    }
+
+    /** How one sending of a file went, and what it waited for. */
+    static final class Sending {
+        private final long started = System.nanoTime();
+        private long length;
+        private long sent;
+        private long longestRead;
+        private long longestWrite;
+
+        void read(long nanos) {
+            longestRead = Math.max(longestRead, nanos);
+        }
+
+        void wrote(int bytes, long nanos) {
+            sent += bytes;
+            wrote(nanos);
+        }
+
+        void wrote(long nanos) {
+            longestWrite = Math.max(longestWrite, nanos);
+        }
+
+        String summary() {
+            return String.format(Locale.ROOT, "%.1f of %.1f MB in %.1f s (longest wait: %.1f s for the share, %.1f s for the television)",
+                    sent / 1e6, length / 1e6, seconds(System.nanoTime() - started), seconds(longestRead),
+                    seconds(longestWrite));
+        }
+
+        private static double seconds(long nanos) {
+            return nanos / 1e9;
+        }
     }
 
     private static boolean isServable(String fileName) {
@@ -3458,6 +3516,11 @@ public final class TvServer implements AutoCloseable {
      * the disk to the socket through one small buffer.
      */
     private static void sendFile(HttpExchange exchange, Path file, String cacheControl) throws IOException {
+        sendFile(exchange, file, cacheControl, new Sending());
+    }
+
+    private static void sendFile(HttpExchange exchange, Path file, String cacheControl, Sending sending)
+            throws IOException {
         FileChannel channel;
         try {
             channel = FileChannel.open(file, StandardOpenOption.READ);
@@ -3499,11 +3562,13 @@ public final class TvServer implements AutoCloseable {
                 return;
             }
             exchange.sendResponseHeaders(status, length);
-            copy(channel, start, length, exchange.getResponseBody());
+            sending.length = length;
+            copy(channel, start, length, exchange.getResponseBody(), sending);
         }
     }
 
-    private static void copy(FileChannel channel, long start, long length, OutputStream out) throws IOException {
+    private static void copy(FileChannel channel, long start, long length, OutputStream out, Sending sending)
+            throws IOException {
         ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(COPY_BUFFER_BYTES, length));
         long position = start;
         long remaining = length;
@@ -3511,12 +3576,21 @@ public final class TvServer implements AutoCloseable {
             while (remaining > 0) {
                 buffer.clear();
                 buffer.limit((int) Math.min(buffer.capacity(), remaining));
+                long before = System.nanoTime();
                 int read = channel.read(buffer, position);
+                sending.read(System.nanoTime() - before);
                 if (read < 0) {
                     // The file shrank under us; the client sees a short body.
                     break;
                 }
-                out.write(buffer.array(), 0, read);
+                before = System.nanoTime();
+                try {
+                    out.write(buffer.array(), 0, read);
+                } catch (IOException e) {
+                    sending.wrote(System.nanoTime() - before);
+                    throw e;
+                }
+                sending.wrote(read, System.nanoTime() - before);
                 position += read;
                 remaining -= read;
             }
