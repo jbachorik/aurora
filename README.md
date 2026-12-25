@@ -937,8 +937,12 @@ Resume, +30 s, Next, Stop, and, where there is a choice, Audio and Subtitles.
 Left and Right walk the row and OK uses the one in focus; Play, Rewind,
 Fast-forward, Stop and Back do what they always do. Presses of −10 s, +30 s,
 Left and Right in a row add up on the bar and make one jump once they stop;
-on the television the video is opened again at that point, as its player
-does not move when told to. Previous goes back to the
+on the television the server sends the video from that point on, as its player
+can only read a file from the beginning. That can only be from a keyframe, so a
+jump, or playing on from where a video stopped, may land some seconds earlier
+(in most films up to ten or so); the time shown is where it really is, and a
+jump forward never ends up behind where it set out, except at the very end of a
+video. Previous goes back to the
 start of the video, or, in its first fifteen seconds, to the video before it
 in the folder; Next goes on to the one after, and each keeps where the other
 stopped. Every subtitle file beside the video is offered (`Film.vtt`,

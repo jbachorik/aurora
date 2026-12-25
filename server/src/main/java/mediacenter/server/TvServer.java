@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Random;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -71,9 +72,11 @@ import mediacenter.media.DisplayNames;
 import mediacenter.media.EpisodeOrder;
 import mediacenter.media.ExifDetails;
 import mediacenter.media.FilmParts;
+import mediacenter.media.Mp4Cut;
 import mediacenter.media.MediaRoot;
 import mediacenter.media.MediaRootType;
 import mediacenter.media.ParentPrefixes;
+import mediacenter.media.TvReadiness;
 import mediacenter.media.VideoFiles;
 import mediacenter.scrape.EpisodeDetails;
 import mediacenter.scrape.EpisodeTags;
@@ -338,6 +341,7 @@ public final class TvServer implements AutoCloseable {
         server.createContext("/api/watched", asked(this::handleWatched));
         server.createContext("/api/labels", asked(this::handleLabels));
         server.createContext("/media", asked(this::handleMedia));
+        server.createContext("/api/start", asked(this::handleStart));
         server.createContext("/art", asked(this::handleArtwork));
         server.createContext("/api/convert", asked(this::handleConvert));
         server.createContext("/live/", asked(this::handleLive));
@@ -3441,24 +3445,76 @@ public final class TvServer implements AutoCloseable {
             respondText(exchange, 404, "Not found");
             return;
         }
+        OptionalDouble from = seconds(query(exchange).get("from"));
+        if (from.isPresent() && VideoFiles.extensionOf(location.get().name()).equals("vtt")) {
+            byte[] shifted = VttShift.from(new String(Files.readAllBytes(location.get().path()),
+                    StandardCharsets.UTF_8), from.getAsDouble()).getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", contentType(location.get().name()));
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            exchange.sendResponseHeaders(200, shifted.length);
+            exchange.getResponseBody().write(shifted);
+            return;
+        }
         if (fromTelevision(exchange)) {
-            // What the television's player asks for when it starts and when it jumps: few, and
-            // the one place a jump it does not make can be told from one the server answered wrong.
+            // What the television's player asks for: always the whole file, as far as is known.
             String range = exchange.getRequestHeaders().getFirst("Range");
             LOG.info(() -> "Television asked for " + (range == null ? "all" : range) + " of "
-                    + location.get().name());
+                    + location.get().name() + (from.isPresent() ? " from " + from.getAsDouble() + " s" : ""));
             // Nothing of a video is kept by the television: a part kept from last time
             // must not stand in for the file. How the sending went is logged when it
             // ends: whether the share or the television was waited for tells what held a stuck video up.
             Sending sending = new Sending();
             try {
-                sendFile(exchange, location.get().path(), "no-store", sending);
+                sendFile(exchange, location.get().path(), "no-store", from, sending);
             } finally {
                 LOG.info(() -> "Television was sent " + sending.summary() + " of " + location.get().name());
             }
             return;
         }
-        sendFile(exchange, location.get().path(), "no-cache");
+        sendFile(exchange, location.get().path(), "no-cache", from, new Sending());
+    }
+
+    /**
+     * Where a video would begin if it were sent from a moment on: at a
+     * keyframe, which may be seconds before. {@code after} is where a jump
+     * forward sets out from, which it must get past. Null where the file
+     * cannot be sent that way.
+     */
+    private void handleStart(HttpExchange exchange) throws IOException {
+        if (!isRead(exchange)) {
+            respondJson(exchange, 405, error("Use GET"));
+            return;
+        }
+        Map<String, String> query = query(exchange);
+        Optional<Location> location = library.resolve(query.getOrDefault("path", ""));
+        OptionalDouble at = seconds(query.get("at"));
+        if (location.isEmpty() || location.get().root() || !VideoFiles.isVideoFileName(location.get().name())
+                || at.isEmpty()) {
+            respondJson(exchange, 404, error("There is no such video"));
+            return;
+        }
+        Optional<Mp4Cut> cut = Optional.empty();
+        if (TvReadiness.isCandidate(location.get().name())) {
+            try (FileChannel channel = FileChannel.open(location.get().path(), StandardOpenOption.READ)) {
+                cut = Mp4Cut.at(channel, at.getAsDouble(), seconds(query.get("after")));
+            }
+        }
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        respondJson(exchange, 200, new JsonObject(Map.of("start", cut.<JsonValue>map(found ->
+                new JsonNumber(Math.round(found.start() * 1000) / 1000.0)).orElse(JsonNull.INSTANCE))));
+    }
+
+    /** A moment in a video, from an address; empty when there is none, or it makes no sense. */
+    private static OptionalDouble seconds(String value) {
+        if (value == null) {
+            return OptionalDouble.empty();
+        }
+        try {
+            double seconds = Double.parseDouble(value);
+            return Double.isFinite(seconds) && seconds >= 0 ? OptionalDouble.of(seconds) : OptionalDouble.empty();
+        } catch (NumberFormatException e) {
+            return OptionalDouble.empty();
+        }
     }
 
     /**
@@ -3516,11 +3572,12 @@ public final class TvServer implements AutoCloseable {
      * the disk to the socket through one small buffer.
      */
     private static void sendFile(HttpExchange exchange, Path file, String cacheControl) throws IOException {
-        sendFile(exchange, file, cacheControl, new Sending());
+        sendFile(exchange, file, cacheControl, OptionalDouble.empty(), new Sending());
     }
 
-    private static void sendFile(HttpExchange exchange, Path file, String cacheControl, Sending sending)
-            throws IOException {
+    /** @param from where an MP4 is to begin: sent as a file that starts there ({@link Mp4Cut}) */
+    private static void sendFile(HttpExchange exchange, Path file, String cacheControl, OptionalDouble from,
+            Sending sending) throws IOException {
         FileChannel channel;
         try {
             channel = FileChannel.open(file, StandardOpenOption.READ);
@@ -3529,7 +3586,15 @@ public final class TvServer implements AutoCloseable {
             return;
         }
         try (channel) {
-            long size = channel.size();
+            Optional<Mp4Cut> cut = from.isPresent() ? Mp4Cut.at(channel, from.getAsDouble(), OptionalDouble.empty())
+                    : Optional.empty();
+            if (from.isPresent() && cut.isEmpty()) {
+                respondText(exchange, 404, "This video cannot be sent from there");
+                return;
+            }
+            byte[] head = cut.map(Mp4Cut::head).orElse(new byte[0]);
+            long shift = cut.map(Mp4Cut::from).orElse(0L) - head.length;
+            long size = cut.map(Mp4Cut::size).orElse(channel.size());
             exchange.getResponseHeaders().set("Accept-Ranges", "bytes");
             exchange.getResponseHeaders().set("Content-Type", contentType(file.getFileName().toString()));
             exchange.getResponseHeaders().set("Cache-Control", cacheControl);
@@ -3563,7 +3628,16 @@ public final class TvServer implements AutoCloseable {
             }
             exchange.sendResponseHeaders(status, length);
             sending.length = length;
-            copy(channel, start, length, exchange.getResponseBody(), sending);
+            try (OutputStream out = exchange.getResponseBody()) {
+                if (start < head.length) {
+                    int first = (int) Math.min(length, head.length - start);
+                    out.write(head, (int) start, first);
+                    sending.sent += first;
+                    start += first;
+                    length -= first;
+                }
+                copy(channel, start + shift, length, out, sending);
+            }
         }
     }
 
@@ -3572,28 +3646,26 @@ public final class TvServer implements AutoCloseable {
         ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(COPY_BUFFER_BYTES, length));
         long position = start;
         long remaining = length;
-        try (out) {
-            while (remaining > 0) {
-                buffer.clear();
-                buffer.limit((int) Math.min(buffer.capacity(), remaining));
-                long before = System.nanoTime();
-                int read = channel.read(buffer, position);
-                sending.read(System.nanoTime() - before);
-                if (read < 0) {
-                    // The file shrank under us; the client sees a short body.
-                    break;
-                }
-                before = System.nanoTime();
-                try {
-                    out.write(buffer.array(), 0, read);
-                } catch (IOException e) {
-                    sending.wrote(System.nanoTime() - before);
-                    throw e;
-                }
-                sending.wrote(read, System.nanoTime() - before);
-                position += read;
-                remaining -= read;
+        while (remaining > 0) {
+            buffer.clear();
+            buffer.limit((int) Math.min(buffer.capacity(), remaining));
+            long before = System.nanoTime();
+            int read = channel.read(buffer, position);
+            sending.read(System.nanoTime() - before);
+            if (read < 0) {
+                // The file shrank under us; the client sees a short body.
+                break;
             }
+            before = System.nanoTime();
+            try {
+                out.write(buffer.array(), 0, read);
+            } catch (IOException e) {
+                sending.wrote(System.nanoTime() - before);
+                throw e;
+            }
+            sending.wrote(read, System.nanoTime() - before);
+            position += read;
+            remaining -= read;
         }
     }
 

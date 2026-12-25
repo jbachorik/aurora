@@ -8,7 +8,7 @@ JavaFX `app` and the two headless heads depend on it and not on each other.
 
 | Package in `core` | Holds |
 | --- | --- |
-| `mediacenter.media` | Roots and their kinds (`MediaRootType`: movies, tv, photos, music), scanning, artwork, display names, `EpisodeOrder` (the order videos are watched in), `FilmParts` (a film in parts: `cd1`, `part2`), `ExifDetails`, `AudioTags` |
+| `mediacenter.media` | Roots and their kinds (`MediaRootType`: movies, tv, photos, music), scanning, artwork, display names, `EpisodeOrder` (the order videos are watched in), `FilmParts` (a film in parts: `cd1`, `part2`), `Mp4Cut` (an MP4 from a moment on), `ExifDetails`, `AudioTags` |
 | `mediacenter.history` | `watched.json` and `history.json`, shared with the JavaFX app |
 | `mediacenter.config` | `TvSettings` (the headless heads' one configuration file) and the JavaFX app's settings |
 | `mediacenter.json` | The JSON parser, writer and value records |
@@ -89,7 +89,8 @@ state folder and can be closed.
 | `GET /api/ls?path=` | A folder's rows, with what is known about each; `<folder>/:moods`, a name no folder on disk can have, lists the ready-made topics a folder offers; in a `tv` root, the series to continue (`continue`, and `continues` at its top) |
 | `GET /api/continue`, `POST /api/continue` | Continue watching at the top of the library: `TvServer.seriesToContinue` (the series rows of #55's `SeriesProgress`, a series found by `seriesOf`) for roots of series, `filmsToContinue` for the others; a POST takes a row out (`SetAside`) |
 | `GET /api/picks`, `POST /api/picks`, `/api/ls?path=:picks` | Today's pick (`DailyPick`): the library's titles come from the scraped folder in the state folder (`TvServer.ownedTitles`, weighed by `ViewingState`), TMDB's recommendations from `TmdbClient.recommendedMovies`/`recommendedSeries`; made once a day behind the answer, and the top of the library gets a `picks` row while there is one |
-| `GET /media?path=` | A file, with Range support |
+| `GET /media?path=` | A file, with Range support. `&from=` seconds sends an MP4 as one that begins there (`Mp4Cut`: a new index, then the original's bytes), and WebVTT with its times counted from there (`VttShift`): a television's player only ever reads from the beginning |
+| `GET /api/start?path=&at=&after=` | Where that would really begin, at a keyframe; past `after`, for a jump forward |
 | `GET /art`, `GET /photo` | Posters and covers, borrowed from the series or from inside where a folder has none (`TvServer.borrowedArtwork`); a photograph's copy for the screen |
 | `POST /api/progress`, `POST /api/watched` | Resume points and watched marks; a folder marked not watched forgets its viewings too |
 | `GET /api/photo-details`, `GET /api/music-details` | The details pane beside the list |
