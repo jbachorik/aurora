@@ -44,6 +44,7 @@ import mediacenter.json.JsonValue.JsonNull;
 import mediacenter.json.JsonValue.JsonNumber;
 import mediacenter.json.JsonValue.JsonObject;
 import mediacenter.json.JsonValue.JsonString;
+import mediacenter.media.Mp4Film;
 import mediacenter.media.Mp4Samples;
 
 /** The server end to end, over real HTTP, against a library in a temporary folder. */
@@ -495,6 +496,37 @@ class TvServerTest {
         assertArrayEquals(episode, opened.body());
         // Its player may ask under another name: known by where it asks from.
         assertEquals("no-store", get(EPISODE, "User-Agent", "player").headers().firstValue("Cache-Control").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("a video is sent from a moment on as a file that begins there")
+    void aVideoIsSentFromAMoment() throws Exception {
+        Path season = library.resolve("Series").resolve("The Lamplighters").resolve("Season 01");
+        byte[] film = Mp4Film.ofSeconds(60);
+        Files.write(season.resolve("Jump.mp4"), film);
+        String media = EPISODE.replace("The.Lamplighters.S01E01.mp4", "Jump.mp4");
+
+        assertEquals("30", number(get(media.replace("/media", "/api/start") + "&at=33")));
+        assertEquals("35", number(get(media.replace("/media", "/api/start") + "&at=33&after=32")));
+        assertEquals("null", number(get(EPISODE.replace("/media", "/api/start") + "&at=33")));
+
+        HttpResponse<byte[]> cut = get(media + "&from=30", "User-Agent", SAMSUNG, "Range", "bytes=0-");
+        assertEquals(206, cut.statusCode());
+        assertTrue(cut.body().length < film.length);
+        // The second half's media, to the last byte.
+        assertArrayEquals(Arrays.copyOfRange(film, film.length - 30 * 12, film.length),
+                Arrays.copyOfRange(cut.body(), cut.body().length - 30 * 12, cut.body().length));
+        // Any part of it is the same bytes, over the seam between the new index and the media too.
+        int seam = cut.body().length - 30 * 12;
+        assertArrayEquals(Arrays.copyOfRange(cut.body(), seam - 10, seam + 11),
+                get(media + "&from=30", "Range", "bytes=" + (seam - 10) + "-" + (seam + 10)).body());
+        assertArrayEquals(Arrays.copyOfRange(cut.body(), seam + 5, seam + 9),
+                get(media + "&from=30", "Range", "bytes=" + (seam + 5) + "-" + (seam + 8)).body());
+        assertEquals(404, get(EPISODE + "&from=30").statusCode());
+    }
+
+    private static String number(HttpResponse<byte[]> answer) {
+        return new String(answer.body(), StandardCharsets.UTF_8).replaceAll("(?s).*\"start\": *([^\\s}]+).*", "$1");
     }
 
     @Test
