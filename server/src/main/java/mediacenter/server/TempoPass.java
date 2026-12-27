@@ -15,7 +15,8 @@ import java.util.logging.Logger;
  * slideshows' music, one track at a time with a rest between, so that mixes start at
  * once rather than reading each tempo from the share first. Tracks whose
  * tempo is known are passed over; a pass is made again now and then for
- * the tracks added since.
+ * the tracks added since. The share is let be, by the looking as by the
+ * measuring, while someone is using the server.
  */
 final class TempoPass {
 
@@ -71,7 +72,8 @@ final class TempoPass {
     private void run() {
         try {
             while (!Thread.currentThread().isInterrupted()) {
-                Soundtrack.Tracks found = tracks.get();
+                // Asking for the tracks may have the folder looked through again: that waits for quiet too.
+                Soundtrack.Tracks found = turns.take(tracks::get);
                 if (!found.complete()) {
                     activity.working("Looking through the slideshows' music for its tracks", 0, 0);
                     Thread.sleep(Duration.ofSeconds(30));
@@ -84,17 +86,24 @@ final class TempoPass {
                 int looked = 0;
                 for (String track : order) {
                     looked++;
-                    Optional<Path> file = files.apply(track);
-                    if (file.isEmpty() || tempos.measured(file.get())) {
+                    int place = looked;
+                    int before = done;
+                    // Looking whether a track is known reads from the share as well, thousands
+                    // of times in a pass: it takes its turn like the measuring.
+                    boolean measured = turns.take(() -> {
+                        Optional<Path> file = files.apply(track);
+                        if (file.isEmpty() || tempos.measured(file.get())) {
+                            return false;
+                        }
+                        activity.working(String.format(
+                                "Measuring tracks: %,d of %,d looked at, %,d measured in this pass",
+                                place, order.size(), before), place, order.size());
+                        tempos.measure(file.get());
+                        return true;
+                    });
+                    if (!measured) {
                         continue;
                     }
-                    activity.working(String.format("Measuring tracks: %,d of %,d looked at, %,d measured in this pass",
-                            looked, order.size(), done), looked, order.size());
-                    Path measured = file.get();
-                    turns.take(() -> {
-                        tempos.measure(measured);
-                        return null;
-                    });
                     done++;
                     Thread.sleep(REST);
                 }
